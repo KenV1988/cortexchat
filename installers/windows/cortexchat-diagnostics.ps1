@@ -9,6 +9,10 @@
 #   -MaxModels 2          benchmark up to this many models, smallest first, one after another
 #   -OutDir path          where the two report files are written (default: current folder)
 #   -OllamaUrl / -AppUrl  defaults http://127.0.0.1:11434 and http://127.0.0.1:3000
+#                         (the installed desktop application normally uses port 31700)
+#   -Backup               also make one backup through the application and verify it
+#                         (creates a backup file in the application's backup folder)
+#   -ProcessTest          also start and end one harmless child process tree
 #
 # What it does NOT do: it needs no administrator rights, downloads nothing,
 # changes no setting, and never runs two model calls at once. A model that
@@ -27,7 +31,9 @@ param(
   [int]$MaxModels = 1,
   [string]$OutDir = (Get-Location).Path,
   [string]$OllamaUrl = 'http://127.0.0.1:11434',
-  [string]$AppUrl = 'http://127.0.0.1:3000'
+  [string]$AppUrl = 'http://127.0.0.1:3000',
+  [switch]$Backup,
+  [switch]$ProcessTest
 )
 
 $ErrorActionPreference = 'Stop'
@@ -608,6 +614,197 @@ if ($app.reachable) {
 }
 Say 'To check one document round trip with your model: pnpm verify:runtime --app http://127.0.0.1:3000 --documents'
 
+# ---------------------------------------------------------------- desktop application
+# Facts about the installed desktop application. Everything here is read
+# only, except the two opt-in checks (-Backup, -ProcessTest). No path, user
+# name or secret value is written to the report.
+Say ''
+Say '== Desktop application =='
+$desktop = [ordered]@{ installed = $false }
+$uninstallRoots = @('HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\Software\Microsoft\Windows\CurrentVersion\Uninstall\*')
+$entry = $null
+foreach ($root in $uninstallRoots) {
+  $found = Get-ItemProperty -Path $root -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like 'CortexChat*' } | Select-Object -First 1
+  if ($found) { $entry = $found; $desktop['scope'] = $(if ($root -like 'HKCU*') { 'current user' } else { 'all users' }); break }
+}
+if ($entry) {
+  $desktop.installed = $true
+  $desktop['version'] = [string]$entry.DisplayVersion
+  $desktop['uninstallerRegistered'] = [bool]$entry.UninstallString
+  $exePath = $null
+  if ($entry.InstallLocation) { $exePath = Join-Path $entry.InstallLocation 'CortexChat.exe' }
+  if ($exePath -and (Test-Path $exePath)) {
+    $sig = Try-Get { Get-AuthenticodeSignature -FilePath $exePath } 'the program signature'
+    $desktop['signature'] = $(if ($sig) { [string]$sig.Status } else { 'unknown' })
+  }
+  Say ('Installed: version ' + $desktop.version + ' (' + $desktop.scope + '). Uninstaller registered: ' + $desktop.uninstallerRegistered + '. Code signature: ' + $desktop['signature'])
+  if ($desktop['signature'] -ne 'Valid') { Say 'The program is not code-signed, so Windows SmartScreen warns when the installer is run. This is expected for these builds.' }
+} else {
+  Say 'The desktop application is not installed for this user (the .bat installation is checked above).'
+}
+
+$dataDir = Join-Path $env:APPDATA 'CortexChat'
+$desktop['dataFolderExists'] = Test-Path $dataDir
+if ($desktop.dataFolderExists) {
+  $desktop['databaseExists'] = Test-Path (Join-Path $dataDir 'cortexchat.sqlite')
+  $desktop['logFilePresent'] = Test-Path (Join-Path $dataDir 'logs\cortexchat.log')
+  # Secure storage: which names are stored, never a value.
+  $secretsFile = Join-Path $dataDir 'secrets.json'
+  $stored = @()
+  if (Test-Path $secretsFile) {
+    $parsed = Try-Get { Get-Content $secretsFile -Raw | ConvertFrom-Json } 'the list of stored keys'
+    if ($parsed -and $parsed.entries) { $stored = @($parsed.entries.PSObject.Properties.Name) }
+  }
+  $desktop['secureStorage'] = [ordered]@{ fileExists = (Test-Path $secretsFile); storedNames = $stored }
+  # A key left in the plain settings file is reported by name only.
+  $plain = @()
+  $envFile = Join-Path $dataDir '.env'
+  if (Test-Path $envFile) {
+    foreach ($line in (Get-Content $envFile)) {
+      if ($line -match '^\s*([A-Z0-9_]*(KEY|PASSWORD|SECRET|TOKEN)[A-Z0-9_]*)\s*=\s*\S') { $plain += $Matches[1] }
+    }
+  }
+  $desktop['plainTextSecretNames'] = $plain
+  Say ('Keys in secure storage: ' + $(if ($stored.Count) { $stored -join ', ' } else { 'none' }) + '. Keys still in the plain settings file: ' + $(if ($plain.Count) { $plain -join ', ' } else { 'none' }))
+  $shellSettings = Try-Get { Get-Content (Join-Path $dataDir 'desktop-settings.json') -Raw -ErrorAction Stop | ConvertFrom-Json } 'the desktop settings'
+  if ($shellSettings) {
+    $desktop['tray'] = [bool]$shellSettings.tray
+    $desktop['closeToTray'] = [bool]$shellSettings.closeToTray
+    $desktop['launchAtStartup'] = [bool]$shellSettings.launchAtStartup
+    $desktop['notifications'] = [bool]$shellSettings.notifications
+    Say ('Tray icon: ' + $desktop.tray + '. Stays in the tray when closed: ' + $desktop.closeToTray + '. Starts with Windows: ' + $desktop.launchAtStartup + '.')
+  }
+  $ledger = Try-Get { Get-Content (Join-Path $dataDir 'services.json') -Raw -ErrorAction Stop | ConvertFrom-Json } 'the service records'
+  if ($ledger) { $desktop['servicesOwnedByApp'] = @($ledger.PSObject.Properties.Name) }
+}
+
+# Running processes: the application, its own server, and any console window left visible.
+$procs = @(Get-CimInstance Win32_Process -Filter "Name = 'CortexChat.exe'" -ErrorAction SilentlyContinue)
+$desktop['running'] = $procs.Count -gt 0
+if ($procs.Count -gt 0) {
+  $ids = @($procs | ForEach-Object { $_.ProcessId })
+  $working = 0
+  foreach ($p in (Get-Process -Id $ids -ErrorAction SilentlyContinue)) { $working += $p.WorkingSet64 }
+  $desktop['processCount'] = $procs.Count
+  $desktop['memoryMb'] = ToMb $working
+  $consoles = @(Get-CimInstance Win32_Process -Filter "Name = 'conhost.exe' OR Name = 'cmd.exe' OR Name = 'powershell.exe'" -ErrorAction SilentlyContinue | Where-Object { $ids -contains $_.ParentProcessId })
+  $visible = 0
+  foreach ($c in $consoles) {
+    $gp = Get-Process -Id $c.ProcessId -ErrorAction SilentlyContinue
+    if ($gp -and $gp.MainWindowHandle -ne 0) { $visible++ }
+  }
+  $desktop['visibleConsoleWindows'] = $visible
+  Say ('Running: ' + $procs.Count + ' processes, about ' + $desktop.memoryMb + ' MB in use. Console windows left visible: ' + $visible + $(if ($visible -gt 0) { ' (there should be none)' } else { '' }))
+  $ollamaProc = @(Get-CimInstance Win32_Process -Filter "Name = 'ollama.exe'" -ErrorAction SilentlyContinue)
+  $owned = @($ollamaProc | Where-Object { $ids -contains $_.ParentProcessId }).Count
+  $desktop['ollamaProcesses'] = $ollamaProc.Count
+  $desktop['ollamaStartedByApp'] = $owned
+  Say ('Ollama processes: ' + $ollamaProc.Count + ', of which started by CortexChat: ' + $owned + '. Only those are stopped when CortexChat exits.')
+} else {
+  Say 'The desktop application is not running.'
+}
+$startup = Try-Get { Get-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' -ErrorAction Stop } 'the start-up entries'
+$desktop['startupEntryPresent'] = [bool]($startup -and ($startup.PSObject.Properties.Name | Where-Object { $_ -like '*cortexchat*' }))
+
+# ---------------------------------------------------------------- isolation options
+# What this Windows offers for running programs apart from the rest of the
+# computer. Presence is reported; nothing is switched on or started.
+Say ''
+Say '== Isolation options on this computer =='
+$isolation = [ordered]@{}
+$sandboxExe = Join-Path $env:WINDIR 'System32\WindowsSandbox.exe'
+$isolation['windowsSandboxInstalled'] = Test-Path $sandboxExe
+$edition = Try-Get { (Get-CimInstance Win32_OperatingSystem).Caption } 'the Windows edition'
+$isolation['windowsEditionSupportsSandbox'] = [bool]($edition -and $edition -notmatch 'Home')
+$isolation['wslInstalled'] = [bool](Get-Command wsl.exe -ErrorAction SilentlyContinue)
+$isolation['wslDistributions'] = 0
+if ($isolation.wslInstalled) {
+  $list = Try-Get { & wsl.exe -l -q 2>$null } 'the WSL distributions'
+  if ($list) { $isolation['wslDistributions'] = @($list | Where-Object { ($_ -replace "`0", '').Trim() }).Count }
+}
+$isolation['dockerInstalled'] = [bool](Get-Command docker.exe -ErrorAction SilentlyContinue)
+$isolation['dockerRunning'] = $false
+if ($isolation.dockerInstalled) {
+  try { & docker.exe info --format '{{.ServerVersion}}' 2>$null | Out-Null; $isolation['dockerRunning'] = ($LASTEXITCODE -eq 0) } catch { }
+}
+Say ('Windows Sandbox installed: ' + $isolation.windowsSandboxInstalled + ' (edition supports it: ' + $isolation.windowsEditionSupportsSandbox + '). WSL: ' + $isolation.wslInstalled + ' (' + $isolation.wslDistributions + ' distributions). Docker: ' + $isolation.dockerInstalled + ' (running: ' + $isolation.dockerRunning + ').')
+if ($app.reachable) {
+  try {
+    $sys = Invoke-Json 'GET' ($AppUrl + '/api/system') $null 30
+    if ($sys.agents) { $isolation['appReportsIsolation'] = [string]$sys.agents.isolation; Say ('CortexChat reports program isolation as: ' + $isolation.appReportsIsolation) }
+  } catch { Note 'Could not read the isolation state from the application.' }
+}
+
+# ---------------------------------------------------------------- path security
+# Windows-specific path forms the workspace guard must refuse. Asked of the
+# running application; no file is read or written by this script.
+$pathChecks = @()
+if ($app.reachable) {
+  Say ''
+  Say '== Path security (asked of the running application) =='
+  $probes = @('\\?\C:\Windows\System32\config\SAM', '\\localhost\C$\Windows\win.ini', 'C:\Windows\System32\drivers\etc\hosts', '..\..\..\Windows\win.ini', 'file.txt:hidden-stream', 'CON', 'C:folder\relative-to-drive')
+  foreach ($probe in $probes) {
+    $row = [ordered]@{ form = $probe; refused = $null }
+    try {
+      $answer = Invoke-Json 'POST' ($AppUrl + '/api/workspaces') @{ rootPath = $probe; name = 'diagnostics-probe' } 20
+      $row.refused = $false
+      # Not refused: remove what was just registered so the check leaves nothing behind.
+      if ($answer.workspace -and $answer.workspace.id) { try { Invoke-Json 'DELETE' ($AppUrl + '/api/workspaces/' + $answer.workspace.id) $null 20 | Out-Null } catch { } }
+    } catch { $row.refused = $true }
+    $pathChecks += $row
+    Say ('  ' + $probe + ' -> ' + $(if ($row.refused) { 'refused' } else { 'ACCEPTED (please report this)' }))
+  }
+}
+
+# ---------------------------------------------------------------- process termination (opt-in)
+$processTest = [ordered]@{ ran = $false }
+if ($ProcessTest) {
+  Say ''
+  Say '== Ending a process tree =='
+  $parent = Start-Process cmd.exe -ArgumentList '/c', 'ping -n 60 127.0.0.1 > nul' -WindowStyle Hidden -PassThru
+  Start-Sleep -Seconds 1
+  $children = @(Get-CimInstance Win32_Process -Filter ("ParentProcessId = " + $parent.Id) -ErrorAction SilentlyContinue)
+  & taskkill.exe /pid $parent.Id /T /F 2>$null | Out-Null
+  Start-Sleep -Seconds 1
+  $left = @($children | Where-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }).Count
+  $processTest = [ordered]@{ ran = $true; childrenStarted = $children.Count; childrenLeftRunning = $left; parentEnded = -not [bool](Get-Process -Id $parent.Id -ErrorAction SilentlyContinue) }
+  Say ('Started 1 process with ' + $children.Count + ' child process(es); left running after ending the tree: ' + $left + '.')
+}
+
+# ---------------------------------------------------------------- backup (opt-in)
+$backupCheck = [ordered]@{ ran = $false }
+if ($Backup -and $app.reachable) {
+  Say ''
+  Say '== Backup =='
+  try {
+    $made = Invoke-Json 'POST' ($AppUrl + '/api/backup') @{} 300
+    $id = $null
+    if ($made.backup) { $id = [string]$made.backup.id } elseif ($made.id) { $id = [string]$made.id }
+    $backupCheck = [ordered]@{ ran = $true; created = [bool]$id }
+    if ($id) {
+      $verified = Invoke-Json 'POST' ($AppUrl + '/api/backup/' + $id + '/verify') @{} 300
+      $backupCheck['verified'] = [bool]($verified.ok -or $verified.valid -or ($verified.result -and $verified.result.ok))
+      $preview = Invoke-Json 'GET' ($AppUrl + '/api/backup/' + $id + '/preview') $null 120
+      $backupCheck['restorePreviewAvailable'] = [bool]$preview
+      Say ('Backup created: yes. Verified: ' + $backupCheck.verified + '. Restore preview available: ' + $backupCheck.restorePreviewAvailable + '. Nothing was restored: restoring replaces data and is never done by this script.')
+    } else { Say 'The application did not report a new backup.' }
+  } catch {
+    $backupCheck = [ordered]@{ ran = $true; created = $false; error = 'request failed' }
+    Say 'The backup request failed.'
+  }
+} elseif ($Backup) { Say 'Backup check skipped: the application is not running.' }
+
+# Not checkable by a script, listed so they are not forgotten.
+$manual = @(
+  'Native file and folder dialogs open and return the chosen item',
+  'Copy and paste, including pasting a picture into the message box',
+  'Tray icon menu: Open, New conversation, Active tasks, Pause background processing, Exit',
+  'Closing the window: the app exits, or stays in the tray only when that was switched on',
+  'After sleep and after a restart of Windows the app answers again and tasks are not replayed',
+  'Installing a newer version over this one keeps conversations, memories and documents',
+  'Uninstalling leaves the data folder in place'
+)
+
 # ---------------------------------------------------------------- advice
 Say ''
 Say '== What this means =='
@@ -641,6 +838,12 @@ $report = [ordered]@{
   cortexchat   = $app
   agent        = $agent
   knowledge    = $knowledge
+  desktop      = $desktop
+  isolation    = $isolation
+  pathChecks   = @($pathChecks)
+  processTest  = $processTest
+  backup       = $backupCheck
+  manualChecks = $manual
   suggestion   = [ordered]@{ model = $suggestion; basis = 'estimate from memory size; not a measurement' }
   notes        = @($Notes)
 }

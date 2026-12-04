@@ -58,13 +58,23 @@ export interface DocumentSearchOptions {
 export const RELEVANCE = {
   minQuestionCoverage: 0.6,
   minPassageCoverage: 0.45,
+  /**
+   * The most a word that occurs nowhere in the searched documents can
+   * weigh. Such a word is the sign of a question about something else,
+   * but it is as often a verb form the documents phrase differently.
+   */
+  absentWeightCap: 2,
   /** Weight of a question word against an ordinary word. */
   genericWeight: 0.2,
   /** How much a match in the other consonant grade counts. */
   gradedMatch: 0.7,
+  /** How much a word counts when the passage only holds a longer compound that begins with it ("kauba" in "kaubaaluste"). */
+  compoundMatch: 0.5,
   vectorFloor: 0.5,
   vectorSigmas: 2.5,
-} as const;
+};
+/** The longest ending after a stem that is still the same word and not a compound (as in `stemMatches`). */
+const MAX_ENDING = 6;
 
 export interface RetrievedChunk {
   chunkId: number;
@@ -193,6 +203,8 @@ export class DocumentRetriever {
     if (!docIds.length || !query.trim()) return empty(docIds.length);
     const inDocs = `c.document_id IN (${docIds.map(() => '?').join(',')})`;
     const pool = Math.max(limit * 4, 24);
+    // Keyword candidates are re-ranked by how much of the question they hold, so more of them are read than are returned.
+    const keywordPool = Math.max(pool, 120);
 
     // 1. Query analysis.
     const terms: SearchTerm[] = analyzeQueryTerms(query)
@@ -223,12 +235,12 @@ export class DocumentRetriever {
     // prefixes; listed irregular forms ("õde" also finds "õe") and compounds holding the word, as exact words.
     const numberTerms = numbers.map((n) => tokenizeWords(n).filter((t) => ftsTerm(t))).filter((t) => t.length).map((t) => `"${t.join(' ')}"`);
     const main = [...terms.flatMap((t) => strongForms(t)), ...numberTerms];
-    const keywordIds = main.length ? fts(main.join(' OR '), pool) : [];
+    const keywordIds = main.length ? fts(main.join(' OR '), keywordPool) : [];
     if (keywordIds.length) ranks.push({ name: 'keyword', ids: keywordIds, weight: 1 });
     // The other consonant grade ("kauba" also finds "kaupa") and the parts of a compound the documents
     // do not hold as one word: weaker signs, ranked in a list of their own.
     const weak = terms.flatMap((t) => weakForms(t));
-    const weakIds = weak.length ? fts([...main, ...weak].join(' OR '), pool) : [];
+    const weakIds = weak.length ? fts([...main, ...weak].join(' OR '), keywordPool) : [];
     if (weakIds.length) ranks.push({ name: 'keyword', ids: weakIds, weight: 0.6 });
 
     // 3. Exact identifiers and quoted phrases.
@@ -299,7 +311,7 @@ export class DocumentRetriever {
       const covered = total ? passageCoverage(row, weights, words) / total : 0;
       foundWords.set(id, words);
       coverage.set(id, covered);
-      entry.score *= 1 + 0.5 * covered;
+      entry.score *= 1 + 2 * covered;
     }
     const applied = options.relevanceBar !== false;
     const exactIds = new Set<number>([...identifierIds, ...phraseIds]);
@@ -459,14 +471,16 @@ export class DocumentRetriever {
       const match = forms.join(' OR ');
       const frequency = count(match);
       const idf = Math.log(1 + chunksTotal / (1 + frequency));
-      out.push({ term, weight: idf * (term.generic ? RELEVANCE.genericWeight : 1), present: frequency > 0 && present(match) });
+      const here = frequency > 0 && present(match);
+      out.push({ term, weight: (here ? idf : Math.min(idf, RELEVANCE.absentWeightCap)) * (term.generic ? RELEVANCE.genericWeight : 1), present: here });
     }
     for (const number of numbers) {
       const tokens = tokenizeWords(number).filter((t) => ftsTerm(t));
       if (!tokens.length) continue;
       const match = `"${tokens.join(' ')}"`;
       const frequency = count(match);
-      out.push({ number: tokens.join(' '), weight: Math.log(1 + chunksTotal / (1 + frequency)), present: frequency > 0 && present(match) });
+      const here = frequency > 0 && present(match);
+      out.push({ number: tokens.join(' '), weight: here ? Math.log(1 + chunksTotal / (1 + frequency)) : RELEVANCE.absentWeightCap, present: here });
     }
     return out;
   }
@@ -531,7 +545,16 @@ function weakForms(term: SearchTerm): string[] {
 function passageCoverage(row: Row, weights: WeightedTerm[], found?: string[]): number {
   const words = new Set(tokenizeWords(`${row.title ?? ''} ${row.heading} ${row.text}`));
   const list = [...words];
-  const starts = (prefix: string) => list.some((w) => w.startsWith(prefix));
+  // 1 when a word of the passage is this word with an ending; less when it is only the beginning of a compound.
+  const starts = (prefix: string): number => {
+    let best = 0;
+    for (const w of list) {
+      if (!w.startsWith(prefix)) continue;
+      if (w.length - prefix.length <= MAX_ENDING) return 1;
+      best = RELEVANCE.compoundMatch;
+    }
+    return best;
+  };
   const sequence = ` ${tokenizeWords(`${row.heading} ${row.text}`).join(' ')} `;
   let sum = 0;
   for (const w of weights) {
@@ -543,10 +566,12 @@ function passageCoverage(row: Row, weights: WeightedTerm[], found?: string[]): n
       continue;
     }
     const term = w.term!;
-    if (term.prefixes.some(starts) || term.exact.some((e) => words.has(e)) || term.inside.some((e) => words.has(e))) sum += w.weight;
-    else if (term.parts.length && term.parts.every(starts)) sum += w.weight;
-    else if (term.graded.some(starts)) sum += w.weight * RELEVANCE.gradedMatch;
-    else continue;
+    let factor = Math.max(0, ...term.prefixes.map(starts));
+    if (term.exact.some((e) => words.has(e)) || term.inside.some((e) => words.has(e))) factor = 1;
+    if (factor < 1 && term.parts.length && term.parts.every((p) => starts(p) > 0)) factor = 1;
+    if (factor < RELEVANCE.gradedMatch && term.graded.some((g) => starts(g) === 1)) factor = RELEVANCE.gradedMatch;
+    if (factor === 0) continue;
+    sum += w.weight * factor;
     found?.push(term.word);
   }
   return sum;

@@ -3,14 +3,14 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('server-only', () => ({}));
 
 const TOKEN = 'a'.repeat(48);
-const desktopEnv = (extra: Record<string, string> = {}) => ({ CORTEXCHAT_SECRET_STORE: 'os-keystore', CORTEXCHAT_DESKTOP_TOKEN: TOKEN, ...extra }) as NodeJS.ProcessEnv;
+const desktopEnv = (extra: Record<string, string> = {}) => ({ CORTEXCHAT_SECRET_STORE: 'os-keystore', CORTEXCHAT_DESKTOP_TOKEN: TOKEN, ...extra }) as unknown as NodeJS.ProcessEnv;
 
 describe('secrets: only whether a key is set, never the key', () => {
   afterEach(() => vi.resetModules());
 
   it('reports names as set or not and never includes a value', async () => {
     const { secretStatus } = await import('../secrets');
-    const status = secretStatus({ OPENAI_API_KEY: 'sk-live-value-123456', BRAVE_SEARCH_API_KEY: '  ' } as NodeJS.ProcessEnv);
+    const status = secretStatus({ OPENAI_API_KEY: 'sk-live-value-123456', BRAVE_SEARCH_API_KEY: '  ' } as unknown as NodeJS.ProcessEnv);
     expect(status.storage).toBe('env-file');
     expect(status.canChange).toBe(false);
     expect(status.set.OPENAI_API_KEY).toBe(true);
@@ -31,7 +31,7 @@ describe('secrets: only whether a key is set, never the key', () => {
     expect(() => applySecret('OPENAI_API_KEY', 'sk-x', null, env)).toThrow(/desktop application/);
     expect(() => applySecret('OPENAI_API_KEY', 'sk-x', 'b'.repeat(48), env)).toThrow(/desktop application/);
     expect(env.OPENAI_API_KEY).toBeUndefined();
-    expect(secretStorage({ CORTEXCHAT_SECRET_STORE: 'os-keystore', CORTEXCHAT_DESKTOP_TOKEN: 'short' } as NodeJS.ProcessEnv)).toBe('env-file');
+    expect(secretStorage({ CORTEXCHAT_SECRET_STORE: 'os-keystore', CORTEXCHAT_DESKTOP_TOKEN: 'short' } as unknown as NodeJS.ProcessEnv)).toBe('env-file');
   });
 
   it('applies and removes a provider key at once with the token; the password waits for a restart', async () => {

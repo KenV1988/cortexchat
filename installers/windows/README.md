@@ -100,6 +100,33 @@ It checks with real model calls the behaviour cortexchat relies on
 > the PowerShell script has not been executed at all. If either stops with
 > an error, the error text is what is needed to fix it.
 
-A signed native `cortexchat-Setup.exe` (no console window, proper
-installer UX) is built by the `Windows installer` GitHub Actions workflow —
-see `apps/desktop/README.md`.
+
+## Desktop application
+
+There is also an installer-based desktop application (one window, no
+terminal). See [`docs/WINDOWS-INSTALLATION.md`](../../docs/WINDOWS-INSTALLATION.md)
+and [`docs/DESKTOP.md`](../../docs/DESKTOP.md). It has not been built or
+run yet; the scripts in this folder remain the tested way to run
+CortexChat from a folder.
+
+## Diagnostics: added checks
+
+`diagnose-cortexchat.bat` now also reports, without changing anything:
+the installed desktop application (version, signature, uninstaller entry),
+its running processes and memory, console windows left visible, which
+Ollama processes it started, tray and start-up settings, the names (never
+values) of keys in secure storage or still in the plain settings file,
+whether Windows Sandbox, WSL or Docker are present, and whether the
+running application refuses Windows-specific path forms.
+
+Two checks run only when asked for:
+
+| Switch | Does |
+| --- | --- |
+| `-Backup` | Makes one backup through the application, verifies it and asks for a restore preview. Nothing is restored |
+| `-ProcessTest` | Starts one harmless hidden process with a child and ends the tree |
+
+For the desktop application add `-AppUrl http://127.0.0.1:31700`.
+
+These additions have never been executed: no PowerShell was available
+where they were written.

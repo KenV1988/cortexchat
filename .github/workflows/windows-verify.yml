@@ -1,0 +1,82 @@
+name: Windows verification
+
+# Runs the build, the tests and a start of the server on a real Windows
+# machine (GitHub's windows-latest runner). Started by hand: Actions tab ->
+# "Windows verification" -> Run workflow, choosing the branch.
+#
+# STATUS: this workflow has not had a run yet. Until it has, nothing in it
+# counts as verified on Windows. It needs no model and downloads none, so
+# it says nothing about real inference.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Enable pnpm via corepack
+        shell: bash
+        run: |
+          corepack enable
+          corepack prepare pnpm@9.12.0 --activate
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build packages
+        run: pnpm --filter "./packages/*" run build
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Tests
+        run: pnpm run test
+
+      - name: Desktop shell unit tests
+        run: pnpm test:desktop
+
+      - name: Build web app
+        run: pnpm --filter @cortexchat/web run build
+
+      - name: Start the server and ask for its health
+        shell: pwsh
+        run: |
+          $env:PORT = "3917"
+          $env:DATABASE_PATH = Join-Path $env:RUNNER_TEMP "verify.sqlite"
+          $env:OLLAMA_BASE_URL = "http://127.0.0.1:9"
+          $server = Start-Process node -ArgumentList "apps/web/scripts/start.mjs" -PassThru -WindowStyle Hidden -RedirectStandardOutput server.log -RedirectStandardError server.err.log
+          $ok = $false
+          for ($i = 0; $i -lt 90; $i++) {
+            Start-Sleep -Seconds 2
+            try {
+              $health = Invoke-RestMethod -Uri "http://127.0.0.1:3917/api/health" -TimeoutSec 20
+              if ($health.database -eq "ok") { $ok = $true; break }
+            } catch { }
+          }
+          if ($ok) { $health | ConvertTo-Json -Depth 4 }
+          # The server must not answer on a non-loopback address.
+          $addresses = Get-NetTCPConnection -LocalPort 3917 -State Listen | Select-Object -ExpandProperty LocalAddress
+          Write-Host "listening on: $addresses"
+          taskkill /pid $server.Id /T /F | Out-Null
+          Get-Content server.log -Tail 30
+          if (-not $ok) { Get-Content server.err.log -Tail 60; throw "the server did not report a working database" }
+          if ($addresses | Where-Object { $_ -notin @("127.0.0.1", "::1") }) { throw "the server is listening beyond this computer" }
+
+      - name: Diagnostics script parses
+        shell: pwsh
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path installers/windows/cortexchat-diagnostics.ps1), [ref]$null, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { $errors | ForEach-Object { Write-Host $_ }; throw "syntax errors" }

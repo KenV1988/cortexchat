@@ -235,7 +235,7 @@ export async function knowledgeReport(): Promise<{
   processing: { active: boolean; queued: number };
   limits: DocumentLimits;
   ocr: { engine: string; available: boolean; languages: string[]; reason?: string };
-  parseIsolation: { workerThread: true; timeLimitMs: number; memoryLimitMb: number; memoryLimitEnforced: boolean };
+  parseIsolation: { mechanism: 'child_process'; timeLimitMs: number; memoryLimitMb: number; memoryLimitEnforced: boolean };
 }> {
   const availability = await getOcr().availability();
   const limits = documentLimits();
@@ -244,6 +244,6 @@ export async function knowledgeReport(): Promise<{
     processing: { active: state.active !== undefined, queued: state.queue.length },
     limits,
     ocr: availability.available ? { engine: getOcr().id, available: true, languages: availability.languages } : { engine: getOcr().id, available: false, languages: [], reason: availability.reason },
-    parseIsolation: { workerThread: true, timeLimitMs: limits.parseTimeoutMs, memoryLimitMb: limits.parseMemoryMb, memoryLimitEnforced: parseMemoryLimitEnforced() },
+    parseIsolation: { mechanism: 'child_process', timeLimitMs: limits.parseTimeoutMs, memoryLimitMb: limits.parseMemoryMb, memoryLimitEnforced: parseMemoryLimitEnforced() },
   };
 }

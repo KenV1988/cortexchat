@@ -30,6 +30,10 @@ export interface ClientMessage {
   removedMarkers?: number[];
   /** How attached pictures reached the model for this reply. */
   images?: { count: number; seenByModel: boolean };
+  /** Why this model was chosen, when known from the live stream. */
+  reasoning?: string[];
+  /** Shown at once but not yet confirmed as stored by the server (no actions that need a stored message). */
+  local?: boolean;
 }
 
 export interface ConversationSummary {

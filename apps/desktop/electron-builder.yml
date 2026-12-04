@@ -1,20 +1,52 @@
 appId: com.kenv1988.cortexchat
-productName: cortexchat
+productName: CortexChat
+copyright: CortexChat contributors (MIT licence)
 directories:
   output: dist
 files:
   - main.js
+  - preload.js
   - server-entry.js
+  - lib/**
+  - build/icon.png
+  - build/icon.ico
 extraResources:
   # Produced in CI by `pnpm --filter @cortexchat/web deploy` + asset copies;
   # contains the built Next app with real (non-symlinked) node_modules.
+  # No AI model is part of the installer: models are chosen and downloaded
+  # from inside the application, with the size shown and a confirmation.
   - from: ../../dist-deploy/web
     to: web
+# Native modules are rebuilt for Electron by an explicit CI step against
+# the deployed bundle; electron-builder has none of its own to rebuild.
+npmRebuild: false
 win:
-  target: nsis
-  icon: build/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: build/icon.ico
+  # No certificate is configured: the installer is NOT code-signed and
+  # Windows SmartScreen will warn about it (docs/WINDOWS-INSTALLATION.md).
 nsis:
-  oneClick: true
+  # An ordinary step-by-step installer for the current user: no
+  # administrator rights, the folder can be chosen.
+  oneClick: false
   perMachine: false
+  allowElevation: false
+  allowToChangeInstallationDirectory: true
+  createStartMenuShortcut: true
+  createDesktopShortcut: true
+  shortcutName: CortexChat
+  runAfterFinish: true
+  license: ../../LICENSE
+  installerLanguages: [en_US, et_EE]
+  multiLanguageInstaller: true
+  displayLanguageSelector: true
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  uninstallDisplayName: CortexChat
+  # Conversations, memories and documents live in the per-user data folder
+  # and are never removed by the uninstaller. Deleting data is a separate,
+  # explicit action inside the application.
   deleteAppDataOnUninstall: false
-  artifactName: cortexchat-Setup-${version}.${ext}
+  artifactName: CortexChat-Setup-${version}.${ext}

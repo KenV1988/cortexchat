@@ -161,3 +161,12 @@ describe('error responses', () => {
     expect(String(log.mock.calls[0]?.[0])).toContain(ref!);
   });
 });
+
+describe('error codes', () => {
+  it('sends a stable code beside the message when the error has one, and none otherwise', async () => {
+    const coded = errorResponse(new PublicError('Ollama is not running.', 503, 'runtime_unavailable'), 'test');
+    expect(coded.status).toBe(503);
+    expect(await coded.json()).toEqual({ error: 'Ollama is not running.', code: 'runtime_unavailable' });
+    expect(await errorResponse(new PublicError('nope', 404), 'test').json()).toEqual({ error: 'nope' });
+  });
+});

@@ -9,7 +9,7 @@ import sharp from 'sharp';
 import { DEFAULT_LIMITS, DocumentError } from '../limits.js';
 import { TesseractOcrEngine, type OcrEngine } from '../ocr.js';
 import { DocumentPipeline } from '../pipeline.js';
-import { buildEvidence, DocumentRetriever, type RetrievedChunk } from '../retrieval.js';
+import { RELEVANCE, buildEvidence, DocumentRetriever, type RetrievedChunk } from '../retrieval.js';
 import { DocumentStore, type StoredChunk, type StoredDocument } from '../store.js';
 
 /**
@@ -778,12 +778,23 @@ async function runRetrieval(size: number, ocr: OcrEngine | undefined, ocrAvailab
       byType[type] = { questions: list.length, recallAt5: round(recall(list)) };
     }
 
-    if (process.env.CORTEXCHAT_BENCH_DUMP) {
-      const dump = (q: string, answer?: (c: RetrievedChunk) => boolean) => {
-        const r = env.retriever.search(q, { collectionIds: [main.id] }, { limit: 5, expand: false, relevanceBar: false });
-        return { q, terms: r.relevance.terms, chunks: r.chunks.map((c) => ({ found: c.found, matched: c.matched, answer: answer ? answer(c) : false })) };
-      };
-      writeFileSync(process.env.CORTEXCHAT_BENCH_DUMP, JSON.stringify({ valid: questions.map((q) => dump(q.q, (c) => c.documentId === ids.get(q.file) && c.text.includes(q.must))), unanswerable: UNANSWERED_QUESTIONS.map((q) => dump(q)) }));
+    // Calibration aid: CORTEXCHAT_BENCH_CALIBRATE=<file> writes, for a grid of bar settings, how many answers are
+    // still found and how many unanswerable questions (development half, then all) return nothing.
+    if (process.env.CORTEXCHAT_BENCH_CALIBRATE) {
+      const saved = { ...RELEVANCE };
+      const rows: string[] = ['absentCap questionCoverage passageCoverage answersFound devEmpty allEmpty'];
+      for (const absentWeightCap of [1, 2, 3, 4, 99]) {
+        for (const minQuestionCoverage of [0, 0.3, 0.4, 0.5, 0.6]) {
+          for (const minPassageCoverage of [0.3, 0.4, 0.45, 0.5, 0.6, 0.7]) {
+            Object.assign(RELEVANCE, { absentWeightCap, minQuestionCoverage, minPassageCoverage });
+            const found = questions.filter((q) => search(q.q).some((c) => c.documentId === ids.get(q.file) && c.text.includes(q.must))).length;
+            const counts = UNANSWERED_QUESTIONS.map((q) => search(q).length);
+            rows.push(`${absentWeightCap} ${minQuestionCoverage} ${minPassageCoverage} ${found} ${counts.filter((n, i) => i % 2 === 0 && n === 0).length} ${counts.filter((n) => n === 0).length}`);
+          }
+        }
+      }
+      Object.assign(RELEVANCE, saved);
+      writeFileSync(process.env.CORTEXCHAT_BENCH_CALIBRATE, rows.join('\n'));
     }
     const unknownEmpty = UNKNOWN_WORD_QUESTIONS.filter((q) => search(q).length === 0).length;
     const unansweredCounts = UNANSWERED_QUESTIONS.map((q) => search(q).length);

@@ -261,7 +261,9 @@ export function pluralStem(word: string): string | undefined {
 const QUESTION_WORDS: ReadonlySet<string> = new Set(
   [
     'many', 'much', 'long', 'often', 'far', 'big', 'large', 'old', 'fast', 'quickly', 'soon', 'happened', 'happens', 'mean', 'means', 'called', 'set', 'work', 'works',
+    'may', 'must', 'might', 'shall', 'whom', 'whose', 'back',
     'mitu', 'mitme', 'mitut', 'palju', 'pikk', 'pika', 'suur', 'suurt', 'suure', 'kaua', 'tihti', 'sageli', 'kiiresti', 'vana', 'kaugel', 'tuleb', 'tohib', 'voib', 'peab', 'tehakse', 'toimub', 'asub', 'kestab',
+    'kellele', 'kellel', 'kellelt', 'keda', 'millele', 'millel', 'millest', 'mille', 'milline', 'millise', 'millist', 'missugune',
   ].map(foldText),
 );
 

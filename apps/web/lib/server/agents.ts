@@ -92,7 +92,8 @@ export function getToolRegistry(): ToolRegistry {
  * offline mode allows (see `decide` in packages/agent).
  */
 export function getExecutionRouter(): ExecutionRouter {
-  return (state.exec ??= new ExecutionRouter());
+  // The policy is read at every call, so a change in Settings applies to the next program an agent starts.
+  return (state.exec ??= new ExecutionRouter(undefined, undefined, { policy: () => getSettings().agents.isolationPolicy }));
 }
 
 export function getMcpManager(): McpManager {

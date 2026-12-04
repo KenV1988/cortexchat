@@ -58,6 +58,17 @@ const memorySchema = z
 
 export type MemorySettings = z.infer<typeof memorySchema>;
 
+/**
+ * When a program an agent starts must run isolated.
+ * auto: when the task read outside content or offline mode is on.
+ * always: every program. approval_only: never required — the approval is the only control.
+ */
+const agentsSchema = z
+  .object({
+    isolationPolicy: z.enum(['auto', 'always', 'approval_only']).default('auto'),
+  })
+  .strict();
+
 export const settingsSchema = z
   .object({
     mode: z.enum(INTELLIGENCE_MODES as unknown as [IntelligenceMode, ...IntelligenceMode[]]).default('auto'),
@@ -70,6 +81,7 @@ export const settingsSchema = z
     setupCompleted: z.boolean().default(false),
     modelOverrides: z.record(z.string().min(1).max(200), overrideSchema).default({}),
     memory: memorySchema.prefault({}),
+    agents: agentsSchema.prefault({}),
   })
   .strict();
 
@@ -86,6 +98,7 @@ export const settingsPatchSchema = z
     setupCompleted: z.boolean().optional(),
     modelOverrides: z.record(z.string().min(1).max(200), overrideSchema.nullable()).optional(),
     memory: memorySchema.partial().optional(),
+    agents: agentsSchema.partial().optional(),
   })
   .strict();
 
@@ -107,10 +120,11 @@ export function applySettingsPatch(current: AppSettings, patch: SettingsPatch): 
   }
   return settingsSchema.parse({
     ...current,
-    ...Object.fromEntries(Object.entries(patch).filter(([key, value]) => value !== undefined && key !== 'limits' && key !== 'modelOverrides' && key !== 'memory')),
+    ...Object.fromEntries(Object.entries(patch).filter(([key, value]) => value !== undefined && key !== 'limits' && key !== 'modelOverrides' && key !== 'memory' && key !== 'agents')),
     limits: { ...current.limits, ...Object.fromEntries(Object.entries(patch.limits ?? {}).filter(([, v]) => v !== undefined)) },
     modelOverrides: overrides,
     memory: { ...current.memory, ...Object.fromEntries(Object.entries(patch.memory ?? {}).filter(([, v]) => v !== undefined)) },
+    agents: { ...current.agents, ...Object.fromEntries(Object.entries(patch.agents ?? {}).filter(([, v]) => v !== undefined)) },
   });
 }
 

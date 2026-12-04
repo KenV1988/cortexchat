@@ -45,3 +45,20 @@ describe('settings', () => {
     expect(limits.maxContextTokens).toBe(4096);
   });
 });
+
+describe('agent isolation policy setting', () => {
+  it('defaults to automatic and is changed by a partial update without touching the rest', () => {
+    expect(DEFAULT_SETTINGS.agents.isolationPolicy).toBe('auto');
+    const patch = settingsPatchSchema.parse({ agents: { isolationPolicy: 'always' } });
+    const next = applySettingsPatch({ ...DEFAULT_SETTINGS, mode: 'coding' }, patch);
+    expect(next.agents.isolationPolicy).toBe('always');
+    expect(next.mode).toBe('coding');
+    expect(next.memory).toEqual(DEFAULT_SETTINGS.memory);
+  });
+
+  it('refuses an unknown policy and settings stored before the field existed still load', () => {
+    expect(settingsPatchSchema.safeParse({ agents: { isolationPolicy: 'never' } }).success).toBe(false);
+    const { agents: _agents, ...older } = DEFAULT_SETTINGS;
+    expect(parseSettings(older).agents.isolationPolicy).toBe('auto');
+  });
+});

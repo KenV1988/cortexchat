@@ -320,4 +320,21 @@ describe('conversation management', () => {
     expect((await routes.search.GET(req('/api/search?q=x&types=nonsense'))).status).toBe(400);
     expect((await routes.search.GET(req('/api/search?q='))).status).toBe(400);
   });
+  it('search returns no memories while memory is switched off for the whole app', async () => {
+    const runtime = await import('../runtime');
+    const id = randomUUID();
+    db.insert(memoryItems).values({ id, kind: 'fact', content: 'The narwhal budget is 4200 euros', createdAt: 1, lastAccessedAt: 1, score: 0.5, createdBy: 'manual' } as typeof memoryItems.$inferInsert).run();
+    const before = (await search('q=narwhal&types=memory')).results.memory?.items ?? [];
+    expect(before.map((m) => m.id)).toEqual([id]);
+    runtime.updateSettings({ memory: { mode: 'disabled' } });
+    try {
+      expect(((await search('q=narwhal&types=memory')).results.memory?.items ?? []).length).toBe(0);
+      expect(((await search('q=narwhal')).results.memory?.items ?? []).length).toBe(0);
+    } finally {
+      runtime.updateSettings({ memory: { mode: 'normal' } });
+    }
+    // The memory itself is untouched, and is found again once memory is on (when the keyword index knows it).
+    expect(await memory.getMemoryStore().get(id)).toBeTruthy();
+    expect(((await search('q=narwhal&types=memory')).results.memory?.items ?? []).length).toBe(before.length);
+  });
 });

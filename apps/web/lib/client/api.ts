@@ -122,6 +122,8 @@ export interface SettingsInfo {
     backgroundPaused: boolean;
     setupCompleted: boolean;
     modelOverrides: Record<string, { contextWindow?: number; disabled?: boolean; allowCloud?: boolean }>;
+    memory: { mode: 'normal' | 'read_only' | 'disabled'; autoExtract: boolean; tokenBudget: number; sensitive: 'ask' | 'never' | 'store'; archiveUnusedAfterDays: number; recallMessages: boolean };
+    agents: { isolationPolicy: 'auto' | 'always' | 'approval_only' };
   };
   effectiveLimits: Limits;
   localOnly: boolean;
@@ -155,11 +157,13 @@ export class ApiError extends Error {
   }
 }
 
-async function errorText(res: Response): Promise<string> {
+async function errorText(res: Response, out?: { code?: string }): Promise<string> {
   try {
     const text = await res.text();
     try {
-      return (JSON.parse(text) as { error?: string }).error ?? text.slice(0, 400);
+      const body = JSON.parse(text) as { error?: string; code?: string };
+      if (out && typeof body.code === 'string') out.code = body.code;
+      return body.error ?? text.slice(0, 400);
     } catch {
       // A page of HTML (a crashed route in development, a proxy's error page) is not a message for a person.
       return /^\s*<(!doctype|html)/i.test(text) ? '' : text.slice(0, 400);
@@ -176,7 +180,11 @@ export async function api<T>(path: string, init?: { method?: string; body?: unkn
     ...(init?.body !== undefined ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(init.body) } : {}),
     ...(init?.signal ? { signal: init.signal } : {}),
   });
-  if (!res.ok) throw new ApiError((await errorText(res)) || `Request failed (${res.status})`, res.status);
+  if (!res.ok) {
+    const extra: { code?: string } = {};
+    const message = (await errorText(res, extra)) || `Request failed (${res.status})`;
+    throw new ApiError(message, res.status, extra.code);
+  }
   return (await res.json()) as T;
 }
 

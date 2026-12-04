@@ -1,45 +1,49 @@
-# cortexchat desktop shell (Electron)
+# CortexChat desktop shell (Electron)
 
-A minimal Electron wrapper that turns the cortexchat web app + server into
-a native desktop application (`cortexchat-Setup-<version>.exe` on Windows).
-The shell has no runtime dependencies of its own: it boots the bundled
-Next.js server in a child process using Electron's own Node runtime and
-opens a window on `http://127.0.0.1:31700`. Chats and memory are stored in
-the OS per-user data directory (`%APPDATA%/cortexchat` on Windows), so app
-updates never touch them.
+Turns the CortexChat web application and server into a Windows desktop
+program (`CortexChat-Setup-<version>.exe`). Full description:
+[`docs/DESKTOP.md`](../../docs/DESKTOP.md); installing:
+[`docs/WINDOWS-INSTALLATION.md`](../../docs/WINDOWS-INSTALLATION.md).
 
-## Status: experimental
+## Status
 
-**The .exe must be built on a Windows machine** — the app uses a native
-SQLite module that cannot be cross-compiled from Linux/macOS. The GitHub
-Actions workflow [`release-windows.yml`](../../.github/workflows/release-windows.yml)
-does exactly this on GitHub's free `windows-latest` runners:
+Written and unit-tested; **never run, and no installer has been built.**
+The installer must be built on Windows (native SQLite module) by the
+[`release-windows.yml`](../../.github/workflows/release-windows.yml)
+workflow, which has not had a successful run.
 
-- **Manual run:** GitHub → Actions → "Windows installer" → *Run workflow*.
-  The finished installer appears as a downloadable artifact on the run.
-- **Release:** push a tag like `v0.1.0` — the workflow builds the
-  installer and attaches it to a GitHub Release.
+## Files
 
-This pipeline is committed but has not yet had a green run (the
-repository's Actions were unavailable when it was written). Expect to
-iterate: build-machine-only problems (native module rebuilds, packaging
-layout) can only surface on the Windows runner itself.
+| File | Role |
+| --- | --- |
+| `main.js` | Electron main process: start-up, window, menu, tray, notifications, bridge |
+| `preload.js` | The only functions the page may call (`window.cortexDesktop`) |
+| `server-entry.js` | Runs the bundled Next.js server in a child process, on 127.0.0.1 |
+| `lib/*.js` | Decisions as plain Node modules: ports, service ownership, readiness, restart limits, window placement, logging, Ollama, secrets, prerequisites, settings, translations, task notifications |
+| `test/*.test.js` | `node --test`; no Electron needed |
+| `electron-builder.yml` | NSIS installer: per user, no administrator rights, English and Estonian |
+
+```bash
+pnpm test:desktop        # from the repository root
+```
 
 ## Why this directory is not part of the pnpm workspace
 
 `pnpm-workspace.yaml` deliberately lists `apps/web` rather than `apps/*`:
-installing Electron (~100 MB of binaries) should not be a cost every
-contributor pays on `pnpm install`. CI installs this directory standalone
-with `npm install` only when actually building the desktop app.
+installing Electron (about 100 MB) should not be a cost of every
+`pnpm install`. CI installs this directory on its own with `npm install`
+when building the desktop application. The shell has no runtime
+dependencies; `lib/` uses Node built-ins only.
 
-## How the pieces fit
+## How the installer is put together
 
-1. CI builds the web app, then `pnpm --filter @cortexchat/web deploy`
-   produces `dist-deploy/web`: the app with a real, symlink-free
-   `node_modules` (workspace packages inlined) — the layout
-   electron-builder can package.
+1. CI builds every package and the web app, then
+   `pnpm --filter @cortexchat/web deploy` produces `dist-deploy/web`: the
+   app with a real, symlink-free `node_modules`.
 2. `config/models.yaml` and `packages/db/drizzle/` are copied into the
-   bundle; `main.js` points the server at them via the same env vars the
-   Docker image uses (`MODEL_REGISTRY_PATH`, `DB_MIGRATIONS_DIR`).
-3. `@electron/rebuild` recompiles `better-sqlite3` against Electron's ABI.
-4. `electron-builder` packs everything into an NSIS one-click installer.
+   bundle; `main.js` points the server at them through environment
+   variables. A step checks that the document, research and artifact
+   packages and the text-recognition language data are in the bundle.
+3. `@electron/rebuild` recompiles `better-sqlite3` for Electron.
+4. `electron-builder` packs everything into the installer. It is not
+   code-signed.

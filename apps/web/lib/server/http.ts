@@ -8,6 +8,8 @@ export class PublicError extends Error {
   constructor(
     message: string,
     readonly status = 400,
+    /** A stable identifier the interface can translate (see lib/client/errors.ts). */
+    readonly code?: string,
   ) {
     super(message);
     this.name = 'PublicError';
@@ -24,7 +26,7 @@ const isProduction = () => process.env.NODE_ENV === 'production';
  */
 export function errorResponse(error: unknown, context: string): Response {
   if (error instanceof PublicError) {
-    return Response.json({ error: error.message }, { status: error.status });
+    return Response.json({ error: error.message, ...(error.code ? { code: error.code } : {}) }, { status: error.status });
   }
   const reference = randomUUID().slice(0, 8);
   console.error(`[${context}] internal error (ref ${reference}):`, error);

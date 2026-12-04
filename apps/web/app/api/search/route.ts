@@ -4,6 +4,7 @@ import { getDb } from '../../../lib/server/db';
 import { PublicError, readQuery, route } from '../../../lib/server/http';
 import { documentQueryEmbedding, getDocumentRetriever, getDocumentStore } from '../../../lib/server/knowledge';
 import { getMemoryStore } from '../../../lib/server/memory';
+import { getSettings } from '../../../lib/server/runtime';
 import { SEARCH_MAX_LIMIT, SEARCH_TYPES, searchEverything, type SearchType } from '../../../lib/server/search';
 
 export const runtime = 'nodejs';
@@ -56,10 +57,13 @@ export const GET = route('api/search', async (req: Request): Promise<Response> =
   const found = searchEverything(
     {
       db: getDb(),
+      // Memory switched off for the whole app: nothing stored in memory is surfaced, here as in a reply.
       memories: (q, options) =>
-        getMemoryStore()
-          .list({ query: q, statuses: ['current'], ...(options.projectId ? { projectId: options.projectId } : {}), limit: options.limit, offset: options.offset })
-          .items.map((m) => ({ id: m.id, content: m.content, kind: m.kind, projectId: m.projectId ?? null, createdAt: m.createdAt, updatedAt: m.updatedAt, confirmation: m.confirmation })),
+        getSettings().memory.mode === 'disabled'
+          ? []
+          : getMemoryStore()
+              .list({ query: q, statuses: ['current'], ...(options.projectId ? { projectId: options.projectId } : {}), limit: options.limit, offset: options.offset })
+              .items.map((m) => ({ id: m.id, content: m.content, kind: m.kind, projectId: m.projectId ?? null, createdAt: m.createdAt, updatedAt: m.updatedAt, confirmation: m.confirmation })),
       passages: (q, collectionIds, limit) =>
         getDocumentRetriever()
           .search(q, { collectionIds }, { limit, tokenBudget: 6000, ...(embedding ?? {}) })
