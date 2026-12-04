@@ -27,10 +27,10 @@ path: the path rules in [`TOOLS.md`](TOOLS.md) apply to every call.
 
 | Category | Examples | Without a standing permission |
 | --- | --- | --- |
-| **Read only** | list, read, search, hash, Git status/log/diff, calculator | runs |
+| **Read only** | list, read, search, hash, Git status/log/diff, calculator; searching and reading the task's documents, data analysis, creating a file in the app's own files folder; a web search or page retrieval in a task with internet switched on | runs |
 | **Workspace write** | create or edit a file, stage, commit locally | asks |
 | **Restricted execution** | run an ordinary program in the workspace; any MCP tool | asks |
-| **High impact** | delete, shell script, network program, push, destructive Git, package install, anything reaching outside the workspace | asks **every time** |
+| **High impact** | delete, shell script, network program, push, destructive Git, package install, anything reaching outside the workspace; a web search or address that contains text the task read from your memory, documents or files | asks **every time** |
 
 For a command the category is worked out per call from the program and its
 arguments (`TOOLS.md` → Programs).
@@ -60,13 +60,47 @@ arguments (`TOOLS.md` → Programs).
 
 There is no "allow everything" switch and no permanent unrestricted shell.
 
+## Internet access
+
+Internet access is a property of **one task**, set by you when the task
+is started. Nothing a model writes or reads can switch it on, and it
+cannot be added to a running task.
+
+- Without it, `web_search` and `web_fetch` are not offered and are denied
+  if requested.
+- With it, an ordinary search or page retrieval runs without a further
+  question — you already agreed to that for the task. A query or address
+  that would carry your private text needs your approval of exactly that
+  text, every time.
+- Internet access does not extend to programs: a program that needs the
+  network is still high impact and asks every time.
+
+## After outside content was read
+
+Once a task has received a result from the web tools or from an MCP
+server, it is treated as possibly steered by that content:
+
+- **standing permissions stop applying to writes and programs** — "for
+  this task" and "in this workspace" answers given earlier no longer
+  cover them; each one asks again;
+- a program that does not need the network is started network-isolated
+  where the system offers that (Linux; see [`SECURITY.md`](SECURITY.md)),
+  and as an ordinary process elsewhere.
+
+Reading is unaffected. This does not make the content safe; it makes sure
+you see what the task wants to do after reading it.
+
 ## Always refused, without asking
 
 A path outside the workspace or a protected file; any write or program in a
 read-only workspace; a file tool with no workspace; a tool outside the
-task's profile; a tool that needs the network while local-only / Private
-offline mode is on; a commit containing something that looks like a secret.
-These appear in the timeline as "not allowed".
+task's profile; a web tool in a task without internet access; a tool that
+needs the network while local-only / Private offline mode is on; in that
+mode, any program on a computer where the app cannot start it without
+network access (Windows and macOS today), and any MCP server that was not
+started network-isolated; a search query or address that looks like it
+contains a password or key; a commit containing something that looks like
+a secret. These appear in the timeline as "not allowed".
 
 ## After an interruption
 

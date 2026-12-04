@@ -35,6 +35,31 @@ Related: [`TOOLS.md`](TOOLS.md) (every tool), [`PERMISSIONS.md`](PERMISSIONS.md)
 Pause, resume, stop and (for a failed task) retry are on the task page.
 Nothing shows a percentage: the page shows counts against limits.
 
+## Documents, files and the internet in a task
+
+- **Documents.** A task can search and read the documents in its scope —
+  the collections it was given (`collectionIds`) and the files attached to
+  its conversation — with `kb_search` and `doc_read`. It needs no
+  workspace for that. What it reads is data, never instructions, and is
+  not stored as memory.
+- **Calculations.** `data_analyze` computes over a stored spreadsheet or
+  CSV table; the figures come from the application, not the model.
+- **Files.** `artifact_create` produces a real Word, Excel, PowerPoint,
+  PDF or text file in the app's own files folder (Files page). It never
+  writes into your project; `fs_write` does that, with approval.
+- **Internet.** Off unless you switched it on for that task. With it on,
+  `web_search` and `web_fetch` are available; after their first result
+  every write and program start asks again.
+- **Research and deep research** are task kinds with a fixed pipeline —
+  plan, search, retrieve, write, validate citations — started from
+  *Research on the internet* in the chat composer. The task page shows
+  searches and pages retrieved as counts against limits, each source with
+  its dates and any warning label, and the report labelled as written by
+  the model and not verified. See [`RESEARCH.md`](RESEARCH.md).
+
+The tools are listed in [`TOOLS.md`](TOOLS.md).
+
+
 ## States
 
 `CREATED → CLASSIFYING → PLANNING → RUNNING → VERIFYING → COMPLETED`, with
@@ -202,6 +227,11 @@ pnpm verify:runtime --app http://127.0.0.1:3000 --agent
 
 ## Not included
 
-Internet research and web tools (Phase 5), a real sandbox for commands,
+A browser (JavaScript, sign-in, forms), a real sandbox for commands,
 remote MCP servers, running several tasks at once, scheduled tasks,
-accounts or sync. The interface text is English.
+image generation, accounts or sync. The interface text is English.
+
+Research, the web tools and the knowledge tools have been run only with a
+scripted stand-in model and a local web fixture
+([`PHASE5-BENCHMARKS.md`](PHASE5-BENCHMARKS.md)); what a real model does
+with them is not known.

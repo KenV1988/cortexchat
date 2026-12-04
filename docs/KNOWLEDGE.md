@@ -113,7 +113,7 @@ hold documents, not folders that hold everything.
 
 ### Synchronisation
 
-Synchronisation runs **when you ask for it**: the folder's sync button on
+Synchronisation runs **when you ask for it**: the folder's *Synchronise* button on
 the Knowledge page, or `POST /api/collections/<id>/folders/<folderId>`. There is no
 background watcher and no timer; a file you change is not picked up until
 the next sync. (A `sync` setting is stored with the folder, but nothing in

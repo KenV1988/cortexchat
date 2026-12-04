@@ -214,6 +214,83 @@ has not been tested.
 Details: [AGENTS.md](AGENTS.md), [TOOLS.md](TOOLS.md),
 [PERMISSIONS.md](PERMISSIONS.md).
 
+### Documents, pictures and files
+
+Everything here is read and stored on this PC, in the data folder beside
+the database (with the Windows installer:
+`%LOCALAPPDATA%\cortexchat-data`).
+
+- **Attach to a message.** The paper-clip button in the message box, drag
+  a file onto it, or paste a screenshot (Ctrl+V). Up to 10 files per
+  message. The chip shows when the file has been read.
+- **Knowledge** (sidebar): create a collection, upload files into it, and
+  link it to a project so that the project's conversations read it. For a
+  single message you can also pick collections in the message box.
+  Instead of uploading, you can approve a folder (for example
+  `C:\Users\<you>\Documents\Contracts`); it is read when you add it and
+  again each time you press **Synchronise** — not automatically. A drive
+  root, your whole user folder, `AppData`, system folders and folders that
+  hold keys or browser data are refused.
+- **Formats:** PDF, Word, Excel, PowerPoint, OpenDocument, RTF, CSV,
+  Markdown, HTML, JSON, YAML, XML, source code, and PNG / JPEG / WebP /
+  TIFF / GIF / AVIF pictures. Old `.doc` / `.xls` / `.ppt` files must be
+  saved as `.docx` / `.xlsx` / `.pptx` first. Password-protected files,
+  archives and programs are refused. Up to 50 MB per file, less on a PC
+  with little memory.
+- **Sources.** A reply that was given document passages cites them as
+  `[S1]`, `[S2]`. *Sources* under the reply lists what was supplied and
+  what was cited; click one to see the exact passage and its page, slide,
+  sheet or lines.
+- **Pictures.** Text in a picture is recognised on this PC (Estonian and
+  English print; no handwriting). If an installed Ollama model accepts
+  pictures, the picture itself is sent to it; if not, the line under the
+  reply says that the model could not see the picture and had only the
+  recognised text. To get the former, download a vision-capable model on
+  Settings → Models — cortexchat does not download one by itself.
+- **Save as file.** Under a reply, *Save as file* turns it into a Word,
+  PDF, PowerPoint, Excel, Markdown or text file. **Files** (sidebar)
+  lists generated files with their versions.
+- **Data analysis.** Open a spreadsheet or CSV document on the Knowledge
+  page to compute totals, groups and data-quality checks. The numbers are
+  computed by cortexchat, not by the model.
+
+Details: [KNOWLEDGE.md](KNOWLEDGE.md), [DOCUMENTS.md](DOCUMENTS.md),
+[VISION.md](VISION.md), [ARTIFACTS.md](ARTIFACTS.md),
+[DATA-ANALYSIS.md](DATA-ANALYSIS.md).
+
+### Internet research
+
+Off until you set it up, and never available in Private offline /
+local-only mode.
+
+1. Choose a search service and put it in `.env` (with the Windows
+   installer: `%LOCALAPPDATA%\cortexchat\.env`), then restart cortexchat:
+
+   ```
+   # your own SearXNG instance (its JSON format must be enabled) …
+   CORTEXCHAT_SEARXNG_URL=http://127.0.0.1:8888
+   # … or a Brave Search API key
+   BRAVE_SEARCH_API_KEY=<your key>
+   ```
+
+   There is no built-in search service. SearXNG is free software you run
+   yourself; Brave is a hosted service with its own terms and prices.
+2. In a chat, type the question and press **Research on the internet**.
+   A confirmation shows which service the queries go to and the limits of
+   the run (research: up to 4 searches and 6 pages; deep research: up to
+   12 searches and 16 pages in 3 rounds). Nothing is sent before you
+   confirm.
+3. The task page shows each search and each page, then a report with
+   numbered sources, their publication dates where the page states one,
+   and the date they were retrieved.
+
+The report is written by the model from the pages it was given; check the
+sources for anything that matters. Pages that need JavaScript or a
+sign-in cannot be read. Private offline mode stops cortexchat's own
+research requests; it is not a firewall for the PC.
+
+Details: [RESEARCH.md](RESEARCH.md).
+
 ### Checking a real installation
 
 ```bash
@@ -223,7 +300,16 @@ pnpm eval --model <model> --judge <a different model>         # a second model s
 pnpm bench:memory --all                                       # memory retrieval at 1,000 / 10,000 / 100,000 memories; no model needed
 node scripts/verify-runtime.mjs --app http://localhost:3000 --agent   # also runs one small agent task with the real model
 pnpm bench:agent                                              # agent safety controls with a scripted model; no model needed
+pnpm bench:documents                                          # file reading, OCR, hostile files, keyword search; no model needed
+pnpm bench:research                                           # address rules and fetch limits against local fixtures; no internet, no model
+pnpm bench:artifacts                                          # generated files reopened and checked; exact calculations; no model needed
+node scripts/e2e/phase5.mjs --ui                              # whole workflows on the built app, with stand-ins for the model and the web
 ```
+
+The last four are described in
+[PHASE5-BENCHMARKS.md](PHASE5-BENCHMARKS.md). They use no real model and
+no real website, so they show that cortexchat's own machinery works on
+your PC — not how well your model answers from a document or a picture.
 
 `--agent` creates a temporary folder with one small file, asks the
 installed model (through the running app) to read it and report a value,
@@ -257,7 +343,12 @@ model catalog and its sources are in [MODELS.md](MODELS.md).
 | Symptom | Cause / fix |
 | --- | --- |
 | Reply shows "fetch failed" | The routed model's provider is unreachable — usually Ollama isn't running (`ollama serve`) or the model isn't pulled (`ollama pull <id>`). |
-| "No configured provider has a model capable of…" | The request classified into a category none of your configured models cover (e.g. image/OCR/audio — not wired up yet, see README Known gaps) — or you have neither Ollama nor any API key set up. |
+| "No configured provider has a model capable of…" | The request classified into a category none of your configured models cover (e.g. audio, which is not available) — or you have neither Ollama nor any API key set up. |
+| A file is refused as "unsupported" although its name looks right | The type is read from the file's content, not its name. Old `.doc` / `.xls` / `.ppt`, password-protected files, archives and programs are refused; save as a current format or remove the password. |
+| A document stays "failed" | The reason is shown on the document. A scanned PDF beyond the OCR page limit, a damaged file or a file over the size limit are the usual causes. *Read again* retries. |
+| The reply says the model could not see the picture | No installed Ollama model reports vision support. Only the recognised text was supplied. Install a vision-capable model from Settings → Models. |
+| *Research on the internet* is unavailable | No search service is set in `.env`, or Private offline / `CORTEXCHAT_LOCAL_ONLY` is on. `GET /api/research` states the reason. |
+| Research finds results but reads no pages | The pages need JavaScript or a sign-in, disallow automated reading in `robots.txt`, or are on a private address. The task's steps say why each page was not read. |
 | Phone can't reach the server | Network access is not enabled in `.env` (`CORTEXCHAT_NETWORK_ACCESS` + `CORTEXCHAT_ACCESS_PASSWORD`), or the OS firewall is blocking port 3000, or phone and server are on different networks. |
 | "cortexchat only accepts connections addressed to this computer" | You opened the app by an address other than `localhost` while network access is off. Use `http://localhost:3000`, or enable network access. |
 | A long conversation's note says earlier messages were "sent as shortened excerpts" | Normal for a moment: the summary of older messages is built in the background and is used from the next message on. `/api/health` shows the background job counts. |

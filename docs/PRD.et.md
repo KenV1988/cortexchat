@@ -64,12 +64,12 @@ maksimaalne intelligentsus vati ja euro kohta.
   (§12).
 - Mitme kasutaja kontod ja autentimine — ühe kasutaja jaoks, ise
   majutatav.
-- Piltide mõistmine, OCR, heli — ruuter liigitab need, kuid neid ei saa
-  veel marsruutida; päringud lõpevad selge tüübitud veaga, mitte vale
-  käsitlemisega.
-- Veebiotsing / RAG dokumentide üle / pildisisend — 5. faas, teadlikult
-  mitte poolikult tehtud. (Tööriistade kasutus ja agendiülesanded valmisid
-  4. faasis, §7.4.)
+- Heli transkribeerimine ja video — ei ole saadaval.
+- Piltide loomine — teostamata; selle jaoks ei ole ka liidest.
+- Brauser uuringu jaoks (JavaScript, sisselogimine, vormid) ja kaustade
+  automaatne sünkroonimine. (Dokumendid, pildid, internetiuuring ja loodud
+  failid valmisid 5. faasis, §7.5; tööriistade kasutus ja
+  agendiülesanded 4. faasis, §7.4.)
 - Turvaline liivakast programmidele, mida agent käivitab — 6. faas.
 - Igasugune monetiseerimine. Projekt on MIT-litsentsiga ja tasuta.
 
@@ -179,12 +179,49 @@ vastu. **Ükski päris mudel ei ole agendiülesannet juhtinud.** Ei väideta
 midagi selle kohta, kui võimekas on kohalik mudel agendina, ega seda, et
 see oleks võrdne majutatud tippmudeliga. Vt `docs/AGENTS.md`.
 
-### 7.5 Plaanis (teekaardi järjekorras)
+### 7.5 Dokumendid, pilditaju, internetiuuring ja loodud failid (5. faas — teostatud; päris mudeliga, päris internetis ja Windowsis veel kontrollimata)
+
+| ID | Nõue | Olek |
+|----|------|------|
+| K1 | Teadmuskogud, mida saab siduda projektiga; vestlus loeb ainult oma manuseid, oma projekti kogusid ja sõnumi jaoks valitud kogusid | Valmis |
+| K2 | Faili tüüp määratakse sisu baitide, mitte nime järgi; programmid, arhiivid, vanad Office'i vormingud, krüptitud failid ja tundmatud binaarandmed lükatakse tagasi | Valmis |
+| K3 | PDF-i, Wordi, Exceli, PowerPointi, OpenDocumenti, RTF-i, CSV/TSV, Markdowni, HTML-i, JSON-i, YAML-i, XML-i ja lähtekoodi kohalik lugemine koos lehekülje / slaidi / lehe / rea asukohaga | Valmis (PDF-i pealkirjad on oletus kirjasuuruse järgi; PDF-i tabeleid ei taastata) |
+| K4 | Failide parsimine on rakendusest eraldatud aja- ja mälupiiriga; pahatahtlikud failid peetakse kinni | Valmis — töölõim, **mitte liivakast**; mälupiir ei kehti, kui Node käivitati üldise mälusuvandiga, ja rakendus teatab sellest |
+| K5 | Kohalik tekstituvastus (OCR) eesti ja inglise keeles piltidele ja skannitud lehtedele, märgitud OCR-ina; töö ajal ei laadita midagi alla | Valmis (ainult trükitekst; **käekirja ei tuvastata**) |
+| K6 | Hübriidotsing dokumentidest: märksõnaotsing eesti ja inglise tüvede ning ebareeglipäraste vormidega, lisaks vektorid ainult kohalikult manustusmudelilt | Valmis (vektoriosa mõõtmata: vajab päris manustusmudelit) |
+| K7 | Tõendid antakse nummerdatud lõikudena kontekstikoostaja kaudu; viiteid kontrollib rakendus; iga vastuse juures salvestatakse ja näidatakse, mis anti kaasa ja millele viidati | Valmis |
+| K8 | Dokumendid on mälust lahus; dokumendi kustutamine eemaldab faili, versioonid, teksti, indeksikirjed, vektorid ja salvestatud viited; ajutine vestlus ei jäta midagi maha | Valmis |
+| K9 | Kinnitatud kaustad; süsteemi-, kodu- ja saladuste asukohti ei saa kinnitada | Valmis — sünkroonitakse **ainult kasutaja soovil**; taustal jälgimist ei ole |
+| K10 | Pildiga sõnum suunatakse paigaldatud mudelile, mis pilte vastu võtab, ilma koodi kirjutatud mudelinimedeta; muul juhul öeldakse mudelile, et ta pilti ei näe, ja vastuse juures on kirjas, et kaasa anti ainult tuvastatud tekst | Valmis (pildid liiguvad ainult Ollama adapteri kaudu) |
+| K11 | Internetiuuring ülesandepõhise, kasutaja kinnitatud võimalusena kasutaja seadistatud otsinguteenusega (oma SearXNG või Brave Search API); ainult-kohalikus režiimis keelatud; kindlad piirid otsingutele, allikatele ja ringidele | Valmis |
+| K12 | Ohutu allalaadimine: ainult http/https; privaatsed, tagasisilmus-, metaandmete ja sisevõrgu aadressid keelatud nii aadressi, selle DNS-vastuste kui ka ümbersuunamiste puhul; mahu-, aja-, tüübi- ja sageduspiirid; robots.txt; ei JavaScripti, küpsiseid ega mandaate | Valmis (rakenduse reegel, **mitte tulemüür**) |
+| K13 | Veebi- ja dokumenditekst on ebausaldusväärne andmestik, mis ei saa anda ühtki luba; pärast välise sisu lugemist vajavad kirjutamine ja programmi käivitamine uut kinnitust | Valmis |
+| K14 | Väljuvaid päringuid kontrollitakse: saladused keelatakse; privaatset teksti ei saadeta ilma kinnituseta | Valmis (sõnapõhine; ümber sõnastatud privaatset fakti ära ei tunta) |
+| K15 | Uuringuaruanded nummerdatud allikate, lehel märgitud avaldamiskuupäevade ja allalaadimise kuupäevadega; väljamõeldud viited eemaldatakse | Valmis (aruande tekst on mudeli oma ja märgitud kontrollimata) |
+| K16 | Wordi, Exceli, PowerPointi, PDF-i ja tekstifailid koostab rakendus kontrollitud kirjelduse põhjal, avab need uuesti ja kontrollib; versioonid säilivad, midagi ei kirjutata üle, makrosid ega skripte ei ole | Valmis (ükski automaatkontroll ei avanud faile Microsoft Office'is) |
+| K17 | Täpne andmeanalüüs arvutustabelite ja CSV-tabelite üle kümnendarvutusega, eesti ja inglise arvuvormingud, genereeritud koodi ei käivitata | Valmis |
+| K18 | Enne paika pandud kriteeriumidega võrdlustestid dokumentidele, uuringule ja loodud failidele; ehitatud rakenduse täielik läbijooks | Tulemused: `docs/PHASE5-BENCHMARKS.md` |
+| K19 | Piltide loomine | **Tegemata** — teostust ega liidest ei ole |
+| K20 | Heli transkribeerimine, video | **Tegemata** |
+| K21 | Kaustade automaatne sünkroonimine | **Tegemata** |
+
+„Valmis" tähendab: teostatud ning kaetud automaattestide, mudelita
+võrdlustesti ja ehitatud rakenduse läbijooksuga mudelikäituri ja
+interneti asendajate vastu. **Ükski päris mudel ei ole dokumendi põhjal
+vastanud, pilti vaadanud ega uuringuaruannet kirjutanud ning ühegi päris
+veebisaidiga ei ole ühendust võetud.** Ei väideta midagi vastuste
+kvaliteedi, piltide mõistmise ega päris otsingutulemuste kohta ega seda,
+et kohalik mudel oleks võrdne majutatud tippmudeliga. Võrguühenduseta
+režiim on rakenduse reegel; seda ei kirjeldata kogu arvuti võrgust
+eraldamisena. Vt `docs/KNOWLEDGE.md`, `docs/DOCUMENTS.md`,
+`docs/VISION.md`, `docs/RESEARCH.md`, `docs/ARTIFACTS.md`,
+`docs/DATA-ANALYSIS.md` (inglise keeles).
+
+### 7.6 Plaanis (teekaardi järjekorras)
 
 | ID | Nõue | Faas |
 |----|------|------|
-| P2 | Dokumendid (viidatud kohalik otsing), pilditaju ja internetiuuringud | 5 |
-| P3 | Professionaalne Windowsi töölauarakendus: paigaldaja, uuendused, eesti- ja ingliskeelne liides, saladused Windowsi mandaadihalduris, varundus | 6 |
+| P3 | Professionaalne Windowsi töölauarakendus, kasutajaliidese ja -kogemuse täielik uuendamine ning lokaliseerimine: paigaldaja, uuendused, ümber kujundatud eesti- ja ingliskeelne liides, saladused Windowsi mandaadihalduris, varundus — **järgmine; alustamata** | 6 |
 | P4 | Optimeerimine ja kohalik tootmisväljalase | 7 |
 | P5 | Kaugligipääs ja pilvetaristu | 8 |
 | P6 | Kommertslik SaaS-platvorm: kontod, arveldus, mitu kasutajat | 9 |
@@ -252,6 +289,9 @@ null sõltuvust), `packages/providers` (LLM-adapterid), `packages/db`
 ## 13. Verstapostid
 
 - **V1 (valmis):** kõik §7.1 punktid — töötav, testitud, dokumenteeritud.
-- **V2–V9:** üks teekaardi faas korraga (§7.2–7.4), igaüks valmib täielikult
-  töötava ja testituna enne järgmise alustamist. 2.–4. faas on teostatud
-  ja ootavad kontrolli Windowsi arvutis päris mudeliga.
+- **V2–V9:** üks teekaardi faas korraga (§7.2–7.6), kokku üheksa faasi,
+  igaüks valmib täielikult töötava ja testituna enne järgmise alustamist.
+  2.–5. faas on teostatud ja ootavad kontrolli Windowsi arvutis päris
+  mudeliga. 6. faas — professionaalne Windowsi töölauarakendus,
+  kasutajaliidese ja -kogemuse täielik uuendamine ning lokaliseerimine —
+  on järgmine ja alustamata.

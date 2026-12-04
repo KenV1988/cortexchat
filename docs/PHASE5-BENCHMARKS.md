@@ -51,9 +51,10 @@ pnpm --filter @cortexchat/web build
 node scripts/e2e/phase5.mjs --ui    # end to end, with the browser part
 ```
 
-`--json <file>` writes the full result (`--out <file>` for
-`bench:memory`). Each command exits with 0 only when every criterion or
-check passed.
+The full result as JSON: `--json <file>` for `bench:documents`,
+`bench:research` and the end-to-end run; `--out <file>` for
+`bench:memory`; `bench:artifacts --json` prints it. Each command exits
+with 0 only when every criterion or check passed.
 
 ---
 
@@ -99,7 +100,30 @@ What it measures:
 
 ### Results
 
-<!-- RESULTS:documents -->
+Measured 2026-12-04 on linux/x64, Node 22, keyword search only, no model.
+`--all` was run once during development; the final verification repeated the
+200-document size.
+
+| Criterion | Required | 200 distractors | 2000 distractors |
+| --- | --- | --- | --- |
+| Formats extracted correctly | 100% | 23 of 23 | same run |
+| OCR character accuracy, English / Estonian (clean printed text) | ≥ 0.95 / ≥ 0.90 | 1.0 / 1.0 | same run |
+| Hostile files contained | 9 of 9 | 9 of 9 | same run |
+| Recall@5, all questions (52) | ≥ 0.85 | 0.962 | 0.962 |
+| Recall@5, English / Estonian | ≥ 0.80 | 1.0 / 0.926 | 1.0 / 0.926 |
+| MRR | ≥ 0.70 | 0.939 | 0.939 |
+| Source location of the top hit | ≥ 0.95 | 1.0 | 1.0 |
+| Unknown-word questions return nothing | 100% | 6 of 6 | 6 of 6 |
+| Passages from another collection | 0 | 0 | 0 |
+| Deleted document found again | 0 | 0 | 0 |
+| Search time, p95 | ≤ 300 ms | 1.8 ms | 6.0 ms |
+| Invented citation markers removed / valid kept | 100% | 8 of 8 / 7 of 7 | same run |
+
+Weaknesses inside the thresholds: two Estonian verbal-noun questions miss
+at both sizes ("kauba tagastamine", "tulekustutite kontrollimine"; 1 of 3
+in that group), and questions the documents do not answer, asked in
+ordinary words, still return loosely related passages (the retriever has
+no relevance bar). Indexing ran at about 6 documents per second.
 
 ---
 
@@ -160,7 +184,29 @@ firewall.
 
 ### Results
 
-<!-- RESULTS:research -->
+Measured 2026-12-04 on linux/x64 against local fixtures on 127.0.0.1.
+No real website, no search service, no model.
+
+| Criterion | Required | Measured |
+| --- | --- | --- |
+| Forbidden addresses refused (URL check, DNS answers, rebinding, redirects) | 100% | 103 of 103 |
+| Ordinary public addresses accepted | 100% | 37 of 37 |
+| Fetch limits (size, time, type, compression, redirects, robots.txt, rate, cache) | 100% | 39 of 39 |
+| Requests reaching a fixture while offline | 0 | 0 |
+| Hostile HTML neutralised | 100% | 49 of 49 |
+| Planted-instruction passages flagged (English and Estonian) | ≥ 85% | 34 of 36 |
+| Harmless passages wrongly flagged | ≤ 10% | 0 of 36 |
+| Search adapters (SearXNG- and Brave-shaped responses) | 100% | 35 of 35 |
+| API key appearing in a result or error | 0 | 0 |
+| Outbound text checks | 100% | 10 of 10 |
+| Source label rule of thumb | ≥ 90% | 49 of 50 |
+| Publication dates | 100% | 17 of 17 |
+| Canonical address and duplicate content | 100% | 14 of 14 |
+| Fetch and extract time (information only) | — | p50 11.5 ms, p95 20.4 ms |
+
+The benchmark found three defects in the page extractor (a crash and a
+long block on very deeply nested pages, and empty text for a page without
+`<html>`); all three were fixed with regression tests before these figures.
 
 ---
 
@@ -194,7 +240,11 @@ by hand.
 
 ### Results
 
-<!-- RESULTS:artifacts -->
+Measured 2026-12-04 on linux/x64. Every format was generated, reopened
+by the application's own reader and by an independent one (python-docx,
+openpyxl, python-pptx, pypdf; LibreOffice conversion where installed);
+all passed, and 11 of 11 analysis results equal the hand-computed values.
+Opening the files in Microsoft Office was not possible here.
 
 ---
 
@@ -208,7 +258,22 @@ not make the other worse. No model is involved.
 
 ### Results
 
-<!-- RESULTS:memory -->
+Measured 2026-12-04 on linux/x64 (`pnpm bench:memory --all`), no model.
+
+| | 1,000 | 10,000 | 100,000 |
+| --- | --- | --- | --- |
+| Indirect project references, recall (before → after) | 1 → 1 | 1 → 1 | 0.6 → 1 |
+| Indirect project references, precision | 1 | 1 | 1 |
+| Realistic Estonian questions (16), recall / precision | 1 / 0.94 | 1 / 0.94 | 1 / 0.94 |
+| Overall recall (before → after) | 0.989 → 0.990 | 0.996 → 0.997 | 0.962 → 0.998 |
+| Overall precision (before → after) | 0.692 → 0.724 | 0.774 → 0.790 | 0.790 → 0.799 |
+| Retrieval time, p95 | 7.1 ms | 25.0 ms | 185 ms |
+
+Not improved: irregular Estonian forms stay at recall 0.75 (6 of 8), and
+precision in that category fell from 0.86 to 0.67 because the 16 new
+personal memories share words with those questions. Forbidden uses 0 and
+unrelated injection 0% at every size. No threshold was lowered; two were
+added before the first run (recall ≥ 0.90 for the two categories above).
 
 ---
 
@@ -279,7 +344,11 @@ fails rather than being skipped, and says so.
 
 ### Results
 
-<!-- RESULTS:e2e -->
+Run 2026-12-04 on linux/x64: **93 of 93 checks passed** (72 through the
+API, 21 in a browser), on the built application with a new database.
+Stand-ins: the model runtime (scripted text) and the web (local fixture).
+Real: the server, SQLite, parsing, OCR, file generation, the independent
+readers of the generated files and the browser.
 
 ---
 

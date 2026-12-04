@@ -136,7 +136,59 @@ approved appear as `mcp_<server>_<tool>`. Every one of them is
 tool for the task or workspace. Their descriptions come from the server and
 are treated as untrusted text. See `PERMISSIONS.md` → MCP.
 
+## Knowledge, data and files (no workspace needed)
+
+Offered to every task, whatever its profile. They are defined in
+`apps/web/lib/server/appTools.ts`, because they use the document and
+artifact stores.
+
+| Tool | Permission | What it does |
+| --- | --- | --- |
+| `kb_search` | read | Searches the documents the task may read — the collections it was given and the files attached to its conversation — and returns passages with their exact location. Nothing outside that scope is searched ([`KNOWLEDGE.md`](KNOWLEDGE.md)) |
+| `doc_read` | read | Reads the extracted text of one of those documents, part by part |
+| `data_analyze` | read | Exact calculations over a table of a stored spreadsheet or CSV: profile, describe, query, duplicates, quality. The application computes; no code is run ([`DATA-ANALYSIS.md`](DATA-ANALYSIS.md)) |
+| `artifact_create` | read (no approval) | Builds a Word, Excel, PowerPoint, PDF or text file from a specification the model supplies. The application validates the specification, builds the file, reopens it to check it, and stores it as a new version in its own files folder ([`ARTIFACTS.md`](ARTIFACTS.md)) |
+
+`artifact_create` runs without asking although it creates a file: it can
+write only into the application's own `artifacts/` folder, never into a
+workspace or anywhere else, it never overwrites, and what it writes
+cannot contain a macro or a script. To put a file into a project folder
+the task must use `fs_write`, which asks.
+
+Document text returned by these tools is data. It is cut to size like any
+tool result, and what a task read through them is remembered for the
+length of the task so that it cannot be sent out in a search query
+unnoticed.
+
+## Internet (only when internet was switched on for the task)
+
+| Tool | Permission | What it does |
+| --- | --- | --- |
+| `web_search` | read; **high impact** when the query contains text the task read from your private data | Sends one query to the search service you configured; returns titles, addresses and snippets |
+| `web_fetch` | read; **high impact** when the address contains such text | Retrieves one public page through the safe fetcher and returns its main text, title and stated dates |
+
+- These tools are not offered at all unless the task was started with
+  internet access, and are denied (`internet_not_enabled`) if asked for
+  anyway. Only you can switch it on, when starting the task.
+- In local-only / Private offline mode they are denied (`offline`).
+- With no search service configured, `web_search` fails with a message
+  saying what to set.
+- Private, loopback, internal and metadata addresses, the app's own
+  address and the model runtime are refused by the fetcher
+  ([`RESEARCH.md`](RESEARCH.md)).
+- A query or address that looks like it contains a password or key is
+  refused outright.
+- What comes back is untrusted. After the first result from either tool —
+  or from an MCP tool — the task counts as having read outside content:
+  standing permissions stop applying to writes and programs, which ask
+  again each time ([`PERMISSIONS.md`](PERMISSIONS.md)).
+
+A *research* task ([`RESEARCH.md`](RESEARCH.md)) does not use these tools
+freely: the application runs a fixed search–retrieve–write pipeline.
+
 ## Not available
 
-No browser, web search or HTTP tool (Phase 5). No tool reads the clipboard,
-the screen, e-mail or anything outside an approved folder.
+No browser: no JavaScript, sign-in, forms or screenshots. No tool sends
+e-mail, posts anything, or uploads a file. No tool reads the clipboard,
+the screen, e-mail, or anything outside an approved folder and the
+documents in the task's scope. No image generation.

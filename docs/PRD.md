@@ -59,10 +59,12 @@ per dollar.
 
 - Native binaries (.exe/.dmg/.apk/.ipa) — planned via Tauri/Expo (§12).
 - Multi-user accounts and authentication — single-user, self-hosted.
-- Image understanding, OCR, audio — classified by the router but not yet
-  routable; requests fail with a typed error rather than mishandling.
-- Web search / RAG over documents / image input — Phase 5, deliberately
-  not stubbed. (Tool use and agent tasks were built in Phase 4, §7.4.)
+- Audio transcription and video — not available.
+- Image generation — not implemented; no interface exists for it.
+- A browser for research (JavaScript, sign-in, forms) and automatic
+  folder synchronisation. (Documents, pictures, internet research and
+  generated files were built in Phase 5, §7.5; tool use and agent tasks
+  in Phase 4, §7.4.)
 - A security sandbox for programs an agent starts — Phase 6.
 - Monetization of any kind. The project is MIT-licensed and free.
 
@@ -170,12 +172,48 @@ for Ollama. **No real model has driven an agent task.** No claim is made
 about how capable a local model is as an agent, or that it matches a
 hosted frontier model. See `docs/AGENTS.md`.
 
-### 7.5 Planned (in roadmap order)
+### 7.5 Documents, vision, internet research and generated files (Phase 5 — implemented; not yet verified with a real model, on the real internet or on Windows)
+
+| ID | Requirement | Status |
+|----|-------------|--------|
+| K1 | Knowledge collections that can be associated with a project; a conversation reads only its own attachments, its project's collections and the collections picked for the message | Done |
+| K2 | Files are typed by their bytes, not their name; programs, archives, old Office formats, encrypted files and unknown binary data are refused | Done |
+| K3 | Local reading of PDF, Word, Excel, PowerPoint, OpenDocument, RTF, CSV/TSV, Markdown, HTML, JSON, YAML, XML and source code, with page / slide / sheet / line locators | Done (PDF headings are a guess from font size; PDF tables are not reconstructed) |
+| K4 | Parsing isolated from the app with time and memory limits; hostile files contained | Done — a worker thread, **not a sandbox**; the memory limit is not in force under a global Node heap option, and the app reports this |
+| K5 | Local OCR in Estonian and English for pictures and scanned pages, marked as OCR, nothing downloaded at run time | Done (print only; **no handwriting recognition**) |
+| K6 | Hybrid document retrieval: keyword search with Estonian and English stemming and irregular forms, plus vectors from a local embedding model only | Done (vector half not measured: needs a real embedding model) |
+| K7 | Evidence supplied as numbered excerpts through the context assembler; citations validated by the application; supplied and cited sources stored and shown per reply | Done |
+| K8 | Documents kept apart from memory; deleting a document removes file, versions, text, index entries, vectors and stored citations; temporary chats leave nothing | Done |
+| K9 | Approved folders with refusal of system, home and secret locations | Done — synchronised **on request only**; no background watcher |
+| K10 | Pictures routed to an installed model that accepts images, with no hard-coded model names; otherwise the model is told it cannot see and the reply says only recognised text was supplied | Done (pictures pass through the Ollama adapter only) |
+| K11 | Internet research as a per-task, user-confirmed capability with a user-configured search service (own SearXNG or Brave Search API); refused in local-only mode; fixed limits on searches, sources and rounds | Done |
+| K12 | Safe retrieval: http/https only; private, loopback, metadata and internal addresses refused on the address, its DNS answers and redirects; size, time, type and rate limits; robots.txt; no JavaScript, cookies or credentials | Done (application policy, **not a firewall**) |
+| K13 | Web and document text treated as untrusted data that can grant nothing; after outside content is read, writes and program starts need fresh approval | Done |
+| K14 | Outgoing queries checked: secrets refused; private text not sent without approval | Done (word-based; reworded private facts are not recognised) |
+| K15 | Research reports with numbered sources, stated publication dates, retrieval dates, and invented citations removed | Done (the report text is the model's and is labelled as not verified) |
+| K16 | Generated Word, Excel, PowerPoint, PDF and text files built by the application from a validated specification, reopened and checked, versioned, never overwritten, with no macros or scripts | Done (not opened in Microsoft Office by any automated check) |
+| K17 | Exact data analysis over spreadsheet and CSV tables in decimal arithmetic, Estonian and English number formats, no generated code | Done |
+| K18 | Benchmarks with criteria fixed beforehand for documents, research, generated files; end-to-end run of the built application | See `docs/PHASE5-BENCHMARKS.md` for results |
+| K19 | Image generation | **Not done** — no implementation and no interface |
+| K20 | Audio transcription, video | **Not done** |
+| K21 | Automatic folder synchronisation | **Not done** |
+
+"Done" means implemented and covered by automated tests, a benchmark
+without a model, and a run of the built application against stand-ins for
+the model runtime and for the internet. **No real model has answered from
+a document, looked at a picture or written a research report, and no real
+website was contacted.** No claim is made about answer quality, about
+picture understanding, about real search results, or that a local model
+matches a hosted frontier model. Offline mode is a rule of the
+application and is not described as machine-wide network isolation. See
+`docs/KNOWLEDGE.md`, `docs/DOCUMENTS.md`, `docs/VISION.md`,
+`docs/RESEARCH.md`, `docs/ARTIFACTS.md`, `docs/DATA-ANALYSIS.md`.
+
+### 7.6 Planned (in roadmap order)
 
 | ID | Requirement | Phase |
 |----|-------------|-------|
-| P2 | Documents (cited local retrieval), vision and internet research | 5 |
-| P3 | Professional Windows desktop application: installer, updates, Estonian and English interface, secrets in Windows Credential Manager, backup | 6 |
+| P3 | Professional Windows Desktop Application, Complete UI/UX Modernization and Localization: installer, updates, redesigned interface in Estonian and English, secrets in Windows Credential Manager, backup — **next; not started** | 6 |
 | P4 | Optimization and local production release | 7 |
 | P5 | Remote access and cloud infrastructure | 8 |
 | P6 | Commercial SaaS platform: accounts, billing, multi-user | 9 |
@@ -242,6 +280,8 @@ memory), `apps/web` (Next.js UI + API). Full detail in
 ## 13. Milestones
 
 - **M1 (shipped):** everything in §7.1 — working, tested, documented.
-- **M2–M9:** one roadmap phase each (§7.2–7.4), each landing fully working
-  with tests before the next begins. Phases 2–4 are implemented and await
-  verification on the Windows PC with a real model.
+- **M2–M9:** one roadmap phase each (§7.2–7.6), nine phases in all, each
+  landing fully working with tests before the next begins. Phases 2–5 are
+  implemented and await verification on the Windows PC with a real model.
+  Phase 6 — Professional Windows Desktop Application, Complete UI/UX
+  Modernization and Localization — is next and has not been started.

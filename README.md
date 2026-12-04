@@ -22,8 +22,10 @@ ones, and nothing here claims that.
 Status: the hardware-aware layer (Phase 2) is implemented and covered by
 automated tests, but **has not yet been run against a real Ollama or on a
 Windows PC** — see [Known gaps](#known-gaps) and
-[DEVELOPMENT-ROADMAP.md](DEVELOPMENT-ROADMAP.md). Document upload, tools,
-agents, voice and image input are not built yet; see [Roadmap](#roadmap).
+[DEVELOPMENT-ROADMAP.md](DEVELOPMENT-ROADMAP.md). The same holds for
+memory, agent tasks, documents, pictures and internet research: built and
+tested against stand-ins, not yet used with a real model. Voice and image
+generation are not built; see [Roadmap](#roadmap).
 
 ## Why
 

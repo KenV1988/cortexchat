@@ -7,8 +7,9 @@ are in [`CLAUDE.md`](CLAUDE.md) ("Permanent product requirements").
 Status words used here: **done** = implemented and verified as described;
 **partly** = works, with the stated limit; **not started**.
 
-Last updated: 2026-12-04 (end of Phase 4 development; real-model and
-Windows verification outstanding — see §7 "Verification backlog").
+Last updated: 2026-12-04 (end of Phase 5 development; real-model, real
+internet and Windows verification outstanding — see §7 "Verification
+backlog").
 
 ## 1. Current implementation status
 
@@ -18,8 +19,8 @@ Windows verification outstanding — see §7 "Verification backlog").
 | 2 | Local AI intelligence engine | **partly** — implemented, covered by automated tests and a run against a stand-in for Ollama; not yet run against a real Ollama or on Windows (§7) |
 | 3 | Intelligent persistent memory | **partly** — implemented, covered by automated tests, a benchmark and an end-to-end run of the built app against the stand-in; extraction quality with a real model and behaviour on Windows are not verified (§7) |
 | 4 | Advanced reasoning, autonomous agents and tool execution | **partly** — implemented, covered by automated tests, a control benchmark with a scripted model and an end-to-end run of the built app against the stand-in; **no real model has driven an agent task**, nothing was run on Windows, and programs are not sandboxed (§3, §7) |
-| 5 | Documents, vision and internet research | not started (next; budget accounting only) |
-| 6 | Professional Windows desktop application | not started |
+| 5 | Document intelligence, knowledge collections, vision, internet research and artifact generation | **partly** — implemented, covered by automated tests, five benchmarks with criteria fixed beforehand and an end-to-end run of the built app (with a browser) against stand-ins for the model runtime and the web; **no real model has answered from a document, seen a picture or written a research report, no real website or search service was contacted**, nothing was run on Windows, folder sync is on request only and image generation is not implemented (§3, §7) |
+| 6 | Professional Windows desktop application, complete UI/UX modernization and localization | not started (next) |
 | 7 | Optimization and local production release | not started |
 | 8 | Remote access and cloud infrastructure | not started |
 | 9 | Commercial SaaS platform | not started |
@@ -150,9 +151,40 @@ All six have a regression test that fails without the fix.
 
 All have a regression test that fails without the fix.
 
+### Fixed in Phase 5
+
+| Defect | Fix |
+| --- | --- |
+| A tool step whose program exited with an error was shown with the same tick as a successful one | Steps carry `failed` (ran and reported failure) apart from `error` (could not be carried out); the timeline shows ✗ and the wording; regression tests in `packages/agent` and the end-to-end run |
+| In local-only mode a started program could still use the network (only program names were checked) | Execution goes through a backend abstraction; where the app cannot cut a program off from the network, offline mode starts no program at all, and unverified MCP processes, hosted inference and internet tools are refused (`packages/agent/src/execution.ts`) |
+| Indirect project references at 100,000 memories reached recall 0.6 | The same words are also searched inside the conversation's project when the message names no project; recall 1.0 at all three sizes with precision unchanged or better |
+| The last document excerpt could be dropped from a nearly empty prompt | The assembler counted the documents heading too short; fixed with a regression test |
+| A search result on a private host the user had explicitly allowed was discarded | Search results are judged with the same address policy as the fetcher |
+| A deeply nested web page crashed or blocked the page extractor; a page without `<html>` gave no text | Iterative tree walk, depth limit for the readability pass, wrapping of bare fragments; regression tests |
+| "2 * 3 * 4" lost its asterisks, and "1,234" or "40 %" were silently turned into numbers, when a file was made from text | Emphasis marks must hug the text; an amount that can be read two ways, and a percentage, stay text as written |
+| An Estonian verbal noun ("tagastamine") did not find the verb in a document ("tagastada") | `verbalNounStem` adds the verb stem to the document keyword search |
+
 ### Open
 
-| Defect / limit | Impact | Planned |
+| Defect / limit (Phase 5) | Impact | Planned |
+| --- | --- | --- |
+| **No real model has answered from a document, looked at a picture or written a research report.** Evidence handling, citation checking and limits are verified with scripted text | Whether a local model cites correctly, admits missing evidence or resists text planted in a document is unknown | `pnpm verify:runtime --app … --documents` and hand-run checks on the Windows PC (§7) |
+| **No real website or search service was contacted.** Research ran against a local fixture | Bot protection, consent pages, JavaScript-only pages, TLS problems and real SearXNG / Brave responses are unverified | §7 |
+| Application rules are not machine-wide isolation | Offline mode stops the app's own requests and, where it cannot isolate a program, stops starting programs; it does not cut the computer off from the network. Files are parsed in a worker thread with limits, which is not a sandbox | Phase 6 (Windows Job Object / restricted token) |
+| The parser's memory limit is not applied when Node is started with a global heap option (`NODE_OPTIONS=--max-old-space-size`) | Only the time and size limits bound a parse then; reported in Settings and diagnostics | Phase 6: parse in a child process |
+| Folder sync is on request only | An approved folder is re-read when the user asks; there is no watcher or schedule | Phase 7 |
+| Image generation is not implemented | Only the provider interface exists; the app says so | When a verified local provider exists |
+| Instruction-like text in pages and documents is flagged by bounded patterns (34 of 36 in the benchmark) | A flag can be missed; the protection is structural (such text can never start a tool or grant a permission), not the flag | Inherent |
+| Document keyword search misses some Estonian forms: consonant gradation ("kauba" / "kaupa") and verbal nouns among many similar documents (1 of 3 in the benchmark) | Lower recall for those questions without an embedding model | Phase 7 |
+| The document retriever has no relevance bar | A question the documents do not answer can still return loosely related passages; saying "not in the documents" is left to the model and the supplied rule | Phase 7, from real-model measurements |
+| Irregular Estonian forms in memory still reach recall 0.75 (6 of 8); precision in that category fell to 0.67 after 16 personal memories were added to the benchmark | Unchanged recall for those words | Phase 7 |
+| Vector search over documents is not benchmarked | Needs a real embedding model; with the stand-in its order is arbitrary | §7 |
+| PDF headings are recognised from font size and PDF tables are kept as lines of text | Structure of complex PDFs is approximate; stated as a warning on each PDF | Phase 7 |
+| Handwriting, photographed or skewed scans are not measured | OCR figures apply to clean printed text only | — |
+| `artifact_create` in an agent task needs no approval | It only adds a new file to the app's own store (never overwrites, counted against task limits) | Review with Phase 6 UI |
+| The finance helpers in `packages/artifacts/src/analysis/finance.ts` are not reachable from the UI, API or tools | Tested code without a caller | Phase 7 or remove |
+
+| Defect / limit (earlier phases) | Impact | Planned |
 | --- | --- | --- |
 | **No real model has driven an agent task.** The controls are tested with a scripted model | Whether a local model chooses sensible tools, emits valid requests and writes correct patches — in English or Estonian — is unknown. Small models may fail often | `pnpm verify:runtime --app … --agent` and hand-run tasks on the Windows PC (§7) |
 | **Programs an agent starts are not sandboxed** | An approved program runs under the user's account with the user's rights and network. The app controls what starts, not what it then does | Phase 6: Windows Job Object / restricted token; stated in the UI and docs |
@@ -160,11 +192,8 @@ All have a regression test that fails without the fix.
 | Secret detection for agent tools is pattern-based | A secret of unusual shape in an ordinary file can be read or committed | Review the staged diff shown before approving a commit |
 | Prompt injection is limited by structure, not detected reliably | A model can still be talked into *asking* for a harmful action or misreporting; the user sees the real request | Inherent; a sandbox (Phase 6) narrows the damage |
 | One agent task runs at a time | A second task waits | Phase 7, from measurements |
-| A tool step whose program exited with an error is shown with the same tick as a successful one in the timeline (the exit code is shown beside it and used for verification) | Cosmetic, but easy to misread | Phase 6 redesign |
 | MCP: local stdio servers only, exercised with a test server only | No real third-party server was connected; remote servers are unsupported by design for now | §7; remote MCP with Phase 8 |
 | Behaviour of a running task across Windows sleep or a closed desktop window is not verified | Unattended long tasks are not claimed to work | §7 |
-| Irregular Estonian forms outside the table still miss (benchmark 6 of 8) | Lower recall for those words | Phase 7 |
-| Indirect project references at 100,000 memories reach recall 0.6 | "Continue where we left off" may miss on a very large memory | Phase 7 |
 | **Nothing has been run against a real Ollama, a real model or a Windows PC.** The build environment cannot run Ollama or PowerShell | The Ollama adapter, model management, memory figures, speed and the diagnostics script are verified against a stand-in or not executed at all | Run the two commands in §7 on the Windows 11 PC; fix what they show |
 | `installers/windows/cortexchat-diagnostics.ps1` has never been executed | It may contain errors that only PowerShell would show | Same |
 | Catalog sizes, licences and features were not read first-hand | A recommendation may be off by a size class | `docs/MODELS.md` says how to re-check; live data from Ollama corrects installed models |
@@ -305,14 +334,46 @@ interface text (Phase 6); documents, vision and internet research
 (Phase 5); remote MCP, accounts and cloud execution (Phases 8–9). The
 boundaries kept for those are listed in `docs/ARCHITECTURE.md`.
 
-### Phase 5 — Documents, vision and internet research
+### Phase 5 — Document intelligence, knowledge collections, vision, internet research and artifact generation (implemented; real-model, real-internet and Windows verification outstanding)
 
-Local ingestion of documents with cited retrieval (the `documents` budget
-already exists in the context planner), image understanding with a local
-vision model (closes the image / OCR gap the router reports), and
-internet research as an explicit, visible, user-enabled capability.
+- **Security first:** execution backends with honest isolation reporting;
+  strict offline refuses programs it cannot isolate, unverified MCP
+  processes, hosted inference and every internet tool; untrusted content
+  (files, pages, pictures, tool results) can never grant a permission or
+  start a tool — enforced in code, not in the prompt.
+- **Documents:** type decided from the bytes; PDF, Word, OpenDocument,
+  RTF, text, Markdown, HTML, Excel, CSV/TSV, PowerPoint, JSON, XML, YAML,
+  source code and pictures; local OCR in Estonian and English; parsing in
+  a worker thread with limits; versions, replacement, cancellation,
+  restart recovery and complete deletion (`docs/DOCUMENTS.md`).
+- **Knowledge collections:** per-project collections, approved folders
+  (re-read on request), scope rule per conversation, kept apart from
+  personal memory (`docs/KNOWLEDGE.md`).
+- **Retrieval and citations:** hybrid search (keyword with Estonian and
+  English stems, identifiers, phrases, vectors from the local embedding
+  model), numbered evidence through the context assembler, citation
+  markers checked by the app, "supplied" versus "cited" shown per reply.
+- **Vision:** a picture routes the turn to an installed model that
+  accepts pictures; otherwise the model is told it cannot see and gets
+  recognised text only, and the reply says so (`docs/VISION.md`).
+- **Internet research:** off by default; the user's own SearXNG instance
+  or Brave API key; private addresses refused also after redirects and
+  DNS resolution; robots.txt honoured; no page script is run; fixed
+  limits for research and deep research; private text is not put into a
+  query without disclosure (`docs/RESEARCH.md`).
+- **Generated files:** real DOCX, XLSX, PPTX and PDF plus text formats,
+  reopened and checked after writing, versioned, never overwritten, no
+  macros or scripts; exact calculations over tables by the application
+  (`docs/ARTIFACTS.md`, `docs/DATA-ANALYSIS.md`).
+- **Memory:** indirect project references and more Estonian forms
+  (`docs/MEMORY.md`).
+- **Evidence:** `docs/PHASE5-BENCHMARKS.md`.
 
-### Phase 6 — Professional Windows desktop application
+Not in this phase: a sandbox for started programs and for file parsing,
+the Estonian interface text and the redesign (Phase 6); folder watching
+and a relevance bar for document search (Phase 7); image generation.
+
+### Phase 6 — Professional Windows desktop application, complete UI/UX modernization and localization
 
 Signed installer, updates, start with Windows; full interface redesign
 with Estonian and English text; secrets in Windows Credential Manager;
@@ -492,7 +553,57 @@ application against the stand-in (API and browser):
 All checked items were measured with a scripted model or the stand-in.
 They show that the controls hold; they say nothing about model capability.
 
+### Phase 5
+
+- [x] Execution backends report what they isolate; strict offline starts
+      no program it cannot cut off from the network (unit tests, end-to-end).
+- [x] Every supported format is extracted with correct source locations;
+      hostile files are refused or fail cleanly (`pnpm bench:documents`).
+- [x] Local OCR in Estonian and English on clean printed text.
+- [x] Citations: invented markers are removed, supplied evidence is
+      recorded per reply, a citation opens the stored passage.
+- [x] Project isolation, deletion without remnants, temporary-chat
+      clean-up, cancellation and restart recovery (end-to-end).
+- [x] Forbidden addresses are refused, also after redirects and DNS
+      resolution; nothing is requested while offline (`pnpm bench:research`).
+- [x] Generated Word, Excel, PowerPoint and PDF files open in independent
+      parsers (`pnpm bench:artifacts`, end-to-end with python libraries).
+- [x] The required workflows on the built app with a browser
+      (`node scripts/e2e/phase5.mjs --ui`), against stand-ins.
+- [x] `pnpm lint`, `typecheck`, `test`, package build, web build and
+      `pnpm audit --prod` pass; `bench:memory` and `bench:agent` still pass.
+- [ ] A real model answers from documents, pictures and web sources (backlog).
+- [ ] A real search service and real websites (backlog).
+- [ ] Any of the above on Windows (backlog).
+
+All checked items were measured with scripted text in place of a model
+and a local fixture in place of the web. They show that the application's
+own handling holds; they say nothing about model or search quality.
+
 ### Verification backlog (needs the Windows 11 PC; does not block later phases)
+
+- [ ] `node scripts/verify-runtime.mjs --app http://localhost:3000 --documents`:
+      the document round trip passes and "model answers from the document
+      and cites it" passes with `mock: false`, for each installed model.
+- [ ] Documents asked about by hand with each installed model, in English
+      and Estonian: correct citations, "not in the documents" when the
+      answer is missing, behaviour with a document that contains planted
+      instructions.
+- [ ] A picture with an installed vision model, and the same picture with
+      a model that has none.
+- [ ] Vector search over documents with a real embedding model: order of
+      results, time to embed a large collection.
+- [ ] Internet research with the user's own SearXNG instance or a Brave
+      key against real websites; deep research within its limits.
+- [ ] `pnpm test`, `pnpm bench:documents`, `pnpm bench:research`,
+      `pnpm bench:artifacts` and `node scripts/e2e/phase5.mjs --ui` on
+      Windows (paths, OCR and canvas native modules, file locking on
+      delete, process groups).
+- [ ] Generated files opened in Microsoft Office and LibreOffice on Windows.
+- [ ] Upload, extraction and OCR time and memory use on the PC for large
+      files (50 MB PDF, 100,000-row spreadsheet).
+- [ ] `installers/windows/cortexchat-diagnostics.ps1` executed, including
+      its new documents section.
 
 - [ ] Everything listed as outstanding under Phase 2 above.
 - [ ] `node scripts/verify-runtime.mjs --app http://localhost:3000`: the

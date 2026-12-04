@@ -230,6 +230,30 @@ are not covered. The stand-in used in testing has no real embeddings, so
 the meaning match was verified with constructed vectors, not with a real
 embedding model.
 
+## Documents are not memories
+
+Files you upload or attach, pictures and web pages read by a research
+task are kept in a separate store with their own search and their own
+deletion ([`KNOWLEDGE.md`](KNOWLEDGE.md), [`DOCUMENTS.md`](DOCUMENTS.md)).
+
+- **Nothing in a document becomes a memory.** Extraction reads only your
+  own stored messages. A document's text cannot confirm, supersede or
+  contradict a memory, and a document excerpt in a prompt is evidence for
+  that reply only.
+- **They enter a prompt separately:** memories in the assembler's
+  `memories` section, document passages in `documents`, each within its
+  own share of the context budget.
+- **Deleting is separate.** Deleting a memory leaves documents alone;
+  deleting a document removes its file, text, index entries, vectors and
+  stored citations, and leaves memories alone. If you told the assistant
+  something *about* a document and it was remembered, that memory is
+  yours to delete on the Memory page.
+- **"Never learn again" covers memory, not documents.** It stops
+  information from being learned back; it does not stop a document that
+  contains the same words from being searched. To stop that, delete the
+  document or take it out of the collection.
+- **A temporary chat** leaves neither a memory nor an attachment behind.
+
 ## Tidy-up (consolidation)
 
 A background job runs every six hours and from **Tidy up now**. It uses

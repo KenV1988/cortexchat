@@ -40,6 +40,30 @@ Nothing else is touched — no registry entries, no services.
 cortexchat only answers on this PC (`localhost`). To use it from a phone
 or another computer, see `docs/SECURITY.md` ("Turning on network access").
 
+## Documents, pictures and research on Windows
+
+- Uploaded documents, pictures and generated files are kept in
+  `%LOCALAPPDATA%\cortexchat-data`, beside the database. Nothing is
+  written elsewhere, and an approved folder is only ever read.
+- Text recognition (OCR, Estonian and English) is installed with the app;
+  it needs no separate program and downloads nothing when a file is read.
+- Internet research is off until a search service is set in
+  `%LOCALAPPDATA%\cortexchat\.env` (`CORTEXCHAT_SEARXNG_URL` or
+  `BRAVE_SEARCH_API_KEY`) and cortexchat is restarted; each run is then
+  confirmed by you.
+- With `CORTEXCHAT_LOCAL_ONLY=true` or Private offline mode, an agent task
+  cannot start programs at all on Windows: Windows offers cortexchat no
+  way to start a program without network access. Reading, searching and
+  editing files still work.
+
+How to use these: `docs/RUNNING.md` ("Documents, pictures and files",
+"Internet research").
+
+> Status: none of this was run on a Windows PC. File reading, OCR and file
+> generation were exercised on Linux only (`docs/PHASE5-BENCHMARKS.md`).
+> Opening the generated Word, Excel and PowerPoint files in Microsoft
+> Office is a manual check.
+
 ## Checking this PC
 
 Two scripts report what cortexchat finds on your computer. Neither needs

@@ -77,7 +77,7 @@ export const PROFILES: Record<ProfileId, AgentProfile> = {
   research: {
     id: 'research',
     name: { en: 'Research', et: 'Uurimine' },
-    description: { en: 'Reads and compares the files of the approved workspace. It has no internet access in this phase.', et: 'Loeb ja võrdleb heakskiidetud töökausta faile. Selles etapis internetiühendust ei kasuta.' },
+    description: { en: 'Reads and compares the files of the approved workspace and the documents of selected collections. It reaches the internet only in a research task for which you switched internet access on.', et: 'Loeb ja võrdleb heakskiidetud töökausta faile ning valitud kogude dokumente. Internetti kasutab ainult uurimisülesandes, mille jaoks oled internetiühenduse sisse lülitanud.' },
     tools: [...READ, ...MATH],
     mcp: false,
     budget: STANDARD,

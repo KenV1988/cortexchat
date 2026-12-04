@@ -136,8 +136,11 @@ silently.
 ## Image generation
 
 **Not implemented.** The app cannot create pictures from a description.
-There is no image-generation model, no provider interface for one and no
-setting; nothing in the interface offers it. Charts and diagrams described
+There is no image-generation model and no setting; nothing in the
+interface offers it. Only the contract a future provider would implement
+exists (`ImageGenerationProvider` in `packages/core/src/imageGeneration.ts`);
+nothing implements it, and `GET /api/system` reports
+`imageGeneration.available: false`. Charts and diagrams described
 above are drawn by the application from numbers, which is a different
 thing.
 
