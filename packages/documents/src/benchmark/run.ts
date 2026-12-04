@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { checkCitations, type DataTable, type SourceLocator } from '@cortexchat/core';
 import { createDb } from '@cortexchat/db';
@@ -778,6 +779,13 @@ async function runRetrieval(size: number, ocr: OcrEngine | undefined, ocrAvailab
       byType[type] = { questions: list.length, recallAt5: round(recall(list)) };
     }
 
+    if (process.env.CORTEXCHAT_BENCH_DUMP) {
+      const dump = (q: string, answer?: (c: RetrievedChunk) => boolean) => {
+        const r = env.retriever.search(q, { collectionIds: [main.id] }, { limit: 5, expand: false, relevanceBar: false });
+        return { q, terms: r.relevance.terms, chunks: r.chunks.map((c) => ({ found: c.found, matched: c.matched, answer: answer ? answer(c) : false })) };
+      };
+      writeFileSync(process.env.CORTEXCHAT_BENCH_DUMP, JSON.stringify({ valid: questions.map((q) => dump(q.q, (c) => c.documentId === ids.get(q.file) && c.text.includes(q.must))), unanswerable: UNANSWERED_QUESTIONS.map((q) => dump(q)) }));
+    }
     const unknownEmpty = UNKNOWN_WORD_QUESTIONS.filter((q) => search(q).length === 0).length;
     const unansweredCounts = UNANSWERED_QUESTIONS.map((q) => search(q).length);
     const unansweredFree = UNANSWERED_QUESTIONS.map((q) => search(q, main.id, false).length);

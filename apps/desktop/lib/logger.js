@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const SECRET_NAME = /([A-Z0-9_]*(?:KEY|SECRET|PASSWORD|TOKEN|CREDENTIAL)[A-Z0-9_]*)\s*([=:])\s*("?)[^\s"',;]+\3/gi;
+const SECRET_NAME = /([A-Z0-9_]*(?:KEY|SECRET|PASSWORD|TOKEN|CREDENTIAL)[A-Z0-9_]*)(["']?\s*[=:]\s*)(?:"[^"\n]*"|'[^'\n]*'|[^\s"',;]+)/gi;
 const PATTERNS = [
   /\bsk-ant-[A-Za-z0-9_-]{8,}/g,
   /\bsk-or-[A-Za-z0-9_-]{8,}/g,

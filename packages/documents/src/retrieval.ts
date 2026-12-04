@@ -85,6 +85,8 @@ export interface RetrievedChunk {
   trimmed: boolean;
   /** Share of the question's weighted words this passage holds (0–1). */
   coverage: number;
+  /** The question's words found in this passage (as written in the question, folded). */
+  found: string[];
 }
 
 export interface DocumentSearchResult {
@@ -98,7 +100,7 @@ export interface DocumentSearchResult {
    */
   insufficient: boolean;
   /** How the relevance bar judged this search: counts and shares only. */
-  relevance: { applied: boolean; questionCoverage: number; considered: number; rejected: number; best: number; terms: Array<{ word: string; weight: number; present: boolean }> };
+  relevance: { applied: boolean; questionCoverage: number; considered: number; rejected: number; best: number; terms: Array<{ word: string; weight: number; present: boolean; generic: boolean }> };
 }
 
 interface Row {
@@ -289,10 +291,13 @@ export class DocumentRetriever {
     const total = weights.reduce((sum, w) => sum + w.weight, 0);
     const questionCoverage = total ? weights.filter((w) => w.present).reduce((sum, w) => sum + w.weight, 0) / total : 0;
     const coverage = new Map<number, number>();
+    const foundWords = new Map<number, string[]>();
     for (const [id, entry] of fused) {
       const row = rows.get(id);
       if (!row) continue;
-      const covered = total ? passageCoverage(row, weights) / total : 0;
+      const words: string[] = [];
+      const covered = total ? passageCoverage(row, weights, words) / total : 0;
+      foundWords.set(id, words);
       coverage.set(id, covered);
       entry.score *= 1 + 0.5 * covered;
     }
@@ -304,7 +309,7 @@ export class DocumentRetriever {
     let best = 0;
     for (const value of coverage.values()) best = Math.max(best, value);
     const kept = applied ? [...fused.entries()].filter(([id]) => relevant(id)) : [...fused.entries()];
-    const relevance = { applied, questionCoverage: Math.round(questionCoverage * 1000) / 1000, considered, rejected: considered - kept.length, best: Math.round(best * 1000) / 1000, terms: weights.map((w) => ({ word: w.term?.word ?? w.number ?? '', weight: Math.round(w.weight * 100) / 100, present: w.present })) };
+    const relevance = { applied, questionCoverage: Math.round(questionCoverage * 1000) / 1000, considered, rejected: considered - kept.length, best: Math.round(best * 1000) / 1000, terms: weights.map((w) => ({ word: w.term?.word ?? w.number ?? '', weight: Math.round(w.weight * 100) / 100, present: w.present, generic: w.term?.generic ?? false })) };
     const ordered = kept.sort((a, b) => b[1].score - a[1].score || a[0] - b[0]);
 
     // 6. Duplicate elimination: the same text in two documents (or two versions of a page) is supplied once.
@@ -363,6 +368,7 @@ export class DocumentRetriever {
         matched: hit.matched,
         trimmed,
         coverage: Math.round((coverage.get(hit.row.id) ?? 0) * 1000) / 1000,
+        found: foundWords.get(hit.row.id) ?? [],
       });
     }
     return { chunks, stats: { documents: docIds.length, keywordHits: keywordIds.length, vectorHits: vectorIds.length, identifierHits: identifierIds.length + phraseIds.length, vectorsCompared, ms: Date.now() - started }, insufficient: applied && chunks.length === 0, relevance };
@@ -492,7 +498,7 @@ export class DocumentRetriever {
         }
         used += estimateTokens(text);
         count += 1;
-        out.push({ chunkId: chunk.id, documentId, filename: doc.filename, title: doc.title ?? doc.filename, documentKind: doc.kind, seq: chunk.seq, kind: chunk.kind, heading: chunk.heading, text, locator: chunk.locator, score: 0, matched: [], trimmed, coverage: 0 });
+        out.push({ chunkId: chunk.id, documentId, filename: doc.filename, title: doc.title ?? doc.filename, documentKind: doc.kind, seq: chunk.seq, kind: chunk.kind, heading: chunk.heading, text, locator: chunk.locator, score: 0, matched: [], trimmed, coverage: 0, found: [] });
       }
     }
     return out;
@@ -522,7 +528,7 @@ function weakForms(term: SearchTerm): string[] {
 }
 
 /** The weight of the question's words this passage holds. */
-function passageCoverage(row: Row, weights: WeightedTerm[]): number {
+function passageCoverage(row: Row, weights: WeightedTerm[], found?: string[]): number {
   const words = new Set(tokenizeWords(`${row.title ?? ''} ${row.heading} ${row.text}`));
   const list = [...words];
   const starts = (prefix: string) => list.some((w) => w.startsWith(prefix));
@@ -530,13 +536,18 @@ function passageCoverage(row: Row, weights: WeightedTerm[]): number {
   let sum = 0;
   for (const w of weights) {
     if (w.number !== undefined) {
-      if (sequence.includes(` ${w.number} `)) sum += w.weight;
+      if (sequence.includes(` ${w.number} `)) {
+        sum += w.weight;
+        found?.push(w.number);
+      }
       continue;
     }
     const term = w.term!;
     if (term.prefixes.some(starts) || term.exact.some((e) => words.has(e)) || term.inside.some((e) => words.has(e))) sum += w.weight;
     else if (term.parts.length && term.parts.every(starts)) sum += w.weight;
     else if (term.graded.some(starts)) sum += w.weight * RELEVANCE.gradedMatch;
+    else continue;
+    found?.push(term.word);
   }
   return sum;
 }
