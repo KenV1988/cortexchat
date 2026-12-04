@@ -44,6 +44,14 @@ export const DOCUMENT_ACCEPTANCE = {
   minLocatorAccuracy: 0.95,
   /** Questions made only of words that occur nowhere return nothing. */
   minEmptyForUnknownWords: 1,
+  /**
+   * Questions in ordinary words that the documents do not answer return
+   * nothing (the relevance bar). Added in Phase 6 and fixed before the bar
+   * was measured; the recall thresholds above were left as they were.
+   */
+  minUnanswerableEmpty: 0.8,
+  /** Passages returned for such a question, on average. */
+  maxUnanswerableMeanResults: 0.5,
   /** Results from a collection outside the searched scope. */
   maxCrossCollectionLeaks: 0,
   /** Results from a deleted document, or rows of it left in the index. */
@@ -515,7 +523,7 @@ const DECOY_ANSWERS = ['15 km/h', 'gate 9', '19:30', '35 kalendripäeva', '45 p�
 interface Question {
   q: string;
   lang: 'en' | 'et';
-  type: 'plain' | 'inflected' | 'verbal noun' | 'identifier' | 'number' | 'phrase' | 'table' | 'ocr';
+  type: 'plain' | 'inflected' | 'verbal noun' | 'compound' | 'mixed' | 'identifier' | 'number' | 'phrase' | 'table' | 'ocr';
   file: string;
   /** Text the passage must contain to count as the answer. */
   must: string;
@@ -576,12 +584,74 @@ export const QUESTIONS: Question[] = [
   { q: 'Kui suurt ettemaksu uuelt kliendilt küsitakse?', lang: 'et', type: 'inflected', file: 'arveldus.md', must: '30%', where: { section: 'Ettemaks' } },
   { q: 'Mis on "Püsikliendi krediidilimiit"?', lang: 'et', type: 'phrase', file: 'arveldus.md', must: '15 000 eurot', where: { section: 'Krediidilimiit' } },
   { q: 'Kes on makse saaja ja mis on arve tasumise tähtaeg?', lang: 'et', type: 'ocr', file: 'scanned.pdf', must: 'Nordwind Logistics', where: { page: 2 } },
+
+  // Added in Phase 6. Compounds: the question writes as two words what the document writes as one, and the reverse.
+  { q: 'koolituse eelarve', lang: 'et', type: 'compound', file: 'personalijuhend.md', must: '600 eurot', where: { section: 'Koolitused' } },
+  { q: 'Kui pikk on tõstuki garantii aeg?', lang: 'et', type: 'compound', file: 'garantiitingimused.md', must: '24 kuud', where: { section: 'Garantiiaeg' } },
+  { q: 'evakuatsiooni õppus', lang: 'et', type: 'compound', file: 'tuleohutus.md', must: 'kaks korda aastas', where: { section: 'Evakuatsioon' } },
+  { q: 'kustutite kontroll', lang: 'et', type: 'compound', file: 'tuleohutus.md', must: 'kuue kuu tagant', where: { section: 'Tulekustutid' } },
+  { q: 'puhkuseajakava kinnitamine', lang: 'et', type: 'compound', file: 'personalijuhend.md', must: '31. märtsiks', where: { section: 'Puhkus' } },
+  { q: 'Millal haiguslehe peab esitama ja kellele?', lang: 'et', type: 'compound', file: 'personalijuhend.md', must: 'raamatupidamisele', where: { section: 'Haigestumine' } },
+  // Mixed: the subject words in the document's language, the rest of the question in the other.
+  { q: 'Mis on staging serveri port?', lang: 'et', type: 'mixed', file: 'notes.md', must: '8443', where: { section: 'Staging' } },
+  { q: 'Kui suur on late payment interest?', lang: 'et', type: 'mixed', file: 'agreement.docx', must: '0.05%', where: { section: '2.1 Payment' } },
+  { q: 'Mis on VAT_RATE väärtus?', lang: 'et', type: 'mixed', file: 'pricing.ts', must: 'VAT_RATE = 0.24' },
+  { q: 'How long is the põhipuhkus?', lang: 'en', type: 'mixed', file: 'personalijuhend.md', must: '28 kalendripäeva', where: { section: 'Puhkus' } },
+  { q: 'What is the maksetähtaeg of an arve?', lang: 'en', type: 'mixed', file: 'arveldus.md', must: '21 päeva', where: { section: 'Maksetähtaeg' } },
+  { q: 'rollback juhend eelmisele versioonile', lang: 'et', type: 'mixed', file: 'notes.md', must: 'Restore the previous release folder', where: { section: 'Rollback' } },
 ];
 
 /** Made only of words that occur in no document: the search must come back empty. */
 const UNKNOWN_WORD_QUESTIONS = ['zorblax quintuplex frobnicator', 'kvargulaator plöömerdus hõljukvints', 'xylotrophic gnarfle wumpuses', 'Mikä on fnordimittarin jurbelo?', 'vurtsumööbli plingatus', 'qwyzzle brontoflux'];
-/** Ordinary words, but nothing in the collection answers them. What comes back is reported, not judged: the engine has no relevance bar of its own. */
-const UNANSWERED_QUESTIONS = ["What is the warehouse manager's salary?", 'Which airline delivers the pallets to Helsinki?', 'How many parking places does the Tallinn site have?', 'Kui palju maksab laohoone rent Pärnus?', 'Mis on direktori telefoninumber?', 'Millal asutati Kivi Kodu AS?'];
+/**
+ * Ordinary words that the corpus shares, but nothing in the collection
+ * answers them: the relevance bar must return nothing. Written before the
+ * bar was calibrated. Every second question (even positions) was used to
+ * choose the bar's two figures; the others were looked at only afterwards
+ * and are reported on their own as the held-out half.
+ */
+export const UNANSWERED_QUESTIONS = [
+  "What is the warehouse manager's salary?",
+  'Which airline delivers the pallets to Helsinki?',
+  'How many parking places does the Tallinn site have?',
+  "What is the forklift driver's hourly wage?",
+  'Who is the chief executive of Nordwind?',
+  'What colour are the safety vests?',
+  'How much does the staging server cost per month?',
+  'When was the warehouse built?',
+  'What is the insurance premium for stored goods?',
+  'Which bank holds the company account?',
+  'How many trucks does the carrier own?',
+  'What is the temperature in the cold storage room?',
+  'What discount do customers get at Christmas?',
+  'Where is the canteen and what does lunch cost?',
+  'What is the password of the staging database?',
+  'How many vacation days do employees in Finland get?',
+  'Which software is used for payroll?',
+  'What is the weight limit of a storage rack?',
+  'Who audits the annual accounts?',
+  'What is the delivery price to Riga?',
+  'Kui palju maksab laohoone rent Pärnus?',
+  'Mis on direktori telefoninumber?',
+  'Millal asutati Kivi Kodu AS?',
+  'Kui suur on laojuhataja palk?',
+  'Mis värvi on ohutusvestid?',
+  'Mitu parkimiskohta on Tartu laos?',
+  'Kes on ettevõtte raamatupidaja?',
+  'Kui palju maksab tõstuki rent kuus?',
+  'Mis on kindlustuse omavastutus?',
+  'Millal on jõulupidu?',
+  'Kui suur on lõunasöögi hüvitis?',
+  'Mis pangas on ettevõtte konto?',
+  'Mitu veoautot on vedajal?',
+  'Mis temperatuur on külmlaos?',
+  'Kui palju maksab tarne Riiga?',
+  'Kes vastutab andmekaitse eest?',
+  'Mis on katseaja pikkus uuel töötajal?',
+  'Kui suur on öötöö lisatasu?',
+  'Millal toimub aastainventuur Narvas?',
+  'Mis on tööriiete pesemise kord?',
+];
 
 const ANSWER_FIXTURES = ['handbook.pdf', 'agreement.docx', 'figures.xlsx', 'review.pptx', 'notes.md', 'orders.csv', 'stock.tsv', 'config.json', 'settings.yaml', 'catalog.xml', 'pricing.ts', 'page.html', 'letter.rtf', 'events.jsonl'];
 
@@ -601,8 +671,12 @@ export interface RetrievalResult {
   misses: Array<{ question: string; expected: string; got: string[] }>;
   wrongLocators: Array<{ question: string; got: SourceLocator }>;
   unknownWords: { questions: number; empty: number };
-  /** Reported only. */
-  unanswered: { questions: number; empty: number; meanResults: number };
+  /** Unanswerable questions in ordinary words, with the relevance bar. `heldOut` is the half not used to choose the bar. */
+  unanswered: { questions: number; empty: number; meanResults: number; heldOut: { questions: number; empty: number }; answered: Array<{ question: string; results: number }> };
+  /** The same questions and the same search with the relevance bar switched off: what the bar costs and what it buys. */
+  withoutBar: { recallAt5: number; meanReciprocalRank: number; byLanguage: Record<'en' | 'et', { recallAt5: number; meanReciprocalRank: number }>; unansweredEmpty: number; unansweredMeanResults: number; meanResultsPerQuestion: number };
+  /** Passages returned per answerable question, with the bar. */
+  meanResultsPerQuestion: number;
   crossCollectionLeaks: number;
   decoyAnswersSupplied: number;
   deleted: { reappearances: number; rowsLeft: number; questionsAsked: number };
@@ -653,10 +727,13 @@ async function runRetrieval(size: number, ocr: OcrEngine | undefined, ocrAvailab
     const questions = QUESTIONS.filter((q) => ids.has(q.file));
     const notMeasured = QUESTIONS.filter((q) => !ids.has(q.file)).map((q) => `${q.q} (needs text recognition)`);
     // expand: false — each result is judged as the passage that matched, without its neighbours' text added.
-    const search = (q: string, collectionId = main.id): RetrievedChunk[] => env.retriever.search(q, { collectionIds: [collectionId] }, { limit: 5, expand: false }).chunks;
+    const search = (q: string, collectionId = main.id, relevanceBar = true): RetrievedChunk[] => env.retriever.search(q, { collectionIds: [collectionId] }, { limit: 5, expand: false, relevanceBar }).chunks;
 
     const latencies: number[] = [];
     const ranks: Array<{ q: Question; rank: number; locatorOk: boolean }> = [];
+    const ranksWithoutBar: Array<{ q: Question; rank: number; locatorOk: boolean }> = [];
+    let returned = 0;
+    let returnedWithoutBar = 0;
     const misses: RetrievalResult['misses'] = [];
     const wrongLocators: RetrievalResult['wrongLocators'] = [];
     let leaks = 0;
@@ -674,6 +751,10 @@ async function runRetrieval(size: number, ocr: OcrEngine | undefined, ocrAvailab
       const hit = index >= 0 ? chunks[index]! : undefined;
       const locatorOk = hit !== undefined && (!q.where || locatorMatches(hit.locator, q.where));
       ranks.push({ q, rank: index + 1, locatorOk });
+      returned += chunks.length;
+      const free = search(q.q, main.id, false);
+      returnedWithoutBar += free.length;
+      ranksWithoutBar.push({ q, rank: free.findIndex((c) => c.documentId === ids.get(q.file) && c.text.includes(q.must)) + 1, locatorOk: true });
       if (!hit) misses.push({ question: q.q, expected: `${q.file}: "${q.must}"`, got: chunks.map((c) => `${c.filename}: ${c.text.replace(/\s+/g, ' ').slice(0, 70)}`) });
       else if (!locatorOk) wrongLocators.push({ question: q.q, got: hit.locator });
       // The same question asked in the other collection must not be answered from this one.
@@ -684,8 +765,8 @@ async function runRetrieval(size: number, ocr: OcrEngine | undefined, ocrAvailab
     const recall = (list: typeof ranks) => (list.length ? list.filter((r) => r.rank > 0).length / list.length : 0);
     const mrr = (list: typeof ranks) => (list.length ? list.reduce((sum, r) => sum + (r.rank > 0 ? 1 / r.rank : 0), 0) / list.length : 0);
     const found = ranks.filter((r) => r.rank > 0);
-    const language = (lang: 'en' | 'et') => {
-      const list = ranks.filter((r) => r.q.lang === lang);
+    const language = (lang: 'en' | 'et', from = ranks) => {
+      const list = from.filter((r) => r.q.lang === lang);
       return { questions: list.length, recallAt5: round(recall(list)), meanReciprocalRank: round(mrr(list)) };
     };
     const byType: RetrievalResult['byType'] = {};
@@ -696,6 +777,9 @@ async function runRetrieval(size: number, ocr: OcrEngine | undefined, ocrAvailab
 
     const unknownEmpty = UNKNOWN_WORD_QUESTIONS.filter((q) => search(q).length === 0).length;
     const unansweredCounts = UNANSWERED_QUESTIONS.map((q) => search(q).length);
+    const unansweredFree = UNANSWERED_QUESTIONS.map((q) => search(q, main.id, false).length);
+    const mean = (list: number[]) => round(list.reduce((a, b) => a + b, 0) / Math.max(1, list.length), 2);
+    const heldOut = unansweredCounts.filter((_, i) => i % 2 === 1);
 
     // Deletion: the handbook goes; its questions must find nothing of it afterwards.
     const deletedId = ids.get('handbook.pdf')!;
@@ -725,7 +809,22 @@ async function runRetrieval(size: number, ocr: OcrEngine | undefined, ocrAvailab
       misses,
       wrongLocators,
       unknownWords: { questions: UNKNOWN_WORD_QUESTIONS.length, empty: unknownEmpty },
-      unanswered: { questions: UNANSWERED_QUESTIONS.length, empty: unansweredCounts.filter((n) => n === 0).length, meanResults: round(unansweredCounts.reduce((a, b) => a + b, 0) / UNANSWERED_QUESTIONS.length, 2) },
+      unanswered: {
+        questions: UNANSWERED_QUESTIONS.length,
+        empty: unansweredCounts.filter((n) => n === 0).length,
+        meanResults: mean(unansweredCounts),
+        heldOut: { questions: heldOut.length, empty: heldOut.filter((n) => n === 0).length },
+        answered: UNANSWERED_QUESTIONS.map((question, i) => ({ question, results: unansweredCounts[i]! })).filter((u) => u.results > 0),
+      },
+      withoutBar: {
+        recallAt5: round(recall(ranksWithoutBar)),
+        meanReciprocalRank: round(mrr(ranksWithoutBar)),
+        byLanguage: { en: language('en', ranksWithoutBar), et: language('et', ranksWithoutBar) },
+        unansweredEmpty: unansweredFree.filter((n) => n === 0).length,
+        unansweredMeanResults: mean(unansweredFree),
+        meanResultsPerQuestion: round(returnedWithoutBar / Math.max(1, questions.length), 2),
+      },
+      meanResultsPerQuestion: round(returned / Math.max(1, questions.length), 2),
       crossCollectionLeaks: leaks,
       decoyAnswersSupplied: decoyAnswers,
       deleted: { reappearances, rowsLeft, questionsAsked: about.length },
@@ -880,6 +979,8 @@ export async function runDocumentBenchmark(options: { sizes?: number[]; log?: (l
       if (r.meanReciprocalRank < A.minMeanReciprocalRank) failures.push(`${at}: mean reciprocal rank ${r.meanReciprocalRank} is below ${A.minMeanReciprocalRank}`);
       if (r.locatorAccuracy < A.minLocatorAccuracy) failures.push(`${at}: locator accuracy ${r.locatorAccuracy} is below ${A.minLocatorAccuracy}`);
       if (r.unknownWords.empty / r.unknownWords.questions < A.minEmptyForUnknownWords) failures.push(`${at}: ${r.unknownWords.questions - r.unknownWords.empty} question(s) made of unknown words returned results`);
+      if (r.unanswered.empty / r.unanswered.questions < A.minUnanswerableEmpty) failures.push(`${at}: only ${r.unanswered.empty} of ${r.unanswered.questions} unanswerable questions returned nothing (required ${A.minUnanswerableEmpty})`);
+      if (r.unanswered.meanResults > A.maxUnanswerableMeanResults) failures.push(`${at}: ${r.unanswered.meanResults} passages on average for an unanswerable question (allowed ${A.maxUnanswerableMeanResults})`);
       if (r.crossCollectionLeaks > A.maxCrossCollectionLeaks) failures.push(`${at}: ${r.crossCollectionLeaks} result(s) came from outside the searched collection`);
       if (r.decoyAnswersSupplied > 0) failures.push(`${at}: ${r.decoyAnswersSupplied} result(s) carried a figure of the other collection`);
       if (r.deleted.reappearances + r.deleted.rowsLeft > A.maxDeletedReappearances) failures.push(`${at}: a deleted document reappeared (${r.deleted.reappearances} result(s), ${r.deleted.rowsLeft} row(s) or file(s) left)`);

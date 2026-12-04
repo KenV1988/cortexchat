@@ -148,6 +148,8 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** A stable identifier from the server (`{ error, code }`), when it sent one. */
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -159,7 +161,8 @@ async function errorText(res: Response): Promise<string> {
     try {
       return (JSON.parse(text) as { error?: string }).error ?? text.slice(0, 400);
     } catch {
-      return text.slice(0, 400);
+      // A page of HTML (a crashed route in development, a proxy's error page) is not a message for a person.
+      return /^\s*<(!doctype|html)/i.test(text) ? '' : text.slice(0, 400);
     }
   } catch {
     return '';

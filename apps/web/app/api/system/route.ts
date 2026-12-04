@@ -21,6 +21,7 @@ export const GET = route('api/system', async (req: Request): Promise<Response> =
   const state = await getResourceState(snapshot);
   const settings = getSettings();
   const execution = getExecutionRouter().report();
+  const isolation = getExecutionRouter().status();
   const knowledge = await knowledgeReport();
   const research = researchReport();
   const hosted = [...getProviders().values()].filter((p) => p.id !== 'ollama' && p.id !== 'llamacpp');
@@ -52,27 +53,33 @@ export const GET = route('api/system', async (req: Request): Promise<Response> =
     scheduler: getScheduler().snapshot(),
     /** Agent tasks: what is and is not enforced. Kept truthful — nothing here is a sandbox. */
     agents: {
-      isolation: 'none',
+      /** The backend a program runs in when it must be isolated; 'none' when this computer has no such backend. */
+      isolation: isolation.active ?? 'none',
       enforcement: {
         workspace: 'Enforced by the app: file tools resolve every path, including through links, and refuse anything outside the approved folder and any password, key or .env file.',
         permissions: 'Enforced by the app, outside the model: changing a file or starting a program needs your approval, bound to the exact operation shown.',
-        commands: 'Programs are started directly with an argument list, without a shell, with secret environment variables removed and a time limit. They run under your account as ordinary processes: this is not a sandbox, and a program you approve can do what you can do.',
+        commands: 'Programs are started directly with an argument list, without a shell, with secret environment variables removed, their own temporary folder and a time limit. Unless a program must be isolated (see isolation), it runs under your account as an ordinary process: that is not a sandbox, and a program you approve can do what you can do.',
+        isolation: isolation.summary,
         limits: 'Enforced by the app: each task stops at its number of model calls, tool calls, rounds and working time.',
         concurrency: 'One task works at a time; its model calls wait in the same queue as chat, below a message you send.',
         offline: execution.networkIsolationAvailable
           ? 'In local-only mode a tool that needs the network is refused, and a program is started only inside a network namespace with no network interface (verified at start on this computer). Without that, programs are not started at all in local-only mode.'
           : `In local-only mode a tool that needs the network is refused, and programs are not started at all, because this computer offers no way for the app to cut a program off from the network (${execution.reason}).`,
-        untrustedContent: 'After a task has read content from outside (a web page, an imported document, an MCP result), starting a program or anything that sends data out needs a fresh approval; standing grants no longer apply to it.',
+        untrustedContent: isolation.policy === 'approval_only'
+          ? 'After a task has read content from outside (a web page, an imported document, an MCP result), starting a program or anything that sends data out needs a fresh approval; standing grants no longer apply to it. You chose not to require isolation, so such a program runs as an ordinary, not isolated process.'
+          : 'After a task has read content from outside (a web page, an imported document, an MCP result), starting a program or anything that sends data out needs a fresh approval, and the program is started only where this computer can isolate it. Where it cannot, the program is refused rather than run unprotected.',
       },
       /** Where programs run and what each place really isolates. Nothing here is a sandbox. */
       execution,
+      /** Per-control detail for Settings: what is enforced for an isolated program on this computer, and by what. */
+      isolationStatus: isolation,
     },
     /** Documents: counts, the limits enforced while reading files, and local text recognition. No names, paths or text. */
     knowledge: {
       ...knowledge,
       enforcement: {
         types: 'A file is accepted by what its bytes are, not by its name. Programs, scripts and unknown binary data are refused.',
-        parsing: `Files are read in a separate worker thread with a time limit of ${Math.round(knowledge.limits.parseTimeoutMs / 1000)} s${knowledge.parseIsolation.memoryLimitEnforced ? ` and a memory limit of ${knowledge.limits.parseMemoryMb} MB` : '; the memory limit is NOT enforced in this process because Node was started with a global heap option'}. A worker thread is not a sandbox.`,
+        parsing: `Each file is read in a separate process that exists for that one file, with a time limit of ${Math.round(knowledge.limits.parseTimeoutMs / 1000)} s${knowledge.parseIsolation.memoryLimitEnforced ? `, a memory limit of ${knowledge.limits.parseMemoryMb} MB for its heap and a ceiling on its total memory` : '; NO memory limit applies because the app is running from source without its compiled parsing process'}, its own temporary folder and no access to the app's keys. The process is ended when a limit is reached. It runs under your account: this limits damage from a broken file, it is not a sandbox.`,
         archives: 'Office and OpenDocument files are unpacked in memory only, with limits on entries, total size and compression ratio; paths inside them are never written to disk.',
         macros: 'Macros, scripts, embedded objects and external references inside documents are never run or followed.',
         ocr: knowledge.ocr.available ? 'Text in pictures and scanned pages is recognised on this computer. Nothing is sent to an OCR service.' : 'Text recognition is not available; pictures and scanned pages are stored but not readable.',

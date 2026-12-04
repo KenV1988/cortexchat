@@ -2,10 +2,11 @@ import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
 import { INTELLIGENCE_MODES, type IntelligenceMode } from '@cortexchat/core';
 import { z } from 'zod';
-import { conversations, listConversationMessages, messages } from '@cortexchat/db';
+import { conversations, deactivateFromMessage, lastActiveMessageId, listConversationMessages, messages } from '@cortexchat/db';
 import { getDb } from '../../../lib/server/db';
-import { streamAssistantReply, type ChatStreamEvent } from '../../../lib/server/chatOrchestrator';
-import { PublicError, publicErrorMessage, readJson, route } from '../../../lib/server/http';
+import { applyAutomaticTitle, deriveTitle } from '../../../lib/server/conversations';
+import { PublicError, readJson, route } from '../../../lib/server/http';
+import { replyStreamResponse } from '../../../lib/server/replyStream';
 import { getDocumentStore } from '../../../lib/server/knowledge';
 import { getProjectStore } from '../../../lib/server/memory';
 
@@ -40,10 +41,6 @@ const bodySchema = z
     message: 'send either a non-empty "message", or "regenerate": true with a "conversationId"',
   });
 
-function encodeEvent(event: ChatStreamEvent): Uint8Array {
-  return new TextEncoder().encode(JSON.stringify(event) + '\n');
-}
-
 export const POST = route('api/chat', async (req: Request): Promise<Response> => {
   const body = await readJson(req, bodySchema);
   const db = getDb();
@@ -67,7 +64,7 @@ export const POST = route('api/chat', async (req: Request): Promise<Response> =>
     conversationId = randomUUID();
     await db.insert(conversations).values({
       id: conversationId,
-      title: body.temporary ? 'Temporary chat' : (body.message ?? '').trim().slice(0, 60) || 'New chat',
+      title: body.temporary ? 'Temporary chat' : deriveTitle(body.message ?? ''),
       createdAt: now,
       updatedAt: now,
       projectId: body.projectId ?? null,
@@ -76,16 +73,16 @@ export const POST = route('api/chat', async (req: Request): Promise<Response> =>
     });
   } else {
     const existing = await db.select().from(conversations).where(eq(conversations.id, conversationId));
-    if (existing.length === 0) throw new PublicError('conversation not found', 404);
+    if (existing.length === 0 || existing[0]!.deletedAt != null) throw new PublicError('conversation not found', 404);
   }
 
   if (body.regenerate) {
-    // Retry: drop the reply being replaced (the person asked for a new one)
-    // and answer the same user message again.
+    // Retry: answer the same user message again. The reply being replaced
+    // is kept as an earlier version; it only leaves the shown path.
     const rows = listConversationMessages(db, conversationId);
     const last = rows[rows.length - 1];
     if (last?.role === 'assistant') {
-      await db.delete(messages).where(eq(messages.id, last.id));
+      deactivateFromMessage(db, conversationId, last.id);
     } else if (last?.role !== 'user') {
       throw new PublicError('There is no message to retry.', 409);
     }
@@ -97,7 +94,9 @@ export const POST = route('api/chat', async (req: Request): Promise<Response> =>
       role: 'user',
       content: body.message!,
       createdAt: now,
+      parentId: lastActiveMessageId(db, conversationId),
     });
+    applyAutomaticTitle(db, conversationId, body.message!);
     if (attachments.length) {
       const [conversation] = await db.select().from(conversations).where(eq(conversations.id, conversationId));
       for (const doc of attachments) {
@@ -108,57 +107,9 @@ export const POST = route('api/chat', async (req: Request): Promise<Response> =>
     }
   }
 
-  // Cancellation: the browser aborting the request (Stop button, closed
-  // tab) and the response stream being cancelled both stop the model call.
-  const abort = new AbortController();
-  const stop = () => abort.abort();
-  if (req.signal.aborted) stop();
-  req.signal.addEventListener('abort', stop, { once: true });
-
-  const finalConversationId = conversationId;
-  const stream = new ReadableStream<Uint8Array>({
-    async start(controller) {
-      let open = true;
-      const send = (event: ChatStreamEvent) => {
-        if (!open) return;
-        try {
-          controller.enqueue(encodeEvent(event));
-        } catch {
-          open = false; // client went away; keep draining so the partial reply is still saved
-        }
-      };
-      try {
-        for await (const event of streamAssistantReply(finalConversationId, abort.signal, {
-          ...(body.mode ? { mode: body.mode } : {}),
-          ...(body.model ? { model: body.model } : {}),
-          ...(body.collectionIds?.length ? { collectionIds: body.collectionIds } : {}),
-        })) {
-          send(event);
-        }
-      } catch (err) {
-        send({ type: 'error', message: publicErrorMessage(err, 'api/chat stream') });
-      } finally {
-        req.signal.removeEventListener('abort', stop);
-        if (open) {
-          try {
-            controller.close();
-          } catch {
-            // already closed by cancellation
-          }
-        }
-      }
-    },
-    cancel() {
-      stop();
-    },
-  });
-
-  return new Response(stream, {
-    headers: {
-      'Content-Type': 'application/x-ndjson; charset=utf-8',
-      'Cache-Control': 'no-store',
-      'X-Accel-Buffering': 'no',
-      'X-Conversation-Id': conversationId,
-    },
+  return replyStreamResponse(req, conversationId, {
+    ...(body.mode ? { mode: body.mode } : {}),
+    ...(body.model ? { model: body.model } : {}),
+    ...(body.collectionIds?.length ? { collectionIds: body.collectionIds } : {}),
   });
 });

@@ -1,58 +1,532 @@
 @import 'tailwindcss';
-@import 'highlight.js/styles/atom-one-dark.css';
 
 @custom-variant dark (&:where(.dark, .dark *));
+@custom-variant contrast (&:where([data-contrast='more'], [data-contrast='more'] *));
 
+/*
+ * CortexChat design tokens — the single source for colour, type, spacing,
+ * radius, elevation, motion and component sizes. See docs/DESIGN-SYSTEM.md.
+ *
+ * Identity: graphite neutrals with one ink-blue accent. Two semantic hues
+ * carry product meaning and are never decorative: `local` (runs on this
+ * computer) and `cloud` (leaves this computer).
+ *
+ * Components use the Tailwind utilities generated from @theme below
+ * (bg-surface, text-fg-muted, border-line, rounded-md, shadow-pop …) and
+ * never a raw hex value.
+ */
 :root {
-  --bg: #ffffff;
-  --bg-subtle: #f7f7f8;
-  --border: #e5e5e5;
-  --text: #0d0d0d;
-  --text-muted: #6b6b6b;
-  --accent: #10a37f;
+  color-scheme: light;
+
+  /* Surfaces, lowest to highest */
+  --c-canvas: #f6f7f9;
+  --c-surface: #ffffff;
+  --c-surface-2: #f1f3f6;
+  --c-surface-3: #e7eaef;
+  --c-overlay: rgb(16 20 28 / 0.45);
+
+  /* Text */
+  --c-fg: #14171c;
+  --c-fg-muted: #555d6b;
+  --c-fg-subtle: #6b7381;
+  --c-fg-on-accent: #ffffff;
+
+  /* Lines */
+  --c-line: #dfe3e9;
+  --c-line-strong: #c3c9d3;
+
+  /* Accent (ink blue) */
+  --c-accent: #2f55d4;
+  --c-accent-hover: #2647b8;
+  --c-accent-soft: #e8edfc;
+  --c-accent-fg: #2647b8;
+
+  /* Semantic */
+  --c-local: #0f7a52;
+  --c-local-soft: #e3f4ec;
+  --c-cloud: #9a5b00;
+  --c-cloud-soft: #fbf0db;
+  --c-success: #0f7a52;
+  --c-success-soft: #e3f4ec;
+  --c-warning: #9a5b00;
+  --c-warning-soft: #fbf0db;
+  --c-danger: #c0362c;
+  --c-danger-hover: #a42c24;
+  --c-danger-soft: #fbe9e7;
+  --c-info: #2f55d4;
+  --c-info-soft: #e8edfc;
+
+  --c-focus: #2f55d4;
+  --c-code-bg: #f1f3f6;
+
+  /* Elevation */
+  --shadow-1: 0 1px 2px rgb(16 20 28 / 0.06);
+  --shadow-2: 0 4px 14px rgb(16 20 28 / 0.1), 0 1px 3px rgb(16 20 28 / 0.06);
+  --shadow-3: 0 16px 40px rgb(16 20 28 / 0.18), 0 2px 6px rgb(16 20 28 / 0.08);
+
+  /* Type */
+  --font-sans: 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', 'Noto Sans', sans-serif;
+  --font-mono: 'Cascadia Code', 'Cascadia Mono', Consolas, ui-monospace, 'SF Mono', Menlo, monospace;
+
+  /* Motion */
+  --dur-fast: 100ms;
+  --dur: 160ms;
+  --ease: cubic-bezier(0.2, 0, 0, 1);
+
+  /* Component sizes */
+  --size-control-sm: 1.75rem;
+  --size-control: 2.25rem;
+  --size-control-lg: 2.75rem;
+  --size-sidebar: 17rem;
+  --size-rail: 3.5rem;
+  --size-panel: 22rem;
+  --size-topbar: 3rem;
+  --size-reading: 48rem;
+
+  /* Legacy aliases kept for components not yet moved to the utilities. */
+  --bg: var(--c-surface);
+  --bg-subtle: var(--c-surface-2);
+  --border: var(--c-line);
+  --text: var(--c-fg);
+  --text-muted: var(--c-fg-muted);
+  --accent: var(--c-accent);
 }
 
 .dark {
-  --bg: #212121;
-  --bg-subtle: #171717;
-  --border: #2f2f2f;
-  --text: #ececec;
-  --text-muted: #9b9b9b;
-  --accent: #19c37d;
+  color-scheme: dark;
+
+  --c-canvas: #111317;
+  --c-surface: #181b20;
+  --c-surface-2: #1f2329;
+  --c-surface-3: #2a2f37;
+  --c-overlay: rgb(0 0 0 / 0.6);
+
+  --c-fg: #e8eaee;
+  --c-fg-muted: #a9b0bc;
+  --c-fg-subtle: #8e96a3;
+  --c-fg-on-accent: #0d1220;
+
+  --c-line: #2c313a;
+  --c-line-strong: #434a56;
+
+  --c-accent: #8fa8ff;
+  --c-accent-hover: #a9bcff;
+  --c-accent-soft: #232c4a;
+  --c-accent-fg: #a9bcff;
+
+  --c-local: #5fd3a2;
+  --c-local-soft: #15302a;
+  --c-cloud: #f0b55c;
+  --c-cloud-soft: #33280f;
+  --c-success: #5fd3a2;
+  --c-success-soft: #15302a;
+  --c-warning: #f0b55c;
+  --c-warning-soft: #33280f;
+  --c-danger: #ff8a7f;
+  --c-danger-hover: #ffa399;
+  --c-danger-soft: #3a1c1a;
+  --c-info: #8fa8ff;
+  --c-info-soft: #232c4a;
+
+  --c-focus: #a9bcff;
+  --c-code-bg: #1f2329;
+
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-2: 0 4px 14px rgb(0 0 0 / 0.45);
+  --shadow-3: 0 16px 40px rgb(0 0 0 / 0.6);
+}
+
+/* Optional stronger contrast: a setting, and the operating system's own request. */
+[data-contrast='more'] {
+  --c-fg-muted: #2b313b;
+  --c-fg-subtle: #2b313b;
+  --c-line: #6b7381;
+  --c-line-strong: #14171c;
+  --c-accent: #1f3fa8;
+  --c-accent-fg: #1f3fa8;
+}
+.dark[data-contrast='more'] {
+  --c-canvas: #000000;
+  --c-surface: #0a0b0d;
+  --c-fg: #ffffff;
+  --c-fg-muted: #e0e4ea;
+  --c-fg-subtle: #e0e4ea;
+  --c-line: #9aa2af;
+  --c-line-strong: #ffffff;
+  --c-accent: #c3d0ff;
+  --c-accent-fg: #c3d0ff;
+}
+@media (forced-colors: active) {
+  :root {
+    --c-line: CanvasText;
+    --c-focus: Highlight;
+  }
+}
+
+@theme inline {
+  --color-canvas: var(--c-canvas);
+  --color-surface: var(--c-surface);
+  --color-surface-2: var(--c-surface-2);
+  --color-surface-3: var(--c-surface-3);
+  --color-overlay: var(--c-overlay);
+  --color-fg: var(--c-fg);
+  --color-fg-muted: var(--c-fg-muted);
+  --color-fg-subtle: var(--c-fg-subtle);
+  --color-fg-on-accent: var(--c-fg-on-accent);
+  --color-line: var(--c-line);
+  --color-line-strong: var(--c-line-strong);
+  --color-accent: var(--c-accent);
+  --color-accent-hover: var(--c-accent-hover);
+  --color-accent-soft: var(--c-accent-soft);
+  --color-accent-fg: var(--c-accent-fg);
+  --color-local: var(--c-local);
+  --color-local-soft: var(--c-local-soft);
+  --color-cloud: var(--c-cloud);
+  --color-cloud-soft: var(--c-cloud-soft);
+  --color-success: var(--c-success);
+  --color-success-soft: var(--c-success-soft);
+  --color-warning: var(--c-warning);
+  --color-warning-soft: var(--c-warning-soft);
+  --color-danger: var(--c-danger);
+  --color-danger-hover: var(--c-danger-hover);
+  --color-danger-soft: var(--c-danger-soft);
+  --color-info: var(--c-info);
+  --color-info-soft: var(--c-info-soft);
+  --color-focus: var(--c-focus);
+  --color-code: var(--c-code-bg);
+
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+
+  /* Type scale: 12 / 13 / 14 / 16 / 18 / 22. Nothing larger in the app. */
+  --text-2xs: 0.6875rem;
+  --text-2xs--line-height: 1rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1.125rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.25rem;
+  --text-base: 0.875rem;
+  --text-base--line-height: 1.375rem;
+  --text-md: 1rem;
+  --text-md--line-height: 1.625rem;
+  --text-lg: 1.125rem;
+  --text-lg--line-height: 1.625rem;
+  --text-xl: 1.375rem;
+  --text-xl--line-height: 1.875rem;
+
+  --radius-xs: 3px;
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
+  --radius-xl: 12px;
+
+  --shadow-raised: var(--shadow-1);
+  --shadow-pop: var(--shadow-2);
+  --shadow-modal: var(--shadow-3);
+
+  --breakpoint-sm: 40rem;
+  --breakpoint-md: 48rem;
+  --breakpoint-lg: 64rem;
+  --breakpoint-xl: 80rem;
+  --breakpoint-2xl: 96rem;
+
+  --spacing-control-sm: var(--size-control-sm);
+  --spacing-control: var(--size-control);
+  --spacing-control-lg: var(--size-control-lg);
+  --spacing-sidebar: var(--size-sidebar);
+  --spacing-rail: var(--size-rail);
+  --spacing-panel: var(--size-panel);
+  --spacing-topbar: var(--size-topbar);
+  --spacing-reading: var(--size-reading);
+
+  --ease-standard: var(--ease);
+}
+
+html {
+  font-family: var(--font-sans);
+  font-size: 100%;
 }
 
 body {
-  background: var(--bg);
-  color: var(--text);
+  background: var(--c-canvas);
+  color: var(--c-fg);
+  font-size: 0.875rem;
+  line-height: 1.375rem;
 }
 
-.prose-chat :where(pre) {
-  border-radius: 0.5rem;
-  padding: 1rem;
-  overflow-x: auto;
+/* One focus indicator for everything that can take keyboard focus. */
+:where(a, button, input, textarea, select, summary, [tabindex], [role='button'], [role='tab'], [role='menuitem'], [role='option']):focus-visible {
+  outline: 2px solid var(--c-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm, 4px);
 }
 
-.prose-chat :where(code):not(pre code) {
-  background: var(--bg-subtle);
-  border: 1px solid var(--border);
-  border-radius: 0.25rem;
-  padding: 0.1rem 0.35rem;
-  font-size: 0.85em;
+::selection {
+  background: var(--c-accent-soft);
+  color: var(--c-fg);
 }
 
-.prose-chat :where(p, ul, ol, h1, h2, h3, h4, blockquote) {
-  margin-top: 0.5rem;
+/* Thin, quiet scrollbars that follow the theme. */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--c-line-strong) transparent;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+.sr-only-focusable:not(:focus):not(:focus-within) {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+}
+
+@keyframes cc-fade-in {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes cc-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+@keyframes cc-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@keyframes cc-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+.animate-fade-in {
+  animation: cc-fade-in var(--dur) var(--ease);
+}
+.animate-pop-in {
+  animation: cc-pop-in var(--dur) var(--ease);
+}
+.animate-spin-slow {
+  animation: cc-spin 0.9s linear infinite;
+}
+.animate-pulse-soft {
+  animation: cc-pulse 1.4s ease-in-out infinite;
+}
+
+/* Rendered Markdown in a reply. */
+.prose-chat {
+  font-size: 0.9375rem;
+  line-height: 1.65;
+  overflow-wrap: anywhere;
+}
+.prose-chat :where(p, ul, ol, blockquote, pre, table) {
+  margin-top: 0.625rem;
+  margin-bottom: 0.625rem;
+}
+.prose-chat :where(h1, h2, h3, h4) {
+  font-weight: 600;
+  line-height: 1.35;
+  margin-top: 1.25rem;
   margin-bottom: 0.5rem;
 }
-
+.prose-chat :where(h1) {
+  font-size: 1.25rem;
+}
+.prose-chat :where(h2) {
+  font-size: 1.125rem;
+}
+.prose-chat :where(h3, h4) {
+  font-size: 1rem;
+}
+.prose-chat > :first-child {
+  margin-top: 0;
+}
+.prose-chat > :last-child {
+  margin-bottom: 0;
+}
 .prose-chat :where(ul, ol) {
   padding-left: 1.5rem;
 }
-
 .prose-chat :where(ul) {
   list-style: disc;
 }
-
 .prose-chat :where(ol) {
   list-style: decimal;
+}
+.prose-chat :where(li) {
+  margin: 0.2rem 0;
+}
+.prose-chat :where(a) {
+  color: var(--c-accent-fg);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.prose-chat :where(blockquote) {
+  border-left: 3px solid var(--c-line-strong);
+  padding-left: 0.875rem;
+  color: var(--c-fg-muted);
+}
+.prose-chat :where(hr) {
+  border-color: var(--c-line);
+  margin: 1.25rem 0;
+}
+.prose-chat :where(pre) {
+  border: 1px solid var(--c-line);
+  border-radius: 8px;
+  background: var(--c-code-bg);
+  padding: 0.875rem 1rem;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+.prose-chat :where(code) {
+  font-family: var(--font-mono);
+}
+.prose-chat :where(code):not(pre code) {
+  background: var(--c-code-bg);
+  border: 1px solid var(--c-line);
+  border-radius: 4px;
+  padding: 0.05rem 0.3rem;
+  font-size: 0.85em;
+}
+.prose-chat :where(.table-wrap) {
+  overflow-x: auto;
+}
+.prose-chat :where(table) {
+  border-collapse: collapse;
+  font-size: 0.875rem;
+  display: block;
+  max-width: 100%;
+  overflow-x: auto;
+}
+.prose-chat :where(th, td) {
+  border: 1px solid var(--c-line);
+  padding: 0.375rem 0.625rem;
+  text-align: left;
+  vertical-align: top;
+}
+.prose-chat :where(th) {
+  background: var(--c-surface-2);
+  font-weight: 600;
+}
+.prose-chat :where(img) {
+  max-width: 100%;
+  border-radius: 6px;
+}
+
+/* Syntax colours for highlighted code, both themes, from the tokens. */
+.hljs {
+  color: var(--c-fg);
+  background: transparent;
+}
+.hljs-comment,
+.hljs-quote {
+  color: var(--c-fg-subtle);
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-literal,
+.hljs-section,
+.hljs-doctag,
+.hljs-name {
+  color: #8a3fc4;
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-addition,
+.hljs-attribute,
+.hljs-meta .hljs-string {
+  color: #0f7a52;
+}
+.hljs-number,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link,
+.hljs-variable,
+.hljs-template-variable {
+  color: #a8540a;
+}
+.hljs-title,
+.hljs-built_in,
+.hljs-type,
+.hljs-class .hljs-title,
+.hljs-function .hljs-title {
+  color: #2647b8;
+}
+.hljs-attr,
+.hljs-selector-id,
+.hljs-selector-class,
+.hljs-meta {
+  color: #9a5b00;
+}
+.hljs-deletion {
+  color: #c0362c;
+}
+.dark .hljs-keyword,
+.dark .hljs-selector-tag,
+.dark .hljs-literal,
+.dark .hljs-section,
+.dark .hljs-doctag,
+.dark .hljs-name {
+  color: #d3a4f5;
+}
+.dark .hljs-string,
+.dark .hljs-regexp,
+.dark .hljs-addition,
+.dark .hljs-attribute,
+.dark .hljs-meta .hljs-string {
+  color: #7fdcb0;
+}
+.dark .hljs-number,
+.dark .hljs-symbol,
+.dark .hljs-bullet,
+.dark .hljs-link,
+.dark .hljs-variable,
+.dark .hljs-template-variable {
+  color: #f2b27a;
+}
+.dark .hljs-title,
+.dark .hljs-built_in,
+.dark .hljs-type,
+.dark .hljs-class .hljs-title,
+.dark .hljs-function .hljs-title {
+  color: #a9bcff;
+}
+.dark .hljs-attr,
+.dark .hljs-selector-id,
+.dark .hljs-selector-class,
+.dark .hljs-meta {
+  color: #f0b55c;
+}
+.dark .hljs-deletion {
+  color: #ff8a7f;
+}
+.hljs-emphasis {
+  font-style: italic;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+
+mark.cc-hit {
+  background: var(--c-warning-soft);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+  outline: 1px solid var(--c-warning);
 }

@@ -46,7 +46,10 @@ for (const t of r.retrieval) {
   console.log(`  English: n=${t.byLanguage.en.questions} recall@5 ${t.byLanguage.en.recallAt5} MRR ${t.byLanguage.en.meanReciprocalRank}   Estonian: n=${t.byLanguage.et.questions} recall@5 ${t.byLanguage.et.recallAt5} MRR ${t.byLanguage.et.meanReciprocalRank}`);
   for (const [type, v] of Object.entries(t.byType)) console.log(`    ${type.padEnd(12)} n=${String(v.questions).padEnd(3)} recall@5 ${v.recallAt5}`);
   console.log(`  unknown words → nothing returned: ${t.unknownWords.empty}/${t.unknownWords.questions}`);
-  console.log(`  unanswerable questions in ordinary words (reported, not judged): nothing returned for ${t.unanswered.empty}/${t.unanswered.questions}, ${t.unanswered.meanResults} results on average — the engine has no relevance bar; saying "not in the documents" is left to the model under the application's rule`);
+  console.log(`  unanswerable questions in ordinary words → nothing returned: ${t.unanswered.empty}/${t.unanswered.questions} (required ${DOCUMENT_ACCEPTANCE.minUnanswerableEmpty}); held-out half ${t.unanswered.heldOut.empty}/${t.unanswered.heldOut.questions}; ${t.unanswered.meanResults} passages on average`);
+  for (const u of t.unanswered.answered) console.log(`    ANSWERED ANYWAY (${u.results})  ${u.question}`);
+  console.log(`  passages per answerable question: ${t.meanResultsPerQuestion}`);
+  console.log(`  same search without the relevance bar: recall@5 ${t.withoutBar.recallAt5} (English ${t.withoutBar.byLanguage.en.recallAt5}, Estonian ${t.withoutBar.byLanguage.et.recallAt5}), MRR ${t.withoutBar.meanReciprocalRank}, unanswerable → nothing ${t.withoutBar.unansweredEmpty}/${t.unanswered.questions} (${t.withoutBar.unansweredMeanResults} passages on average), ${t.withoutBar.meanResultsPerQuestion} passages per answerable question`);
   console.log(`  cross-collection leaks ${t.crossCollectionLeaks}  figures of the other collection supplied ${t.decoyAnswersSupplied}  deleted document: ${t.deleted.reappearances} result(s), ${t.deleted.rowsLeft} row(s)/file(s) left`);
   console.log(`  search time ms p50 ${t.latencyMs.p50}  p95 ${t.latencyMs.p95}  max ${t.latencyMs.max}   indexing ${t.indexing.documentsPerSecond} documents/s (${t.indexing.seconds} s)`);
   for (const m of t.misses) console.log(`    MISS  ${m.question}  → expected ${m.expected}`);

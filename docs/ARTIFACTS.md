@@ -112,12 +112,23 @@ therefore saved, not opened inside the app's own address.
 | **Save as file** under a reply | The reply's own text — headings, lists, tables — is converted by the application (`lib/client/markdownSpec.ts`) into Word, PDF, PowerPoint, Excel (tables only), Markdown or plain text. The model is not asked again and nothing is added |
 | **Files** page | Paste or type text, choose a format |
 | **Data analysis** | Save a computed result as a spreadsheet ([`DATA-ANALYSIS.md`](DATA-ANALYSIS.md)) |
-| Agent task | The `artifact_create` tool ([`TOOLS.md`](TOOLS.md)): the model supplies a specification, the application validates it and builds the file |
+| Agent task | The `artifact_create` tool ([`TOOLS.md`](TOOLS.md)): the model supplies a specification, the application validates it and builds the file. It is a write into the app's own storage and needs your permission (once, or for that task) |
 
 When a model supplies the specification, the *words and numbers* in the
 file are the model's and can be wrong. What the application guarantees is
 the file: its format, that it is valid, and that it contains nothing
 executable.
+
+## Permissions in an agent task
+
+| Operation | Permission |
+| --- | --- |
+| Create a file in the app's own storage (`artifact_create`) | *App write*: asks; can be allowed once or for the task |
+| Copy it to a new path in the approved workspace (`artifact_export`) | *Workspace write*: asks |
+| Replace an existing workspace file with it (`artifact_export`, `overwrite: true`) | *High impact*: asks every time, for exactly that file |
+| Open or run it in another program | Not offered by any tool |
+
+Outside agent tasks, a file leaves the app only when you download it.
 
 ## API
 

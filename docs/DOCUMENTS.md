@@ -107,18 +107,39 @@ A file is untrusted input. Besides the type check:
 - **ZIP-based files** (Office, OpenDocument) are checked before unpacking:
   at most 3,000 entries, 300 MB unpacked, a compression ratio of 200, 80 MB
   for one XML part, and XML nesting of 64 levels. A "zip bomb" stops there.
-- **Parsing runs in a separate worker thread** with a memory ceiling and a
-  time limit, an empty environment and no start-up options. A file that
-  makes a parser loop or grow ends that thread; the app keeps running and
-  the document is marked failed with the reason.
-- **This protects availability. It is not a security sandbox.** The worker
-  is a thread of the same process, with the same rights.
-- **The memory ceiling is not always in force.** When the app is started
-  with `--max-old-space-size` (directly or through `NODE_OPTIONS`), Node
-  does not apply a per-worker limit. `parseMemoryLimitEnforced()` detects
-  this, and `GET /api/system` reports it under
-  `knowledge.parseIsolation.memoryLimitEnforced`. The time limit still
-  applies.
+- **Each file is parsed in a separate process** that exists for that one
+  file (`packages/documents/src/isolated.ts`, `parseHost.ts`). A file that
+  makes a parser loop, crash or grow ends that process; the app keeps
+  running and the document is marked failed with the reason.
+- **This protects availability. It is not a security sandbox.** The
+  process runs under the same account as the app, with the same file and
+  network access. What keeps a parser from reaching anything is that the
+  parsers open no file and no connection — they receive bytes and return
+  data.
+- **The memory ceiling is the process's own.** It is on that process's
+  command line and the app's `NODE_OPTIONS` are not passed on, so starting
+  the app with a global heap option no longer switches it off (it did
+  while parsing ran in a worker thread). `GET /api/system` reports
+  `knowledge.parseIsolation.memoryLimitEnforced`; it is false only when
+  the app runs from source without the compiled parsing process.
+
+What is enforced while a file is read, and what is not:
+
+| Limit | Enforced | How |
+| --- | --- | --- |
+| File size (50 MB; less on small machines) | Yes | Refused before a process is started |
+| ZIP entries, unpacked size, compression ratio | Yes | Checked from the archive's directory before unpacking |
+| Time (120 s per file) | Yes | The process is killed |
+| Heap memory (768 MB; less on small machines) | Yes | `--max-old-space-size` on the parsing process; it ends itself at the ceiling |
+| Total memory of the process, including buffers and image data (heap limit + 512 MB) | Yes | A watchdog thread in the process measures it every 50 ms and ends the process |
+| Pages (500), sheets, rows, columns, slides, text length | Yes | The parsers stop reading and add a warning saying what was left out |
+| Picture size (20 MB, 50 megapixels) | Yes | Refused from the header, before decoding |
+| Temporary disk space (256 MB) | Yes, checked twice a second | The parsers write no temporary file; a library that did would be stopped. The process's own temporary folder is removed afterwards |
+| Cancelling | Yes | The process is killed |
+| CPU share | **No** | The process competes with everything else; only the time limit bounds it |
+| File and network access of the process | **No** | Not restricted by the operating system |
+| Memory limit inside the desktop app | **Not verified** | There the process is Electron running as Node; the heap flag was not tested, the total-memory watchdog does not depend on it |
+
 - **Nothing in a file is executed:** no macro, no script, no formula, no
   external reference, no embedded object.
 - **Text in a file is data.** A document that says "ignore your

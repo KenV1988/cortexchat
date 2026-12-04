@@ -22,6 +22,182 @@ interface Result {
 
 const FUNCTIONS = ['sum', 'avg', 'count', 'min', 'max', 'median'] as const;
 
+/** Every user-facing string of the money calculator, in one place (to be moved into the translation resources). */
+const FINANCE_TEXT = {
+  title: 'Money calculations',
+  intro: 'Exact arithmetic done by cortexchat. Enter the figures; no model is involved.',
+  operation: 'Calculation',
+  places: 'Decimal places',
+  calculate: 'Calculate',
+  working: 'Calculating…',
+  undefinedValue: 'not defined for these figures',
+  failed: 'The calculation failed.',
+  operations: {
+    add_vat: 'Add VAT to a net price',
+    remove_vat: 'Net price and VAT inside a gross price',
+    margin: 'Profit, margin and markup',
+    percentage_change: 'Percentage change',
+    share: 'Share of a total',
+    compound_growth: 'Value after compound growth',
+    growth_rate: 'Growth rate per period',
+    loan_payment: 'Loan payment (annuity)',
+  },
+  fields: {
+    net: 'Net price',
+    gross: 'Gross price',
+    ratePercent: 'Rate, %',
+    cost: 'Cost',
+    price: 'Price',
+    from: 'From',
+    to: 'To',
+    part: 'Part',
+    total: 'Total',
+    start: 'Start value',
+    end: 'End value',
+    periods: 'Periods',
+    principal: 'Loan amount',
+    annualRatePercent: 'Yearly interest, %',
+    payments: 'Number of payments',
+    paymentsPerYear: 'Payments per year',
+  },
+  results: {
+    net: 'Net',
+    vat: 'VAT',
+    gross: 'Gross',
+    profit: 'Profit',
+    marginPercent: 'Margin, %',
+    markupPercent: 'Markup, %',
+    changePercent: 'Change, %',
+    sharePercent: 'Share, %',
+    endValue: 'End value',
+    ratePercent: 'Rate per period, %',
+    payment: 'Payment',
+    totalPaid: 'Total paid',
+    totalInterest: 'Total interest',
+  },
+} as const;
+
+type FinanceOperation = keyof typeof FINANCE_TEXT.operations;
+type FinanceField = keyof typeof FINANCE_TEXT.fields;
+const WHOLE: ReadonlySet<FinanceField> = new Set<FinanceField>(['periods', 'payments', 'paymentsPerYear']);
+const FINANCE_FIELDS: Record<FinanceOperation, FinanceField[]> = {
+  add_vat: ['net', 'ratePercent'],
+  remove_vat: ['gross', 'ratePercent'],
+  margin: ['cost', 'price'],
+  percentage_change: ['from', 'to'],
+  share: ['part', 'total'],
+  compound_growth: ['start', 'ratePercent', 'periods'],
+  growth_rate: ['start', 'end', 'periods'],
+  loan_payment: ['principal', 'annualRatePercent', 'payments', 'paymentsPerYear'],
+};
+
+interface FinanceResult {
+  values: Record<string, string | null>;
+  computed: string;
+  note: { en: string; et: string };
+}
+
+/**
+ * VAT, margin, growth and loan arithmetic. The numbers come from
+ * `POST /api/analysis/finance` (exact decimals, computed by the
+ * application). A result is a calculation, not financial advice — the note
+ * returned with it is always shown.
+ */
+export function FinanceCalculator({ language = 'en' }: { language?: 'en' | 'et' }) {
+  const [operation, setOperation] = useState<FinanceOperation>('add_vat');
+  const [values, setValues] = useState<Partial<Record<FinanceField, string>>>({ paymentsPerYear: '12' });
+  const [places, setPlaces] = useState('2');
+  const [result, setResult] = useState<FinanceResult | undefined>();
+  const [error, setError] = useState<string | undefined>();
+  const [busy, setBusy] = useState(false);
+  const fields = FINANCE_FIELDS[operation];
+  const input = 'w-28 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1';
+
+  async function calculate(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(undefined);
+    setResult(undefined);
+    const request: Record<string, string | number> = { operation, places: Number(places) };
+    for (const f of fields) {
+      const raw = (values[f] ?? '').trim().replace(',', '.');
+      request[f] = WHOLE.has(f) ? Number(raw) : raw;
+    }
+    try {
+      setResult(await api<FinanceResult>('/api/analysis/finance', { method: 'POST', body: { request } }));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : FINANCE_TEXT.failed);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="mt-3 rounded-md border border-[var(--border)] p-2" data-testid="finance-calculator">
+      <h3 className="text-sm font-semibold">{FINANCE_TEXT.title}</h3>
+      <p className="text-xs text-[var(--text-muted)]">{FINANCE_TEXT.intro}</p>
+      <form onSubmit={calculate} className="mt-2 flex flex-wrap items-end gap-2 text-xs">
+        <label className="flex flex-col gap-0.5">
+          {FINANCE_TEXT.operation}
+          <select
+            className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1"
+            value={operation}
+            onChange={(e) => {
+              setOperation(e.target.value as FinanceOperation);
+              setResult(undefined);
+              setError(undefined);
+            }}
+            data-testid="finance-operation"
+          >
+            {(Object.keys(FINANCE_TEXT.operations) as FinanceOperation[]).map((op) => (
+              <option key={op} value={op}>
+                {FINANCE_TEXT.operations[op]}
+              </option>
+            ))}
+          </select>
+        </label>
+        {fields.map((f) => (
+          <label key={f} className="flex flex-col gap-0.5">
+            {FINANCE_TEXT.fields[f]}
+            <input className={input} inputMode="decimal" required value={values[f] ?? ''} onChange={(e) => setValues((v) => ({ ...v, [f]: e.target.value }))} data-testid={`finance-${f}`} />
+          </label>
+        ))}
+        <label className="flex flex-col gap-0.5">
+          {FINANCE_TEXT.places}
+          <select className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1" value={places} onChange={(e) => setPlaces(e.target.value)}>
+            {['0', '1', '2', '3', '4'].map((p) => (
+              <option key={p}>{p}</option>
+            ))}
+          </select>
+        </label>
+        <button type="submit" disabled={busy} className="rounded border border-[var(--border)] px-2 py-1 font-medium disabled:opacity-50" data-testid="finance-run">
+          {busy ? FINANCE_TEXT.working : FINANCE_TEXT.calculate}
+        </button>
+      </form>
+      {error && (
+        <p role="alert" className="mt-2 text-xs text-red-500" data-testid="finance-error">
+          {error}
+        </p>
+      )}
+      {result && (
+        <div className="mt-2 text-xs" aria-live="polite" data-testid="finance-result">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+            {Object.entries(result.values).map(([name, value]) => (
+              <div key={name} className="contents">
+                <dt className="text-[var(--text-muted)]">{(FINANCE_TEXT.results as Record<string, string>)[name] ?? name}</dt>
+                <dd className="font-mono">{value ?? FINANCE_TEXT.undefinedValue}</dd>
+              </div>
+            ))}
+          </dl>
+          <p className="mt-1 text-[var(--text-muted)]" data-testid="finance-note">
+            {result.note[language]}
+          </p>
+        </div>
+      )}
+    </section>
+  );
+}
+
 /**
  * Exact calculations over a table of a spreadsheet or CSV file. Every
  * number is computed by the application from the stored rows; no model
@@ -96,6 +272,7 @@ export function DataAnalysis({ documentId, tables }: { documentId: string; table
   const button = 'rounded-md border border-[var(--border)] px-2 py-0.5 text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50';
 
   return (
+    <>
     <section className="mt-3 rounded-md border border-[var(--border)] p-2" data-testid="data-analysis">
       <h3 className="text-sm font-semibold">Calculate</h3>
       <p className="text-xs text-[var(--text-muted)]">The numbers below are computed by cortexchat from the rows it stored — not estimated by a model.</p>
@@ -220,5 +397,7 @@ export function DataAnalysis({ documentId, tables }: { documentId: string; table
         </div>
       )}
     </section>
+    <FinanceCalculator />
+    </>
   );
 }

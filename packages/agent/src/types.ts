@@ -2,7 +2,12 @@ import type { z } from 'zod';
 import type { ExecutionRouter } from './execution.js';
 
 /** What a tool call needs from the user before it may run. Enforced by the application, never by the model. */
-export const PERMISSION_CATEGORIES = ['read', 'workspace_write', 'restricted_exec', 'high_impact'] as const;
+/**
+ * `app_write` adds a new file to storage the application manages itself (a
+ * generated file in the artifact store): it changes nothing in a workspace
+ * and overwrites nothing, but it is a write and is never treated as reading.
+ */
+export const PERMISSION_CATEGORIES = ['read', 'app_write', 'workspace_write', 'restricted_exec', 'high_impact'] as const;
 export type PermissionCategory = (typeof PERMISSION_CATEGORIES)[number];
 
 export type SideEffect = 'none' | 'read' | 'write' | 'execute' | 'external' | 'destructive';

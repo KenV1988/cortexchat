@@ -16,7 +16,7 @@ const gitStatus = gitTools.find((t) => t.id === 'git_status')! as AnyTool;
 
 /** A router on a machine that cannot isolate anything (what Windows and macOS report today). */
 function routerWithoutIsolation(): ExecutionRouter {
-  return new ExecutionRouter(new LocalProcessBackend(), new LinuxNetworkIsolatedBackend('win32'));
+  return new ExecutionRouter(new LocalProcessBackend(), new LinuxNetworkIsolatedBackend('win32'), { full: [] });
 }
 
 const webTool: AnyTool = {
@@ -75,7 +75,7 @@ describe('execution backends', () => {
     }
     const before = hits;
     const result = await router.run(process.execPath, ['-e', fetchScript(port)], { cwd: process.cwd(), timeoutMs: 20_000 }, { offline: true, tainted: false, needsNetwork: false });
-    expect(result.backend).toBe('isolated_process');
+    expect(result.backend).toBe('isolated_process'); // no workspace was named, so network isolation alone is used
     expect(result.networkIsolated).toBe(true);
     expect(result.exitCode).toBe(7);
     expect(result.stdout).toContain('NO NETWORK');
@@ -102,7 +102,9 @@ describe('execution backends', () => {
     const router = new ExecutionRouter();
     await router.probe();
     const chosen = router.choose({ offline: false, tainted: true, needsNetwork: false });
-    expect('backend' in chosen && chosen.backend.id).toBe(router.networkIsolationAvailable ? 'isolated_process' : 'local_process');
+    // Phase 6: without isolation the program is refused, no longer run as an ordinary process.
+    if (router.networkIsolationAvailable) expect('backend' in chosen && chosen.backend.id).toBe('isolated_process');
+    else expect(chosen).toMatchObject({ code: 'isolation_unavailable' });
   });
 });
 

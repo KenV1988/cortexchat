@@ -1,6 +1,7 @@
 import 'server-only';
 import { conversations } from '@cortexchat/db';
 import { DocumentError, SUPPORTED_FORMATS, checkFolder, type Collection, type CollectionFolder, type StoredDocument } from '@cortexchat/documents';
+import { presentFolder, runFolderSync } from './folderSync';
 import { AnalysisError, ArtifactError, type Artifact } from '@cortexchat/artifacts';
 import { eq } from 'drizzle-orm';
 import { z } from 'zod';
@@ -51,7 +52,7 @@ export function presentDocument(doc: StoredDocument) {
 }
 
 export function presentCollection(collection: Collection, folders: CollectionFolder[] = []) {
-  return { ...collection, folders };
+  return { ...collection, folders: folders.map(presentFolder) };
 }
 
 export function presentArtifact(artifact: Artifact) {
@@ -126,9 +127,10 @@ export function approveFolder(input: string): string {
 /** Runs a folder scan now and queues what it found. Reads only inside the approved folder. */
 export async function syncFolderNow(folderId: string) {
   try {
-    const result = await getDocumentPipeline().syncFolder(folderId);
-    for (const id of result.queued) enqueueDocument(id);
-    const { queued, ...counts } = result;
+    // The folder's exclusion rules apply to a pass the user asks for, too.
+    const result = await runFolderSync(folderId, { bounded: false });
+    const { queued, manifest: _manifest, ...counts } = result;
+    void _manifest;
     return { ...counts, queued: queued.length };
   } catch (error) {
     throw publicError(error);

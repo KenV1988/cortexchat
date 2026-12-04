@@ -1,8 +1,10 @@
 import 'server-only';
+import { promises as fs } from 'node:fs';
+import nodePath from 'node:path';
 import { z } from 'zod';
 import { describeLocator, significantStems } from '@cortexchat/core';
-import { ToolError, type AnyTool, type ToolContext, type ToolRegistry } from '@cortexchat/agent';
-import { ARTIFACT_FORMATS, AnalysisError, ArtifactError, runAnalysis } from '@cortexchat/artifacts';
+import { ToolError, resolveInWorkspace, type AnyTool, type ToolContext, type ToolRegistry } from '@cortexchat/agent';
+import { ARTIFACT_FORMATS, AnalysisError, ArtifactError, runAnalysis, runFinance } from '@cortexchat/artifacts';
 import { trimToRelevant } from '@cortexchat/documents';
 import { FetchError, extractPage, findInstructionLikePassages, rateSource } from '@cortexchat/research';
 import { documentQueryEmbedding, getArtifactStore, getDocumentRetriever, getDocumentStore } from './knowledge';
@@ -12,9 +14,15 @@ import { getFetcher, getSearchProvider } from './research';
  * Application tools offered to agent tasks beside the workspace tools:
  * internet search and page retrieval (only in a task the user switched
  * internet on for), search in the task's knowledge collections, exact
- * calculations over stored tables, and file generation.
+ * calculations over stored tables, financial arithmetic, file generation
+ * and copying a generated file into the workspace.
  *
- * None of them starts a program or touches a file path a model supplied.
+ * None of them starts a program, and none opens a generated file in
+ * another program. The only file path a model supplies (the destination of
+ * artifact_export) goes through the workspace guard. Creating a file is a
+ * write and is classified as one: `app_write` inside the app's own store,
+ * `workspace_write` for a new file in the workspace, `high_impact` for
+ * replacing an existing one.
  * Their permissions are decided by the same engine as every other tool.
  */
 
@@ -214,10 +222,11 @@ export function applicationTools(): AnyTool[] {
     id: 'artifact_create',
     name: 'Create a file',
     description:
-      'Create a real downloadable file from a specification: a Word document, PDF, Markdown, text or HTML (spec kind "document": title + blocks of heading/paragraph/list/table/chart), an Excel workbook or CSV (kind "spreadsheet": sheets with typed columns, rows, formulas as {"formula":"=SUM(B2:B9)"}), a PowerPoint presentation (kind "presentation"), or JSON / source code (kind "text"). The file appears in the user\'s Files list; nothing on disk is overwritten.',
+      'Create a real downloadable file from a specification: a Word document, PDF, Markdown, text or HTML (spec kind "document": title + blocks of heading/paragraph/list/table/chart), an Excel workbook or CSV (kind "spreadsheet": sheets with typed columns, rows, formulas as {"formula":"=SUM(B2:B9)"}), a PowerPoint presentation (kind "presentation"), or JSON / source code (kind "text"). The file appears in the user\'s Files list inside the application; nothing on disk is overwritten. To put it into the workspace folder use artifact_export afterwards.',
     input: z.object({ filename: z.string().min(1).max(120), format: z.enum(ARTIFACT_FORMATS), spec: z.record(z.string(), z.unknown()) }).strict(),
     output: z.object({ artifactId: z.string(), filename: z.string(), format: z.string(), sizeBytes: z.number(), status: z.string(), checks: z.array(z.string()), warnings: z.array(z.string()) }),
-    category: 'read',
+    // A write into storage the application manages. Never "read": the user is asked, and may allow it for this task.
+    category: 'app_write',
     sideEffect: 'write',
     platforms: ALL,
     timeoutMs: 120_000,
@@ -226,6 +235,11 @@ export function applicationTools(): AnyTool[] {
     resources: { cpu: 'high', memoryMb: 300 },
     needsWorkspace: false,
     onError: 'report',
+    preview: (args: { filename: string; format: string }) => ({
+      action: 'Create a file in CortexChat',
+      resource: `${args.filename} (${args.format})`,
+      sideEffects: "Adds a new file to the Files list in the application's own storage. No folder of yours is changed and no existing file is replaced.",
+    }),
     run: async (args: { filename: string; format: (typeof ARTIFACT_FORMATS)[number]; spec: Record<string, unknown> }, ctx) => {
       try {
         const artifact = await getArtifactStore().create({
@@ -246,7 +260,106 @@ export function applicationTools(): AnyTool[] {
     },
   };
 
-  return [webSearch, webFetch, kbSearch, docRead, dataAnalyze, artifactCreate];
+  const exportTarget = async (ctx: ToolContext, requested: string) => {
+    if (!ctx.workspace) throw new ToolError('no workspace is approved for this task', 'no_workspace');
+    const target = await resolveInWorkspace(ctx.workspace, requested);
+    if (target.relative === '.') throw new ToolError('the workspace root itself cannot be replaced by a file', 'invalid_arguments');
+    if (target.relative.split(/[\\/]/).some((part) => part.toLowerCase() === '.git')) throw new ToolError('files inside .git are managed by git and are not changed directly', 'protected_file');
+    return target;
+  };
+
+  const artifactExport: AnyTool = {
+    id: 'artifact_export',
+    name: 'Save a generated file to the workspace',
+    description:
+      'Copy a file made with artifact_create (by its artifactId) to a path inside the approved workspace folder. The extension of the path must be the extension of the generated file. An existing file is not replaced unless overwrite is true, which needs the user\'s approval of exactly that replacement. The file is only copied; nothing opens or runs it.',
+    input: z.object({ artifactId: z.string().min(1).max(100), path: z.string().min(1).max(400), overwrite: z.boolean().default(false) }).strict(),
+    output: z.object({ path: z.string(), bytes: z.number(), created: z.boolean(), sha256: z.string() }),
+    // Replacing a file the user already has can only be approved once, for exactly this operation.
+    category: (args: { overwrite: boolean }) => (args.overwrite ? 'high_impact' : 'workspace_write'),
+    sideEffect: 'write',
+    platforms: ALL,
+    timeoutMs: 30_000,
+    network: false,
+    group: 'artifact',
+    resources: { cpu: 'low' },
+    needsWorkspace: true,
+    onError: 'report',
+    preview: async (args: { artifactId: string; path: string; overwrite: boolean }, ctx) => {
+      const target = await exportTarget(ctx, args.path);
+      const artifact = getArtifactStore().get(args.artifactId);
+      const exists = await fs.stat(target.absolute).then(() => true, () => false);
+      return {
+        action: args.overwrite ? 'Replace a file in the workspace with a generated file' : 'Save a generated file to the workspace',
+        resource: target.relative,
+        sideEffects: `${artifact ? `Copies "${artifact.filename}" (${artifact.sizeBytes} bytes)` : 'Copies a generated file'} to ${target.relative}. ${args.overwrite ? (exists ? 'The existing file there is replaced and its current content is lost.' : 'Nothing is at that path now; a new file is created.') : exists ? 'A file is already there, so this will be refused: nothing is replaced without overwrite.' : 'Creates a new file; nothing existing is replaced.'}`,
+      };
+    },
+    run: async (args: { artifactId: string; path: string; overwrite: boolean }, ctx) => {
+      const target = await exportTarget(ctx, args.path);
+      const known = getArtifactStore().get(args.artifactId);
+      // Only a file this task made, or one in the task's own conversation, may be copied out.
+      if (!known || !(known.taskId === ctx.taskId || (known.conversationId !== undefined && known.conversationId === ctx.scope?.conversationId))) throw new ToolError('that generated file is not available to this task', 'not_found');
+      let stored;
+      try {
+        stored = getArtifactStore().read(args.artifactId);
+      } catch (error) {
+        if (error instanceof ArtifactError) throw new ToolError(error.message, error.code);
+        throw error;
+      }
+      const wanted = nodePath.extname(stored.artifact.filename).toLowerCase();
+      if (nodePath.extname(target.relative).toLowerCase() !== wanted) throw new ToolError(`the path must end in "${wanted}", the real format of the file`, 'invalid_arguments');
+      const existing = await fs.stat(target.absolute).catch(() => undefined);
+      if (existing?.isDirectory()) throw new ToolError(`"${target.relative}" is a folder`, 'is_directory');
+      if (existing && !args.overwrite) throw new ToolError(`"${target.relative}" already exists; nothing was replaced. Choose another path, or ask to replace it with overwrite: true`, 'already_exists');
+      await fs.mkdir(nodePath.dirname(target.absolute), { recursive: true });
+      if (args.overwrite) {
+        const temp = `${target.absolute}.cortexchat-${process.pid}-${Date.now()}.tmp`;
+        await fs.writeFile(temp, stored.bytes, { flag: 'wx' });
+        try {
+          await fs.rename(temp, target.absolute);
+        } catch (error) {
+          await fs.rm(temp, { force: true });
+          throw error;
+        }
+      } else {
+        // 'wx' fails if something appeared at the path since the check: a file is never replaced on this branch.
+        await fs.writeFile(target.absolute, stored.bytes, { flag: 'wx' }).catch((error: NodeJS.ErrnoException) => {
+          if (error.code === 'EEXIST') throw new ToolError(`"${target.relative}" already exists; nothing was replaced`, 'already_exists');
+          throw error;
+        });
+      }
+      return { path: target.relative, bytes: stored.bytes.byteLength, created: !existing, sha256: stored.artifact.sha256 ?? '' };
+    },
+  };
+
+  const financeCalc: AnyTool = {
+    id: 'finance_calc',
+    name: 'Financial calculation',
+    description:
+      'Exact decimal arithmetic for common money questions; the application computes the result, so use this instead of calculating yourself. request.operation is one of: percentage_change {from,to}, share {part,total}, add_vat {net,ratePercent}, remove_vat {gross,ratePercent}, margin {cost,price}, compound_growth {start,ratePercent,periods}, growth_rate {start,end,periods}, loan_payment {principal,annualRatePercent,payments,paymentsPerYear?}. Optional places (0-8, default 2). Example: {"operation":"add_vat","net":"100","ratePercent":24}. The result is a calculation, not financial advice — say so when reporting it.',
+    input: z.object({ request: z.record(z.string(), z.unknown()) }).strict(),
+    output: z.object({ operation: z.string(), values: z.record(z.string(), z.string().nullable()), computed: z.string(), note: z.object({ en: z.string(), et: z.string() }) }),
+    category: 'read',
+    sideEffect: 'none',
+    platforms: ALL,
+    timeoutMs: 5_000,
+    network: false,
+    group: 'data',
+    resources: { cpu: 'low' },
+    needsWorkspace: false,
+    onError: 'report',
+    run: async (args: { request: Record<string, unknown> }) => {
+      try {
+        return runFinance(args.request);
+      } catch (error) {
+        if (error instanceof AnalysisError) throw new ToolError(error.message, error.code);
+        throw error;
+      }
+    },
+  };
+
+  return [webSearch, webFetch, kbSearch, docRead, dataAnalyze, financeCalc, artifactCreate, artifactExport];
 }
 
 export function registerApplicationTools(registry: ToolRegistry): void {

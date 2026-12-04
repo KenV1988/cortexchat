@@ -2,13 +2,13 @@ import type { MetadataRoute } from 'next';
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'cortexchat',
-    short_name: 'cortexchat',
-    description: 'Open-source, local-first AI chat with intelligent model routing.',
+    name: 'CortexChat',
+    short_name: 'CortexChat',
+    description: 'A local-first personal AI assistant.',
     start_url: '/',
     display: 'standalone',
-    background_color: '#212121',
-    theme_color: '#10a37f',
+    background_color: '#181b20',
+    theme_color: '#2f55d4',
     icons: [
       { src: '/icon-192.png', sizes: '192x192', type: 'image/png' },
       { src: '/icon-512.png', sizes: '512x512', type: 'image/png', purpose: 'any' },

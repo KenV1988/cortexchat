@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createBuiltinRegistry } from '../builtin.js';
 import { canonicalJson, decide, grantableScopes, operationHash, type Grant } from '../permissions.js';
+import { PERMISSION_CATEGORIES } from '../types.js';
 import { ctxOf, workspaceOf } from './helpers.js';
 
 const registry = createBuiltinRegistry();
@@ -105,5 +106,34 @@ describe('permission decisions', () => {
   it('offers a standing permission only below high impact', () => {
     expect(grantableScopes('high_impact')).toEqual(['once']);
     expect(grantableScopes('workspace_write')).toEqual(['once', 'task', 'workspace']);
+  });
+});
+
+// Regression: creating a file in the application's own storage used to be classified "read" and ran without asking.
+describe('writes into application-managed storage (app_write)', () => {
+  const appTool = { ...registry.get('math_eval')!, id: 'artifact_create', category: 'app_write' as const, sideEffect: 'write' as const, needsWorkspace: false };
+  const a = { expression: '1' };
+
+  it('is a category of its own, stricter than read and never allowed by category', () => {
+    expect(PERMISSION_CATEGORIES).toContain('app_write');
+    expect(decide({ ...base, tool: appTool, args: a, ctx: ctxOf() })).toMatchObject({ decision: 'ask', category: 'app_write' });
+    expect(decide({ ...base, tool: appTool, args: a, ctx: ctxOf(ws) })).toMatchObject({ decision: 'ask', category: 'app_write' });
+  });
+
+  it('can be permitted once or for the task, but not for a whole workspace', () => {
+    expect(grantableScopes('app_write')).toEqual(['once', 'task']);
+    const grant: Grant = { id: 'g', scope: 'task', taskId: 'task-1', toolId: 'artifact_create', category: 'app_write' };
+    expect(decide({ ...base, grants: [grant], tool: appTool, args: a, ctx: ctxOf() })).toMatchObject({ decision: 'allow', via: 'grant' });
+    expect(decide({ ...base, grants: [{ ...grant, taskId: 'other' }], tool: appTool, args: a, ctx: ctxOf() })).toMatchObject({ decision: 'ask' });
+    const once = new Set([operationHash('artifact_create', a, undefined)]);
+    expect(decide({ ...base, approvedOnce: once, tool: appTool, args: a, ctx: ctxOf() })).toMatchObject({ decision: 'allow', via: 'approval' });
+    expect(decide({ ...base, approvedOnce: once, tool: appTool, args: { expression: '2' }, ctx: ctxOf() })).toMatchObject({ decision: 'ask' });
+  });
+
+  it('a permission to create files in the app does not reach a workspace write, and outside content voids it', () => {
+    const grant: Grant = { id: 'g', scope: 'task', taskId: 'task-1', toolId: 'fs_write', category: 'app_write' };
+    expect(decide({ ...base, grants: [grant], tool: tool('fs_write'), args: args('fs_write', { path: 'a.txt', content: 'x' }), ctx: ctxOf(ws) })).toMatchObject({ decision: 'ask', category: 'workspace_write' });
+    const own: Grant = { id: 'g2', scope: 'task', taskId: 'task-1', toolId: 'artifact_create', category: 'app_write' };
+    expect(decide({ ...base, grants: [own], tool: appTool, args: a, ctx: ctxOf(undefined, { tainted: true }) })).toMatchObject({ decision: 'ask', category: 'app_write' });
   });
 });

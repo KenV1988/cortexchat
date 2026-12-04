@@ -212,7 +212,7 @@ export class ProjectStore {
     const rows = this.db
       .select({ projectId: conversations.projectId, at: sql<number>`max(${conversations.updatedAt})` })
       .from(conversations)
-      .where(and(eq(conversations.ownerId, this.ownerId), sql`${conversations.projectId} IS NOT NULL`, eq(conversations.temporary, false)))
+      .where(and(eq(conversations.ownerId, this.ownerId), sql`${conversations.projectId} IS NOT NULL`, sql`${conversations.deletedAt} IS NULL`, eq(conversations.temporary, false)))
       .groupBy(conversations.projectId)
       .orderBy(desc(sql`max(${conversations.updatedAt})`))
       .all();

@@ -344,6 +344,15 @@ export class DocumentStore {
       .run();
   }
 
+  /** A file was renamed or moved inside its approved folder: the document keeps its text and index and gets the new place and name. */
+  moveFolderDocument(id: string, sourcePath: string, filename: string): void {
+    this.db
+      .update(documents)
+      .set({ sourcePath, filename: filename.slice(0, 255), updatedAt: this.now() })
+      .where(and(eq(documents.id, id), eq(documents.ownerId, this.ownerId)))
+      .run();
+  }
+
   /** Stops using a folder. With `removeDocuments`, the documents imported from it are deleted too; otherwise they stay as ordinary documents. */
   removeFolder(id: string, removeDocuments: boolean): number {
     let removed = 0;

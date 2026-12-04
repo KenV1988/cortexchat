@@ -57,6 +57,11 @@ function context() {
   return cached;
 }
 
+/** Forgets the built adapters so the next call reads the environment again (a key was added or removed). */
+export function invalidateProviders(): void {
+  cached = undefined;
+}
+
 export function getProviders(): Map<string, ProviderAdapter> {
   return context().providers;
 }

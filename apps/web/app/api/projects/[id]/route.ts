@@ -1,4 +1,4 @@
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, isNull } from 'drizzle-orm';
 import { conversations } from '@cortexchat/db';
 import { compileProjectSummary } from '@cortexchat/memory';
 import { z } from 'zod';
@@ -31,7 +31,7 @@ export const GET = route('api/projects/[id]', async (_req: Request, context: Rou
     conversations: getDb()
       .select({ id: conversations.id, title: conversations.title, updatedAt: conversations.updatedAt })
       .from(conversations)
-      .where(eq(conversations.projectId, id))
+      .where(and(eq(conversations.projectId, id), isNull(conversations.deletedAt)))
       .orderBy(desc(conversations.updatedAt))
       .limit(100)
       .all(),

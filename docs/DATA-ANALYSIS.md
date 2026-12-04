@@ -129,13 +129,42 @@ POST /api/analysis
 `columns`, `rows`, `totalRows`, `computed` and `warnings`. A document that
 is still being read answers 409; one without a table, 422.
 
-## Money helpers
+## Money calculations
 
-`packages/artifacts/src/analysis/finance.ts` has exact helpers for
-percentage change, share, adding and removing VAT, margin and markup,
-growth and a loan payment. They are tested and used by the benchmark, but
-**they are not yet reachable from the interface, the API or the agent
-tool.**
+Exact decimal arithmetic for common money questions
+(`packages/artifacts/src/analysis/finance.ts`, validated by
+`financeRequest.ts`):
+
+| Operation | Fields | Result |
+| --- | --- | --- |
+| `add_vat` | `net`, `ratePercent` | net, VAT, gross |
+| `remove_vat` | `gross`, `ratePercent` | net, VAT, gross |
+| `margin` | `cost`, `price` | profit, margin % (of price), markup % (of cost) |
+| `percentage_change` | `from`, `to` | change % |
+| `share` | `part`, `total` | share % |
+| `compound_growth` | `start`, `ratePercent`, `periods` | end value |
+| `growth_rate` | `start`, `end`, `periods` | rate per period % |
+| `loan_payment` | `principal`, `annualRatePercent`, `payments`, `paymentsPerYear` (12) | payment, total paid, total interest |
+
+Amounts are numbers or plain decimal strings (no exponent, at most 1e15);
+rates are between −100 and 1000; periods and payments at most 1200;
+`places` is 0–8 (default 2, rounded half up). An unknown field or a value
+outside these bounds is refused. A result that is not defined — a
+percentage of zero — is `null`, never a guess.
+
+Where it is reachable:
+
+- **In the app:** the *Money calculations* panel under *Calculate* on a
+  spreadsheet's page in Knowledge.
+- **API:** `POST /api/analysis/finance` with `{ "request": { "operation": "add_vat", "net": "100", "ratePercent": 24 } }`;
+  an invalid request answers 422 with the reason.
+- **Agent tasks:** the `finance_calc` tool (read category, no side effect).
+
+**This is arithmetic, not advice.** Every result carries the note "This is
+a calculation from the figures you entered, not financial, tax or
+investment advice" in English and Estonian. The app does not know tax
+rules, does not choose a VAT rate for you and does not model fees,
+rounding conventions of a bank or changing interest.
 
 ## Not included
 

@@ -1,14 +1,17 @@
 import type { Metadata, Viewport } from 'next';
 import './globals.css';
-import { AppShell } from '../components/AppShell';
+import { AppShell } from '../components/shell/AppShell';
+import { THEME_INIT_SCRIPT } from '../lib/client/theme';
+import { I18nProvider } from '../lib/i18n/client';
+import { getServerLang } from '../lib/i18n/server';
 
 export const metadata: Metadata = {
-  title: 'cortexchat',
-  description: 'Open-source, local-first AI chat with intelligent model routing.',
+  title: 'CortexChat',
+  description: 'A local-first personal AI assistant.',
   manifest: '/manifest.webmanifest',
   appleWebApp: {
     capable: true,
-    title: 'cortexchat',
+    title: 'CortexChat',
     statusBarStyle: 'black-translucent',
   },
   icons: {
@@ -22,26 +25,21 @@ export const viewport: Viewport = {
   initialScale: 1,
   themeColor: [
     { media: '(prefers-color-scheme: light)', color: '#ffffff' },
-    { media: '(prefers-color-scheme: dark)', color: '#212121' },
+    { media: '(prefers-color-scheme: dark)', color: '#181b20' },
   ],
 };
 
-const THEME_INIT_SCRIPT = `
-try {
-  const stored = localStorage.getItem('cortexchat-theme');
-  const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
-  if (stored === 'dark' || (!stored && prefersDark)) document.documentElement.classList.add('dark');
-} catch {}
-`;
-
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default async function RootLayout({ children }: { children: React.ReactNode }) {
+  const lang = await getServerLang();
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang={lang} suppressHydrationWarning>
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>
-      <body className="h-screen overflow-hidden antialiased">
-        <AppShell>{children}</AppShell>
+      <body className="h-dvh overflow-hidden antialiased">
+        <I18nProvider lang={lang}>
+          <AppShell>{children}</AppShell>
+        </I18nProvider>
       </body>
     </html>
   );

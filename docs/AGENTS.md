@@ -44,9 +44,14 @@ Nothing shows a percentage: the page shows counts against limits.
   not stored as memory.
 - **Calculations.** `data_analyze` computes over a stored spreadsheet or
   CSV table; the figures come from the application, not the model.
+  `finance_calc` does exact VAT, margin, growth and loan arithmetic — a
+  calculation, not financial advice.
 - **Files.** `artifact_create` produces a real Word, Excel, PowerPoint,
-  PDF or text file in the app's own files folder (Files page). It never
-  writes into your project; `fs_write` does that, with approval.
+  PDF or text file in the app's own files folder (Files page). It is a
+  write and asks for permission (once, or for the task). `artifact_export`
+  copies such a file into the approved workspace: a new file asks like any
+  workspace write; replacing an existing file is high impact and asks
+  every time. No tool opens or runs a generated file.
 - **Internet.** Off unless you switched it on for that task. With it on,
   `web_search` and `web_fetch` are available; after their first result
   every write and program start asks again.

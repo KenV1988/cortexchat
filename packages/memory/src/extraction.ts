@@ -262,6 +262,7 @@ export async function extractConversationMemories(deps: ExtractionDeps, conversa
     }
     const conversation = deps.db.select().from(conversations).where(eq(conversations.id, conversationId)).get();
     if (!conversation) return { ...run, status: 'skipped', skipReason: 'not_found' };
+    if (conversation.deletedAt != null) return { ...run, status: 'skipped', skipReason: 'not_found' };
     if (conversation.temporary) return { ...run, status: 'skipped', skipReason: 'temporary' };
     if (conversation.noMemory) return { ...run, status: 'skipped', skipReason: 'no_memory' };
 
@@ -272,6 +273,8 @@ export async function extractConversationMemories(deps: ExtractionDeps, conversa
       .where(
         and(
           eq(messages.conversationId, conversationId),
+          // A replaced version of a message is not read again.
+          eq(messages.active, true),
           inArray(messages.role, ['user', 'assistant']),
           after == null
             ? undefined

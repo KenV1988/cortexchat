@@ -193,6 +193,109 @@ export function verbalNounStem(word: string): string | undefined {
   return base.length > MIN_STEM + 1 ? base.slice(0, -1) : base;
 }
 
+const SONORANT_OR_VOWEL = /[aeioulmnr]$/;
+
+/**
+ * Estonian consonant gradation, as rules: the other grade of a stem's last
+ * consonant, for a prefix search beside the stem itself. "kauba" and
+ * "kaupa", "panga" and "pank", "hinna" and "hind", "lehe" and "leht",
+ * "mõtte" and "mõte" are the same word in two grades, and cutting an ending
+ * cannot connect them. Covered: single and double p/t/k, b/d/g against
+ * p/t/k, mb/nd/ld/rd against mm/nn/ll/rr, ht against h. Not covered: a
+ * consonant that disappears with a vowel change ("tuba" / "toa", "aeg" /
+ * "aja" — the irregular-form table lists the frequent ones) and b against
+ * v. The rules look only at letters, so they also fire on a word of another
+ * language ("card" → "cart"); callers give such a match less weight than a
+ * match of the stem. Used at query time only — stored stems are unchanged.
+ */
+export function gradationVariants(stemmed: string): string[] {
+  let base = foldText(stemmed);
+  if (/\d/.test(base)) return [];
+  if (base.length > MIN_STEM && /[aeiu]$/.test(base)) base = base.slice(0, -1);
+  if (base.length < 3) return [];
+  const out = new Set<string>();
+  const head = base.slice(0, -1);
+  const last = base.slice(-1);
+  const two = base.slice(-2);
+  const before = base.slice(0, -2);
+  const voiced: Record<string, string> = { p: 'b', t: 'd', k: 'g' };
+  const voiceless: Record<string, string> = { b: 'p', d: 't', g: 'k' };
+  const assimilated: Record<string, string> = { mb: 'mm', nd: 'nn', ld: 'll', rd: 'rr' };
+  if (two === 'pp' || two === 'tt' || two === 'kk') out.add(head);
+  else if (two === 'ht') out.add(head);
+  else if (last in voiced && SONORANT_OR_VOWEL.test(head)) {
+    out.add(head + voiced[last]);
+    out.add(base + last);
+  } else if (last in voiceless && SONORANT_OR_VOWEL.test(head)) out.add(head + voiceless[last]);
+  else if (last === 'h' && /[aeiou]$/.test(head)) out.add(`${base}t`);
+  if (two in assimilated) out.add(before + assimilated[two]);
+  for (const [strong, weak] of Object.entries(assimilated)) if (two === weak) out.add(before + strong);
+  out.delete(base);
+  return [...out].filter((v) => v.length >= MIN_STEM);
+}
+
+const PLURAL_ENDING = /^(.{3,}?)(?:(?:te|de)(?:le|lt|l|sse|s|st|ks|ga|ta|ni|na)?|[aeiu]?id|sid)$/;
+
+/**
+ * The stem under an Estonian plural ending, for a prefix search:
+ * "tulekustutite" → "tulekustut", which also begins "tulekustuteid" and
+ * "tulekustutid". The ordinary ending rules remove one ending and leave
+ * "tulekustutit". Query time only; undefined when nothing shorter results.
+ */
+export function pluralStem(word: string): string | undefined {
+  const w = foldText(word);
+  if (/\d/.test(w)) return undefined;
+  const match = w.match(PLURAL_ENDING);
+  if (!match) return undefined;
+  let base = match[1]!;
+  if (base.length > MIN_STEM + 1 && /[aeiu]$/.test(base)) base = base.slice(0, -1);
+  return base.length >= MIN_STEM && base !== regularStem(w) ? base : undefined;
+}
+
+/**
+ * Words of a question that say what kind of answer is wanted, not what it
+ * is about ("how many", "kui pikk"). They still take part in the search;
+ * they count for little when judging whether a passage is about the
+ * question. A closed class of interrogative quantity and manner words.
+ */
+const QUESTION_WORDS: ReadonlySet<string> = new Set(
+  [
+    'many', 'much', 'long', 'often', 'far', 'big', 'large', 'old', 'fast', 'quickly', 'soon', 'happened', 'happens', 'mean', 'means', 'called', 'set', 'work', 'works',
+    'mitu', 'mitme', 'mitut', 'palju', 'pikk', 'pika', 'suur', 'suurt', 'suure', 'kaua', 'tihti', 'sageli', 'kiiresti', 'vana', 'kaugel', 'tuleb', 'tohib', 'voib', 'peab', 'tehakse', 'toimub', 'asub', 'kestab',
+  ].map(foldText),
+);
+
+/** One significant word of a question, with every form under which a text may hold it. */
+export interface QueryTerm {
+  /** The folded word as written. */
+  word: string;
+  stem: string;
+  /** Word beginnings that count as this word: the stem, the verb stem of a verbal noun, the stem under a plural ending. */
+  prefixes: string[];
+  /** Whole words that count as this word (listed irregular forms). */
+  exact: string[];
+  /** Word beginnings in the other consonant grade: a weaker sign than `prefixes`. */
+  graded: string[];
+  /** A question word ("many", "pikk"): little weight when judging relevance. */
+  generic: boolean;
+}
+
+/** The significant words of a question (as `significantStems` chooses them), each with its search forms. */
+export function analyzeQueryTerms(text: string): QueryTerm[] {
+  const out = new Map<string, QueryTerm>();
+  for (const word of tokenizeWords(text)) {
+    if (word.length < 3 && !/\d/.test(word) && !(word in IRREGULAR)) continue;
+    if (MEMORY_STOPWORDS.has(word)) continue;
+    const stemmed = stem(word);
+    if (out.has(stemmed)) continue;
+    const prefixes = [stemmed];
+    for (const extra of [verbalNounStem(word), pluralStem(word)]) if (extra && !prefixes.includes(extra)) prefixes.push(extra);
+    const graded = [...new Set(prefixes.flatMap((p) => gradationVariants(p)))].filter((g) => !prefixes.includes(g));
+    out.set(stemmed, { word, stem: stemmed, prefixes, exact: stemSearchVariants(stemmed), graded, generic: QUESTION_WORDS.has(word) });
+  }
+  return [...out.values()];
+}
+
 /** Two stems name the same word when one is a prefix of the other (both may come from inflected forms). */
 function sameStem(a: string, b: string): boolean {
   if (a === b) return true;

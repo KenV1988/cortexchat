@@ -147,13 +147,27 @@ artifact stores.
 | `kb_search` | read | Searches the documents the task may read — the collections it was given and the files attached to its conversation — and returns passages with their exact location. Nothing outside that scope is searched ([`KNOWLEDGE.md`](KNOWLEDGE.md)) |
 | `doc_read` | read | Reads the extracted text of one of those documents, part by part |
 | `data_analyze` | read | Exact calculations over a table of a stored spreadsheet or CSV: profile, describe, query, duplicates, quality. The application computes; no code is run ([`DATA-ANALYSIS.md`](DATA-ANALYSIS.md)) |
-| `artifact_create` | read (no approval) | Builds a Word, Excel, PowerPoint, PDF or text file from a specification the model supplies. The application validates the specification, builds the file, reopens it to check it, and stores it as a new version in its own files folder ([`ARTIFACTS.md`](ARTIFACTS.md)) |
+| `finance_calc` | read | Exact decimal arithmetic for VAT, margin and markup, percentage change, share, growth and a loan payment. Pure calculation, validated and bounded; the result carries a note that it is not financial advice ([`DATA-ANALYSIS.md`](DATA-ANALYSIS.md)) |
+| `artifact_create` | **app write** — asks; may be allowed for the task | Builds a Word, Excel, PowerPoint, PDF or text file from a specification the model supplies. The application validates the specification, builds the file, reopens it to check it, and stores it as a new version in its own files folder ([`ARTIFACTS.md`](ARTIFACTS.md)) |
+| `artifact_export` | **workspace write** for a new file; **high impact** with `overwrite: true` | Copies a file the task generated to a path inside the approved workspace, through the workspace guard. The path must carry the file's real extension. An existing file is refused unless `overwrite` is true |
 
-`artifact_create` runs without asking although it creates a file: it can
-write only into the application's own `artifacts/` folder, never into a
-workspace or anywhere else, it never overwrites, and what it writes
-cannot contain a macro or a script. To put a file into a project folder
-the task must use `fs_write`, which asks.
+Creating a file is a write and is classified as one, in four separate
+cases:
+
+| What | Category | Permission |
+| --- | --- | --- |
+| Create a file in the application's own `artifacts/` folder (`artifact_create`) | app write | Asks. Can be allowed once or for this task — never for a workspace |
+| Copy a generated file to a new path in the approved workspace (`artifact_export`) | workspace write | Asks, like any file creation there |
+| Replace an existing file in the workspace (`artifact_export` with `overwrite: true`) | high impact | Asks every time, for exactly that replacement |
+| Open or run a generated file in another program | — | **Not offered.** No tool does it; you open a file yourself after downloading or exporting it |
+
+`artifact_create` can write only into the application's own folder, never
+overwrites, and what it writes cannot contain a macro or a script.
+`artifact_export` copies only a file made by the same task or in the
+task's conversation, never outside the workspace and never into `.git`.
+Until Phase 6 `artifact_create` was classified as *read* and ran without
+asking; that was a defect and is covered by a regression test
+(`apps/web/lib/server/__tests__/appToolsPermissions.test.ts`).
 
 Document text returned by these tools is data. It is cut to size like any
 tool result, and what a task read through them is remembered for the

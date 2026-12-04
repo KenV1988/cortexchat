@@ -1,3 +1,4 @@
+import { BwrapBackend, ContainerBackend, DEFAULT_MEMORY_MB, detectWindowsMechanisms, withRunTemp, type BackendStatus, type ExecutionSpec, type FullBackend, type IsolationControls } from './isolation.js';
 import { runProcess, type RunOptions, type RunResult } from './process.js';
 import { ToolError } from './types.js';
 
@@ -11,14 +12,18 @@ import { ToolError } from './types.js';
  *                     what the workspace guard returned and start no program.
  *  local_process      a program started under the user's account, with a
  *                     filtered environment and no shell. NOT confined.
- *  isolated_process   a program started with operating-system isolation.
- *                     Implemented on Linux as a new, empty network namespace
- *                     (`unshare --net`): the process has no network interface.
- *                     Files are NOT isolated. Not available on Windows or macOS.
+ *  isolated_process   network isolation only. Implemented on Linux as a new,
+ *                     empty network namespace (`unshare --net`): the process
+ *                     has no network interface. Files are NOT isolated. Not
+ *                     available on Windows or macOS.
+ *  bwrap              Linux namespaces through bubblewrap: only the workspace
+ *                     and read-only system directories are visible, an empty
+ *                     home, and no network unless the run needs it.
+ *  container          a Docker or Podman container made for the one run.
  *  remote_container   reserved for hosted execution in a later phase; no
  *                     implementation exists and it is never selected.
  */
-export type ExecutionBackendId = 'builtin' | 'local_process' | 'isolated_process' | 'remote_container';
+export type ExecutionBackendId = 'builtin' | 'local_process' | 'isolated_process' | 'bwrap' | 'container' | 'remote_container';
 
 export interface IsolationReport {
   backend: ExecutionBackendId;
@@ -113,6 +118,50 @@ export interface ExecutionRequest {
   tainted: boolean;
   /** The operation itself is known to need the network (a push, a package install). */
   needsNetwork: boolean;
+  /** The approved workspace. Without it a program cannot be confined to one, so only network isolation is possible. */
+  workspaceRoot?: string;
+  /** The workspace is read-only for this task. */
+  readOnly?: boolean;
+  memoryMb?: number;
+}
+
+/**
+ * When a program must be isolated. The user's choice; nothing a model reads or writes can change it.
+ *
+ *  auto           required in offline mode and once the task has read outside content (default)
+ *  always         every program an agent starts must be confined to the workspace
+ *  approval_only  never required outside offline mode: programs run as ordinary, NOT isolated
+ *                 processes after the user's approval. Offline mode still requires network isolation.
+ */
+export type IsolationPolicy = 'auto' | 'always' | 'approval_only';
+export const ISOLATION_POLICIES: readonly IsolationPolicy[] = ['auto', 'always', 'approval_only'];
+
+/** What a request needs from the operating system, decided from the task's state and the policy alone. */
+export function isolationRequirement(request: Pick<ExecutionRequest, 'offline' | 'tainted'>, policy: IsolationPolicy): 'none' | 'network' | 'workspace' {
+  if (policy === 'always') return 'workspace';
+  if (request.offline) return 'network';
+  if (request.tainted && policy === 'auto') return 'network';
+  return 'none';
+}
+
+export interface ControlStatus {
+  enforced: boolean;
+  /** Who enforces it, or why nobody does. */
+  note: string;
+}
+
+/** What Settings shows. Every `enforced` is something probed on this computer, never an intention. */
+export interface IsolationStatus {
+  platform: NodeJS.Platform;
+  policy: IsolationPolicy;
+  /** The backend a program runs in when isolation is required; null when there is none. */
+  active: ExecutionBackendId | null;
+  backends: BackendStatus[];
+  /** For a program that must be isolated, on this computer. */
+  controls: Record<keyof IsolationControls | 'timeLimit' | 'environment' | 'temporaryDirectory', ControlStatus>;
+  /** A container engine is running and only its image is absent: the user may choose to download it. */
+  containerImageMissing: boolean;
+  summary: string;
 }
 
 /**
@@ -126,21 +175,50 @@ export class ExecutionRouter {
   private isolatedOk: boolean | undefined;
   private isolatedReason = 'not probed yet';
 
+  private readonly fullBackends: readonly FullBackend[];
+  private readonly policyOf: () => IsolationPolicy;
+  private full: FullBackend | undefined;
+  private fullStatus: BackendStatus[] = [];
+  private windows: BackendStatus[] = [];
+  private imageMissing = false;
+
   constructor(
     readonly local: ExecutionBackend = new LocalProcessBackend(),
     readonly isolated: LinuxNetworkIsolatedBackend = new LinuxNetworkIsolatedBackend(),
-  ) {}
+    options: { full?: readonly FullBackend[]; policy?: () => IsolationPolicy } = {},
+  ) {
+    this.fullBackends = options.full ?? [new BwrapBackend(), new ContainerBackend()];
+    this.policyOf = options.policy ?? (() => 'auto');
+  }
 
-  /** Must be awaited once before `networkIsolationAvailable` is meaningful. */
+  get policy(): IsolationPolicy {
+    return this.policyOf();
+  }
+
+  /** Must be awaited once before the availability getters are meaningful. */
   async probe(): Promise<void> {
     const result = await this.isolated.available();
     this.isolatedOk = result.ok;
     this.isolatedReason = result.ok ? '' : result.reason;
+    this.fullStatus = [];
+    this.full = undefined;
+    for (const backend of this.fullBackends) {
+      const probed = await backend.probe();
+      this.fullStatus.push({ id: backend.id, label: backend.label, state: probed.ok ? 'available' : 'unavailable', reason: probed.ok ? '' : probed.reason, isolates: backend.controls, boundary: backend.boundary });
+      if (probed.ok && !this.full) this.full = backend;
+      if (backend instanceof ContainerBackend && (await backend.imageMissing())) this.imageMissing = true;
+    }
+    this.windows = await detectWindowsMechanisms();
   }
 
   /** Whether a process can be started without network access on this machine. False until probed. */
   get networkIsolationAvailable(): boolean {
-    return this.isolatedOk === true;
+    return this.isolatedOk === true || this.full !== undefined;
+  }
+
+  /** Whether a process can be confined to the workspace on this machine. False until probed. */
+  get workspaceIsolationAvailable(): boolean {
+    return this.full !== undefined;
   }
 
   get unavailableReason(): string {
@@ -149,23 +227,105 @@ export class ExecutionRouter {
 
   choose(request: ExecutionRequest): { backend: ExecutionBackend } | { refused: string; code: string } {
     if (request.offline && request.needsNetwork) return { refused: 'this needs the network, and cortexchat is in local-only / offline mode', code: 'offline' };
+    const need = isolationRequirement(request, this.policy);
+    if (need === 'none') return { backend: this.local };
+    // The strongest backend first: confined to the workspace, network off unless the operation needs it.
+    if (this.full && request.workspaceRoot !== undefined) return { backend: this.fullAdapter(this.full, request) };
+    // Network isolation alone satisfies "no network", and only for an operation that does not need the network.
+    if (need === 'network' && !request.needsNetwork && this.isolatedOk === true) return { backend: this.isolated };
     if (request.offline) {
-      if (this.networkIsolationAvailable) return { backend: this.isolated };
       return {
         refused: `offline mode is on and this computer cannot start a program without network access (${this.isolatedReason}). Running programs is switched off until offline mode is turned off`,
         code: 'offline_no_isolation',
       };
     }
-    if (request.tainted && !request.needsNetwork && this.networkIsolationAvailable) return { backend: this.isolated };
-    return { backend: this.local };
+    const missing = need === 'workspace' || request.needsNetwork ? 'confine a program to the workspace folder' : 'start a program without network access';
+    const why = request.tainted && this.policy === 'auto' ? 'this task has read content from outside (a web page, a document or an external tool), so programs must be isolated' : 'the setting "Isolate programs" requires every program to be isolated';
+    return {
+      refused: `not started: ${why}, and this computer cannot ${missing} (${this.missingReason()}). The program was not run unprotected instead. Built-in tools still work`,
+      code: 'isolation_unavailable',
+    };
   }
 
-  async run(program: string, args: readonly string[], options: RunOptions, request: ExecutionRequest): Promise<RunResult & { backend: ExecutionBackendId; networkIsolated: boolean }> {
+  private missingReason(): string {
+    const parts = this.fullStatus.filter((b) => b.state !== 'available').map((b) => b.reason);
+    if (this.isolatedOk !== true) parts.push(this.isolatedReason);
+    return parts.filter(Boolean).join('; ') || 'no isolation backend is available';
+  }
+
+  private fullAdapter(full: FullBackend, request: ExecutionRequest): ExecutionBackend {
+    const network = !request.offline && request.needsNetwork;
+    return {
+      id: full.id,
+      available: () => full.probe(),
+      isolation: () => ({ backend: full.id, network: !network, filesystem: true, description: `${full.label}: the program sees only the workspace${network ? ' and may use the network, which this operation needs' : ' and has no network'}.` }),
+      run: (program, args, options) => {
+        const spec: ExecutionSpec = {
+          program,
+          args: [...args],
+          workspaceRoot: request.workspaceRoot!,
+          cwd: options.cwd,
+          readOnly: request.readOnly === true,
+          network,
+          timeoutMs: options.timeoutMs,
+          memoryMb: request.memoryMb ?? DEFAULT_MEMORY_MB,
+          ...(options.maxOutputBytes !== undefined ? { maxOutputBytes: options.maxOutputBytes } : {}),
+          ...(options.stdin !== undefined ? { stdin: options.stdin } : {}),
+          ...(options.env ? { env: options.env } : {}),
+        };
+        return full.run(spec, options.signal);
+      },
+    };
+  }
+
+  async run(program: string, args: readonly string[], options: RunOptions, request: ExecutionRequest): Promise<RunResult & { backend: ExecutionBackendId; networkIsolated: boolean; filesystemIsolated: boolean }> {
     if (this.isolatedOk === undefined) await this.probe();
     const chosen = this.choose(request);
     if ('refused' in chosen) throw new ToolError(chosen.refused, chosen.code);
-    const result = await chosen.backend.run(program, args, options);
-    return { ...result, backend: chosen.backend.id, networkIsolated: chosen.backend.isolation().network };
+    const report = chosen.backend.isolation();
+    // Every run gets its own temporary directory, removed afterwards. (bubblewrap and containers make their own.)
+    const result = report.filesystem
+      ? await chosen.backend.run(program, args, options)
+      : await withRunTemp((dir) => chosen.backend.run(program, args, { ...options, env: { ...(options.env ?? {}), TMPDIR: dir, TEMP: dir, TMP: dir } }));
+    return { ...result, backend: chosen.backend.id, networkIsolated: report.network, filesystemIsolated: report.filesystem };
+  }
+
+  /** The full picture for Settings and `GET /api/system`. Meaningful after `probe()`. */
+  status(): IsolationStatus {
+    const full = this.full;
+    const netOnly = this.isolatedOk === true;
+    const none: IsolationControls = { filesystem: false, network: false, memory: false, processTree: true, credentials: false };
+    const backends: BackendStatus[] = [
+      { id: 'local_process', label: 'Ordinary process (not isolated)', state: 'available', reason: '', isolates: none, boundary: 'none' },
+      { id: 'isolated_process', label: 'Network namespace only (Linux unshare)', state: netOnly ? 'available' : 'unavailable', reason: netOnly ? '' : this.isolatedReason, isolates: { ...none, network: true }, boundary: 'namespace' },
+      ...this.fullStatus,
+      ...this.windows,
+    ];
+    const by = full ? full.label : netOnly ? 'a Linux network namespace' : '';
+    const control = (enforced: boolean, yes: string, no: string): ControlStatus => ({ enforced, note: enforced ? yes : no });
+    const nothing = 'not enforced on this computer: no isolation backend is available';
+    return {
+      platform: process.platform,
+      policy: this.policy,
+      active: full ? full.id : netOnly ? 'isolated_process' : null,
+      backends,
+      controls: {
+        filesystem: control(!!full, `enforced by ${by}: only the workspace is visible`, full || !netOnly ? nothing : 'not enforced: a network namespace does not restrict files'),
+        network: control(!!full || netOnly, `enforced by ${by}`, nothing),
+        memory: control(!!full?.controls.memory, `enforced by ${by}`, full ? `not enforced: ${full.label} sets no memory limit` : 'not enforced: an ordinary process has no memory limit'),
+        credentials: control(!!full, `enforced by ${by}: the home directory is not visible and no key or token is passed on`, 'partly: variables that name a key, token or password are not passed on, but files in your home directory are readable'),
+        processTree: control(true, 'the app ends the whole process tree on timeout or cancel (process group; taskkill /T on Windows)', ''),
+        timeLimit: control(true, 'the app stops a program at its time limit', ''),
+        environment: control(true, 'only an allow-list of variables is passed on; names that look like secrets are dropped', ''),
+        temporaryDirectory: control(true, 'each run gets its own temporary directory, removed afterwards', ''),
+      },
+      containerImageMissing: this.imageMissing,
+      summary: full
+        ? `Programs that must be isolated run in ${full.label}. This narrows what a program can reach; it shares this computer's kernel and is not a virtual machine.`
+        : netOnly
+          ? 'Programs that must be isolated run without network access. Their file access is NOT restricted.'
+          : 'This computer has no isolation backend. A program that must be isolated is not started at all; other programs run as ordinary, NOT isolated processes after your approval.',
+    };
   }
 
   /** What Settings and the documentation show: what is actually enforced on this machine. */
@@ -174,7 +334,8 @@ export class ExecutionRouter {
       backends: [
         { backend: 'builtin', network: false, filesystem: false, description: 'Built-in tools run inside cortexchat and reach only paths the workspace guard approved. They start no program.' },
         this.local.isolation(),
-        ...(this.networkIsolationAvailable ? [this.isolated.isolation()] : []),
+        ...(this.isolatedOk === true ? [this.isolated.isolation()] : []),
+        ...(this.full ? [{ backend: this.full.id, network: true, filesystem: true, description: `${this.full.label}: a program sees only the workspace and, unless the operation needs it, has no network.` }] : []),
       ],
       networkIsolationAvailable: this.networkIsolationAvailable,
       reason: this.isolatedReason,

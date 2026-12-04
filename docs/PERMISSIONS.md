@@ -27,10 +27,11 @@ path: the path rules in [`TOOLS.md`](TOOLS.md) apply to every call.
 
 | Category | Examples | Without a standing permission |
 | --- | --- | --- |
-| **Read only** | list, read, search, hash, Git status/log/diff, calculator; searching and reading the task's documents, data analysis, creating a file in the app's own files folder; a web search or page retrieval in a task with internet switched on | runs |
-| **Workspace write** | create or edit a file, stage, commit locally | asks |
+| **Read only** | list, read, search, hash, Git status/log/diff, calculator; searching and reading the task's documents, data analysis and money calculations; a web search or page retrieval in a task with internet switched on | runs |
+| **App write** | create a generated file in the application's own files folder (`artifact_create`). Changes nothing in your folders and overwrites nothing | asks; can be allowed once or for the task, never for a workspace |
+| **Workspace write** | create or edit a file, stage, commit locally; copy a generated file to a new path in the workspace (`artifact_export`) | asks |
 | **Restricted execution** | run an ordinary program in the workspace; any MCP tool | asks |
-| **High impact** | delete, shell script, network program, push, destructive Git, package install, anything reaching outside the workspace; a web search or address that contains text the task read from your memory, documents or files | asks **every time** |
+| **High impact** | delete, shell script, network program, push, destructive Git, package install, anything reaching outside the workspace; replacing an existing workspace file with a generated one (`artifact_export` with `overwrite`); a web search or address that contains text the task read from your memory, documents or files | asks **every time** |
 
 For a command the category is worked out per call from the program and its
 arguments (`TOOLS.md` → Programs).
@@ -50,6 +51,9 @@ arguments (`TOOLS.md` → Programs).
 - **High impact can only be allowed once.** If "for this task" or "in this
   workspace" is sent for a high-impact operation, it is narrowed to once
   and no standing permission is stored.
+- **App write can be allowed for the task at most.** "In this workspace"
+  is narrowed to the task. A permission to create files in the app never
+  covers writing into a workspace.
 - A standing permission for a program covers ordinary runs of that program.
   A run that is high impact (for example `git reset --hard` when `git` was
   allowed) still asks.

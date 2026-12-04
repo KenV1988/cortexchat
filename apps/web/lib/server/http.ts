@@ -144,3 +144,12 @@ export function route<Args extends unknown[]>(context: string, handler: (...args
     }
   };
 }
+
+/** Like `readJson`, for routes where the body may be left out: an absent body is validated as `{}`. */
+export async function readOptionalJson<T>(req: Request, schema: ZodType<T>, maxBytes?: number): Promise<T> {
+  const hasBody = (req.headers.get('content-type') ?? '').toLowerCase().startsWith('application/json');
+  if (hasBody) return readJson(req, schema, maxBytes);
+  const result = schema.safeParse({});
+  if (!result.success) throw new PublicError('Invalid request: a JSON body is required.', 400);
+  return result.data;
+}

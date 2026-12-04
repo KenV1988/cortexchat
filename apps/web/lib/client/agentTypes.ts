@@ -123,10 +123,11 @@ export interface StepRow {
   createdAt: number;
 }
 
-export type Category = 'read' | 'workspace_write' | 'restricted_exec' | 'high_impact';
+export type Category = 'read' | 'app_write' | 'workspace_write' | 'restricted_exec' | 'high_impact';
 
 export const CATEGORY_LABEL: Record<Category, string> = {
   read: 'Read only',
+  app_write: 'Creates a file in the app',
   workspace_write: 'Changes files in the workspace',
   restricted_exec: 'Runs a program',
   high_impact: 'High impact',
@@ -134,6 +135,7 @@ export const CATEGORY_LABEL: Record<Category, string> = {
 
 export const CATEGORY_HINT: Record<Category, string> = {
   read: 'Looks at files inside the workspace. Changes nothing.',
+  app_write: "Adds a new file to CortexChat's own Files list. Nothing in your folders is changed and nothing is overwritten.",
   workspace_write: 'Creates or changes files inside the approved workspace folder.',
   restricted_exec: 'Starts a program on this computer under your account. It is not sandboxed: the program can do what you can do.',
   high_impact: 'Could reach outside the workspace, use the network, delete data or publish something. Can only be approved once, for exactly what is shown.',

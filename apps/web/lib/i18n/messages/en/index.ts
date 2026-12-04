@@ -1,0 +1,25 @@
+import { common } from './common';
+import { nav } from './nav';
+import { shell } from './shell';
+import { shortcuts } from './shortcuts';
+import { chat } from './chat';
+import { composer } from './composer';
+import { conversations } from './conversations';
+import { search } from './search';
+import { projects } from './projects';
+import { memory } from './memory';
+import { agents } from './agents';
+import { permissions } from './permissions';
+import { knowledge } from './knowledge';
+import { documents } from './documents';
+import { artifacts } from './artifacts';
+import { analysis } from './analysis';
+import { research } from './research';
+import { models } from './models';
+import { settings } from './settings';
+import { onboarding } from './onboarding';
+import { backup } from './backup';
+import { errors } from './errors';
+import { login } from './login';
+
+export const en = { common, nav, shell, shortcuts, chat, composer, conversations, search, projects, memory, agents, permissions, knowledge, documents, artifacts, analysis, research, models, settings, onboarding, backup, errors, login };

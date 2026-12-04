@@ -290,7 +290,8 @@ each other. `apps/web` wires them: `lib/server/knowledge.ts` (stores,
 pipeline, OCR, processing queue, document embeddings),
 `documentTurn.ts` (scope and evidence for a chat turn), `research.ts`
 (the research pipeline) and `appTools.ts` (the agent tools `kb_search`,
-`doc_read`, `data_analyze`, `artifact_create`, `web_search`,
+`doc_read`, `data_analyze`, `finance_calc`, `artifact_create`,
+`artifact_export`, `web_search`,
 `web_fetch`). All three are loaded by Node rather than bundled
 (`NODE_LOADED` in `next.config.mjs`), because they use worker threads,
 WebAssembly and native modules.

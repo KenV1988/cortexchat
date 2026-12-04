@@ -182,7 +182,7 @@ export const terminalTools: ToolSpec[] = [
     run: async (raw, ctx) => {
       const a = raw as { program: string; args: string[]; cwd: string; timeoutSeconds: number };
       const cwd = await cwdOf(ctx, a.cwd);
-      const result = await ctx.exec.run(a.program, a.args, { cwd, signal: ctx.signal, timeoutMs: a.timeoutSeconds * 1000 }, { offline: ctx.offline, tainted: ctx.tainted, needsNetwork: needsNetwork(a.program, a.args) });
+      const result = await ctx.exec.run(a.program, a.args, { cwd, signal: ctx.signal, timeoutMs: a.timeoutSeconds * 1000 }, { offline: ctx.offline, tainted: ctx.tainted, needsNetwork: needsNetwork(a.program, a.args), workspaceRoot: ctx.workspace!.rootPath, readOnly: ctx.workspace!.readOnly });
       return {
         backend: result.backend,
         networkIsolated: result.networkIsolated,
@@ -227,7 +227,7 @@ export const terminalTools: ToolSpec[] = [
           : a.shell === 'cmd'
             ? ['cmd.exe', ['/d', '/s', '/c', a.script], undefined]
             : [a.shell, ['-s'], a.script];
-      const result = await ctx.exec.run(program, args, { cwd, signal: ctx.signal, timeoutMs: a.timeoutSeconds * 1000, ...(stdin !== undefined ? { stdin } : {}) }, { offline: ctx.offline, tainted: ctx.tainted, needsNetwork: false });
+      const result = await ctx.exec.run(program, args, { cwd, signal: ctx.signal, timeoutMs: a.timeoutSeconds * 1000, ...(stdin !== undefined ? { stdin } : {}) }, { offline: ctx.offline, tainted: ctx.tainted, needsNetwork: false, workspaceRoot: ctx.workspace!.rootPath, readOnly: ctx.workspace!.readOnly });
       return { backend: result.backend, networkIsolated: result.networkIsolated, exitCode: result.exitCode, stdout: tail(result.stdout, 12_000), stderr: tail(result.stderr, 6_000), timedOut: result.timedOut, truncated: result.stdoutTruncated || result.stderrTruncated, durationMs: result.durationMs };
     },
   },

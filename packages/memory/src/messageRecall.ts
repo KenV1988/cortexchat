@@ -48,7 +48,8 @@ export function recallMessages(db: Db, request: MessageRecallRequest): RecalledM
   const limit = Math.min(request.limit ?? 6, 20);
   const client = (db as unknown as { $client: Client }).$client;
 
-  const where: string[] = ['c.owner_id = ?'];
+  // Only what the conversations show now: no deleted conversation, no replaced version of a message.
+  const where: string[] = ['c.owner_id = ?', 'c.deleted_at IS NULL', 'msg.active = 1'];
   const params: unknown[] = [request.ownerId];
   if (request.acrossConversations) {
     where.push('(msg.conversation_id = ? OR (c.temporary = 0 AND c.no_memory = 0))');

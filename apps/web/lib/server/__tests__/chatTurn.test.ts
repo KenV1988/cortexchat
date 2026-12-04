@@ -285,6 +285,24 @@ describe('runChatTurn', () => {
     expect(events[events.length - 1]).toMatchObject({ type: 'done', status: 'complete' });
   });
 
+  it('answers only the shown path: a replaced version is never sent, and the reply is linked to the message it answers', async () => {
+    seed(1000);
+    // An earlier reply to the question that was replaced, and a discarded older wording of an earlier message.
+    ctx.db.insert(messages).values({ id: 'old-reply', conversationId: 'c1', role: 'assistant', content: 'REPLACED-REPLY Riga', createdAt: 9_000, parentId: 'latest', active: false }).run();
+    ctx.db.insert(messages).values({ id: 'old-user', conversationId: 'c1', role: 'user', content: 'REPLACED-QUESTION', createdAt: 50, active: false }).run();
+    const model = scriptedModel(['Tallinn', { done: 'stop' }]);
+    const events = await collect(runChatTurn(deps(model.chat, { cap: 8192 }), { conversationId: 'c1' }));
+    expect(events.at(-1)).toMatchObject({ type: 'done', status: 'complete' });
+    const sent = model.calls[0]!.params.messages.map((m) => m.content).join('\n');
+    expect(sent).not.toContain('REPLACED-REPLY');
+    expect(sent).not.toContain('REPLACED-QUESTION');
+    const saved = assistantRows().filter((m) => m.active);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]).toMatchObject({ content: 'Tallinn', parentId: 'latest', active: true });
+    // The replaced reply is still stored.
+    expect(ctx.db.select().from(messages).all().find((m) => m.id === 'old-reply')?.content).toBe('REPLACED-REPLY Riga');
+  });
+
   it('refuses to answer when the last message is not from the user', async () => {
     ctx.db.insert(conversations).values({ id: 'c1', title: 't', createdAt: 1, updatedAt: 1 }).run();
     ctx.db.insert(messages).values({ id: 'a', conversationId: 'c1', role: 'assistant', content: 'hi', createdAt: 1 }).run();

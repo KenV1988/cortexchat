@@ -4,6 +4,8 @@ import { conversations, memoryItems } from '@cortexchat/db';
 import { consolidateMemories, extractConversationMemories, indexPendingEmbeddings, scoreMemoryItem } from '@cortexchat/memory';
 import { and, desc, eq, lt, sql } from 'drizzle-orm';
 import { removeTasksOfConversation } from './agents';
+import { getBackupSettings, runScheduledBackup } from './backup';
+import { JOB_SYNC_FOLDER, startFolderWatching, syncFolderJob } from './folderSync';
 import { getDb } from './db';
 import { removeFilesOfConversation } from './knowledge';
 import { processState } from './processState';
@@ -42,6 +44,38 @@ const BACKFILL_PER_PASS = 3;
 const CONSOLIDATE_INTERVAL_MS = 6 * 60 * 60_000;
 /** A temporary conversation left open is removed after this long without activity. */
 const TEMPORARY_MAX_IDLE_MS = 24 * 60 * 60_000;
+
+// --- backup: scheduled local backups (off unless switched on in Settings) ---
+export const JOB_BACKUP = 'scheduled_backup';
+
+/** Makes the scheduled backup when it is due and queues the next check. Runs behind anything the user is doing. */
+async function scheduledBackup(): Promise<void> {
+  const next = await getScheduler().run('background', () => runScheduledBackup(), { label: 'scheduled backup' });
+  if (next !== undefined) getJobQueue().enqueue({ type: JOB_BACKUP, dedupeKey: JOB_BACKUP, runAfter: next });
+}
+
+/** Queues the backup check when the schedule is on. Called at start and when the backup settings change. */
+export function scheduleBackups(): void {
+  if (!getBackupSettings().scheduleEnabled) {
+    getJobQueue().removePending([JOB_BACKUP]);
+    return;
+  }
+  getJobQueue().enqueue({ type: JOB_BACKUP, dedupeKey: JOB_BACKUP, runAfter: Date.now() + 60_000 });
+  kickJobs();
+}
+// --- end backup ---
+
+// --- folder watching: background passes over approved folders the user chose to watch (off by default) ---
+/** Queues one pass for a folder; a pass already waiting for the same folder is not queued again. */
+function enqueueFolderSync(folderId: string, delayMs: number): void {
+  getJobQueue().enqueue({ type: JOB_SYNC_FOLDER, dedupeKey: `${JOB_SYNC_FOLDER}:${folderId}`, payload: { folderId }, runAfter: Date.now() + delayMs });
+  kickJobs();
+}
+
+function removePendingFolderSyncs(folderIds: string[]): void {
+  getJobQueue().removePending(folderIds.map((id) => `${JOB_SYNC_FOLDER}:${id}`));
+}
+// --- end folder watching ---
 
 interface ExtractPayload {
   conversationId: string;
@@ -257,6 +291,7 @@ async function consolidate(): Promise<void> {
   }
   queueUnreadConversations();
   removeExpiredTemporaryConversations(TEMPORARY_MAX_IDLE_MS);
+  purgeDeletedConversations();
   // Reached only after a successful pass; a failed one is retried by the queue with backoff.
   getJobQueue().enqueue({ type: JOB_CONSOLIDATE, dedupeKey: JOB_CONSOLIDATE, runAfter: Date.now() + CONSOLIDATE_INTERVAL_MS });
 }
@@ -279,8 +314,9 @@ function queueUnreadConversations(): number {
       and(
         eq(conversations.temporary, false),
         eq(conversations.noMemory, false),
+        sql`${conversations.deletedAt} IS NULL`,
         lt(conversations.updatedAt, idleBefore),
-        sql`EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = ${conversations.id} AND m.role = 'user' AND m.created_at > coalesce(${conversations.extractedThroughAt}, 0))`,
+        sql`EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = ${conversations.id} AND m.active = 1 AND m.role = 'user' AND m.created_at > coalesce(${conversations.extractedThroughAt}, 0))`,
       ),
     )
     .orderBy(desc(conversations.updatedAt))
@@ -306,6 +342,83 @@ export function removeExpiredTemporaryConversations(maxIdleMs: number): number {
     .all();
   for (const row of stale) deleteConversationCompletely(row.id);
   return stale.length;
+}
+
+/** How long a deleted conversation can be brought back. After that it is removed for good. */
+export const CONVERSATION_UNDO_MS = 10 * 60 * 1000;
+
+/** Memories that came from one conversation, split by whether anything else also backs them. */
+export function memoriesOfConversation(conversationId: string): { onlyHere: string[]; alsoElsewhere: string[] } {
+  const db = getDb();
+  const rows = db
+    .select({ id: memoryItems.id })
+    .from(memoryItems)
+    .where(and(eq(memoryItems.conversationId, conversationId), sql`${memoryItems.createdBy} != 'system'`))
+    .all();
+  const onlyHere: string[] = [];
+  const alsoElsewhere: string[] = [];
+  for (const row of rows) {
+    const other = db.get<{ n: number }>(
+      sql`SELECT count(*) AS n FROM memory_sources WHERE memory_id = ${row.id} AND (conversation_id IS NULL OR conversation_id != ${conversationId})`,
+    );
+    (other && other.n > 0 ? alsoElsewhere : onlyHere).push(row.id);
+  }
+  return { onlyHere, alsoElsewhere };
+}
+
+/**
+ * Deletes a conversation with an undo period. From this call on it is
+ * hidden from lists, search, recall and prompts, and no background work
+ * runs for it; `restoreConversation` brings it back unchanged until
+ * `purgeDeletedConversations` removes it. A temporary conversation is
+ * removed at once — it never waits in an undo period.
+ */
+export function softDeleteConversation(conversationId: string, options: { deleteMemories?: boolean; now?: number } = {}): { deletedAt: number; undoUntil: number | null } | undefined {
+  const db = getDb();
+  const row = db.select().from(conversations).where(eq(conversations.id, conversationId)).get();
+  if (!row) return undefined;
+  const now = options.now ?? Date.now();
+  if (row.temporary) {
+    deleteConversationCompletely(conversationId);
+    return { deletedAt: now, undoUntil: null };
+  }
+  getJobQueue().removePending([`summarize:${conversationId}`, `extract:${conversationId}`]);
+  const deletedAt = row.deletedAt ?? now;
+  db.update(conversations).set({ deletedAt, purgeMemories: options.deleteMemories === true }).where(eq(conversations.id, conversationId)).run();
+  return { deletedAt, undoUntil: deletedAt + CONVERSATION_UNDO_MS };
+}
+
+/** Undoes `softDeleteConversation`. False when the conversation is not waiting in the undo period. */
+export function restoreConversation(conversationId: string): boolean {
+  const db = getDb();
+  const row = db.select().from(conversations).where(eq(conversations.id, conversationId)).get();
+  if (!row || row.deletedAt == null) return false;
+  db.update(conversations).set({ deletedAt: null, purgeMemories: false }).where(eq(conversations.id, conversationId)).run();
+  return true;
+}
+
+/** Removes one conversation for good, with the memories that came only from it when the user asked for that. */
+export function purgeConversation(conversationId: string, options: { deleteMemories?: boolean } = {}): number {
+  const row = getDb().select().from(conversations).where(eq(conversations.id, conversationId)).get();
+  if (!row) return 0;
+  let memories = 0;
+  if (options.deleteMemories ?? row.purgeMemories) {
+    const store = getMemoryStore();
+    for (const id of memoriesOfConversation(conversationId).onlyHere) if (store.delete(id, { by: 'user' })) memories++;
+  }
+  deleteConversationCompletely(conversationId);
+  return memories;
+}
+
+/** Removes the deleted conversations whose undo period has passed. */
+export function purgeDeletedConversations(now: number = Date.now()): number {
+  const due = getDb()
+    .select({ id: conversations.id })
+    .from(conversations)
+    .where(sql`${conversations.deletedAt} IS NOT NULL AND ${conversations.deletedAt} <= ${now - CONVERSATION_UNDO_MS}`)
+    .all();
+  for (const row of due) purgeConversation(row.id);
+  return due.length;
 }
 
 /** Removes a conversation with everything derived from it that is not a memory the user saved by hand. */
@@ -376,7 +489,7 @@ function getRunner(): JobRunner {
   if (!jobs.runner) {
     jobs.runner = new JobRunner(
       getJobQueue(),
-      { [JOB_SUMMARIZE]: summarizeConversation, [JOB_EMBED]: embedMemories, [JOB_EXTRACT]: extractMemories, [JOB_CONSOLIDATE]: consolidate },
+      { [JOB_SUMMARIZE]: summarizeConversation, [JOB_EMBED]: embedMemories, [JOB_EXTRACT]: extractMemories, [JOB_CONSOLIDATE]: consolidate, [JOB_BACKUP]: scheduledBackup, [JOB_SYNC_FOLDER]: syncFolderJob },
       (job, error) => console.warn(`[jobs] ${job.type} failed (attempt ${job.attempts}/${job.maxAttempts}):`, error instanceof Error ? error.message : error),
     );
     onEmbeddingProviderAvailable(() => enqueueEmbedding());
@@ -444,4 +557,6 @@ export function startJobs(): void {
   }
   enqueueEmbedding();
   enqueueConsolidation(60_000);
+  scheduleBackups();
+  startFolderWatching({ enqueue: enqueueFolderSync, removePending: removePendingFolderSyncs });
 }

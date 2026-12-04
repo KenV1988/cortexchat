@@ -60,32 +60,49 @@ it may be steered by text it reads.
 | A malicious MCP server | Local stdio only; never installed or started without approval; its descriptions and results are untrusted data; every tool call needs permission | The server process itself is unconfined and runs as the user |
 | The task claims work it did not do | The result page and stored memory are built from tool results; the model's summary is labelled unverified | — |
 
-**Isolation: on Windows and macOS there is none.** A program started by
-an agent task is an ordinary process under your account. It is not in a
-container, a Windows Job Object, AppContainer or a restricted token, and
-it is not cut off from the network or from files outside the workspace.
+**Isolation depends on what the computer has.** By default a program
+started by an agent task is an ordinary process under your account: not
+in a container, a Windows Job Object, AppContainer or a restricted token,
+and not cut off from the network or from files outside the workspace.
 cortexchat controls which program starts, with which arguments, and that
-you saw it first. Do not approve a program you would not run yourself. A
-real sandbox is planned with the desktop application (Phase 6).
+you saw it first. Do not approve a program you would not run yourself.
 
-**Where a program runs** (`packages/agent/src/execution.ts`; reported by
-`GET /api/system` under `agents.execution`):
+Where bubblewrap (Linux) or a running Docker / Podman engine with a local
+image is found *and a probe shows it really isolates*, a program that
+must be isolated runs there: it sees only the workspace and has no
+network. **On Windows without Docker Desktop there is no such backend**,
+and a program that must be isolated is refused. Full detail, including
+what was and was not run on a real machine:
+[`EXECUTION-ISOLATION.md`](EXECUTION-ISOLATION.md).
 
-| Place | What it confines | Available |
+**Where a program runs** (`packages/agent/src/execution.ts`,
+`isolation.ts`; reported by `GET /api/system` under `agents.execution`
+and `agents.isolationStatus`):
+
+| Place | What the operating system confines | Available |
 | --- | --- | --- |
 | Built-in tools | Run inside cortexchat; reach only paths the workspace guard returned; start no program | Always |
 | Local process | **Nothing.** An ordinary process under your account | Always |
-| Network-isolated process | The network only: the program starts in an empty network namespace and cannot open connections. **Files are not isolated** | Linux only, and only if a probe at start-up shows the system allows it. Not on Windows or macOS |
+| Network-isolated process | The network only: an empty network namespace. **Files are not isolated** | Linux, if a probe at start-up shows the system allows it |
+| bubblewrap | Files (workspace only, empty home), network, process tree. No memory limit. Shares the kernel | Linux with `bwrap` installed and permitted |
+| Container | Files, network, memory, process count, process tree. Shares the kernel of the host or of the engine's virtual machine | Docker or Podman running, image already on the computer |
+| WSL, Windows Sandbox | — | Detected and reported only; cortexchat runs nothing in them |
 | Remote container | — | Reserved name; no implementation; never selected |
 
-How the place is chosen: in offline mode a program that needs the network
-is refused; any other program runs network-isolated, or — where that is
-not available — **is not started at all**. After a task has read outside
-content, a program that does not need the network runs network-isolated
-when that is available, and otherwise as a local process (with a fresh
-approval either way). In every other case it is a local process.
+How the place is chosen (the setting "Isolate programs", default
+*automatic*): in offline mode a program that needs the network is
+refused; any other program runs isolated, or — where no backend exists —
+**is not started at all**. After a task has read outside content, a
+program must be isolated as well, and is **refused, not run unprotected,**
+where the computer cannot do that. In every other case it is a local
+process after your approval. The user can choose *always* (every program
+must be confined to the workspace) or *approval only* (never required
+outside offline mode; programs run not isolated).
 
-None of these is a sandbox, and the app does not call one so.
+A plain process and a network namespace are not sandboxes, and the app
+does not call them one. bubblewrap and containers narrow what a program
+can reach; they share a kernel with the host and are not described as a
+guarantee.
 
 Measurements of these controls: [`AGENT-BENCHMARKS.md`](AGENT-BENCHMARKS.md).
 
@@ -98,7 +115,7 @@ a model.
 | Threat | Defence | Limit |
 | --- | --- | --- |
 | A program or script disguised as a document (`invoice.pdf.exe`, a renamed executable) | The type is decided from the file's bytes; programs, installers, scripts recognised by content, archives and unknown binary data are refused and not stored | A file that really is a document of a supported type is accepted whatever it contains |
-| A file built to exhaust memory or time (zip bomb, deeply nested XML, a huge sheet, a parser loop) | Limits on entries, unpacked size, compression ratio, XML part size and depth, pages, rows, text; parsing in a separate worker thread with a time and memory limit | **A worker thread is not a sandbox** — it protects availability only. The memory limit is not in force when Node was started with a global heap option; `GET /api/system` says which |
+| A file built to exhaust memory or time (zip bomb, deeply nested XML, a huge sheet, a parser loop) | Limits on entries, unpacked size, compression ratio, XML part size and depth, pages, rows, text; parsing in a separate process per file with a time limit, a heap ceiling of its own, a ceiling on its total memory, its own temporary folder and no keys in its environment; the process is killed at a limit | **A separate process is not a sandbox** — it runs under the same account and protects availability only |
 | Macros, scripts, formulas, embedded objects or external links in a document | Never run, evaluated or followed. Macro-enabled files are read as data | — |
 | A path inside an archive-based file escaping the store (`../..`) | Office and OpenDocument files are unpacked in memory only; entry names are never used as paths on disk | — |
 | A stored file running in the app's own origin when opened | Downloads are attachments with `nosniff` and a Content-Security-Policy that allows nothing; only PNG, JPEG, WebP, PDF and plain text may display inline; HTML, SVG and XML are always downloads | — |
@@ -197,7 +214,13 @@ published beyond the host's loopback interface.
 - **Offline mode is application policy,** not a firewall. See above.
 - **Research was checked against local fixtures only,** never against
   real websites or a real search engine.
-- **The parsing worker and the network namespace are not sandboxes.**
+- **The parsing process and the network namespace are not sandboxes.**
+- **No isolation backend was run on a real machine for this repository's
+  checks:** the development container allows neither namespaces nor a
+  container engine. bubblewrap and container isolation are covered by
+  tests of the exact command line and of the fail-closed policy; the tests
+  that prove a program cannot reach the network or other files run only
+  where a backend works ([`EXECUTION-ISOLATION.md`](EXECUTION-ISOLATION.md)).
 - **Documents, pictures and generated files are stored unencrypted** in
   the data folder, like the database.
 - **The instruction-like-text filter is pattern-based.** It stops the

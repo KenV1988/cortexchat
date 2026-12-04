@@ -34,9 +34,36 @@ export interface FolderSyncResult {
   refused: number;
   skippedSecret: number;
   skippedOther: number;
+  /** Entries left out by this folder's exclusion rules. */
+  skippedExcluded: number;
+  /** Files that were renamed or moved inside the folder: the document followed, nothing was indexed again. */
+  renamed: number;
+  /** Files whose content the collection already holds under another name. */
+  duplicates: number;
+  /** New or changed files left for the next pass because this pass reached its limit or was interrupted. */
+  deferred: number;
   truncated: boolean;
+  /** True when another pass is needed to finish (see `deferred`). */
+  more: boolean;
   /** Documents that now need processing. */
   queued: string[];
+  /** What this pass saw, to hand to the next one. */
+  manifest?: FolderManifest;
+}
+
+/** What a sync pass remembers about each file: enough to tell "unchanged" without reading it. `sha256: null` marks a file that was refused. */
+export type FolderManifest = Record<string, { size: number; mtime: number; sha256: string | null }>;
+
+export interface FolderSyncOptions {
+  /** Exclusion rules of this folder (see `compileExclusions`). */
+  exclude?: readonly string[];
+  maxFiles?: number;
+  maxDepth?: number;
+  /** New or changed files stored in one pass; the rest is deferred. */
+  maxIngest?: number;
+  manifest?: FolderManifest;
+  /** Stops the pass between files; what is left is deferred. */
+  signal?: AbortSignal;
 }
 
 /** Lines below this engine confidence are counted and reported; they are still kept, because dropping text silently is worse. */
@@ -251,10 +278,15 @@ export class DocumentPipeline {
    * added, changed files become new versions, files that are gone are
    * removed. The folder is checked again every time, because what a path
    * points at can change after approval.
+   *
+   * With a `manifest` (what the last pass saw) the pass is incremental: a
+   * file whose size and modification time are unchanged is not read again.
+   * A file that did change is compared by content, so a file that was only
+   * touched, renamed or moved is not indexed a second time.
    */
-  async syncFolder(folderId: string): Promise<FolderSyncResult> {
+  async syncFolder(folderId: string, options: FolderSyncOptions = {}): Promise<FolderSyncResult> {
     const { store, limits } = this.deps;
-    const result: FolderSyncResult = { added: 0, updated: 0, removed: 0, unchanged: 0, refused: 0, skippedSecret: 0, skippedOther: 0, truncated: false, queued: [] };
+    const result: FolderSyncResult = { added: 0, updated: 0, removed: 0, unchanged: 0, refused: 0, skippedSecret: 0, skippedOther: 0, skippedExcluded: 0, renamed: 0, duplicates: 0, deferred: 0, truncated: false, more: false, queued: [] };
     const folder = store.getFolder(folderId);
     if (!folder) throw new DocumentError('the folder is not registered', 'missing');
     const check = checkFolder(folder.rootPath, { dataDir: store.dataDir });
@@ -263,14 +295,48 @@ export class DocumentPipeline {
       store.recordFolderScan(folderId, undefined, reason);
       throw new DocumentError(reason, 'folder_refused');
     }
-    const scan = scanFolder(folder.rootPath, { maxFileBytes: limits.maxFileBytes });
+    const scan = scanFolder(folder.rootPath, {
+      maxFileBytes: limits.maxFileBytes,
+      ...(options.maxFiles !== undefined ? { maxFiles: options.maxFiles } : {}),
+      ...(options.maxDepth !== undefined ? { maxDepth: options.maxDepth } : {}),
+      ...(options.exclude ? { exclude: options.exclude } : {}),
+    });
     result.skippedSecret = scan.skippedSecret;
     result.skippedOther = scan.skippedOther;
+    result.skippedExcluded = scan.skippedExcluded;
     result.truncated = scan.truncated;
-    const existing = new Map(store.listDocuments({ folderId }).map((d) => [d.sourcePath ?? '', d]));
+    const previous = options.manifest ?? {};
+    const manifest: FolderManifest = {};
+    const existing = new Map(store.listDocuments({ folderId, limit: 100_000 }).map((d) => [d.sourcePath ?? '', d]));
+    const onDisk = new Set(scan.files.map((f) => f.relativePath));
     const seen = new Set<string>();
+    const maxIngest = options.maxIngest ?? Number.POSITIVE_INFINITY;
+    let ingested = 0;
+    let stopped = false;
     for (const file of scan.files) {
-      seen.add(file.relativePath);
+      const current = existing.get(file.relativePath);
+      const known = previous[file.relativePath];
+      const sameStat = known !== undefined && known.size === file.sizeBytes && known.mtime === file.modifiedAt;
+      // Not read at all: the file looks as it did last time and its document is still the one made from it.
+      if (sameStat && known.sha256 !== null && current && current.sha256 === known.sha256) {
+        seen.add(file.relativePath);
+        manifest[file.relativePath] = known;
+        result.unchanged += 1;
+        continue;
+      }
+      // Refused last time and untouched since: refusing it again would only cost a read.
+      if (sameStat && known.sha256 === null && !current) {
+        manifest[file.relativePath] = known;
+        result.refused += 1;
+        continue;
+      }
+      if (stopped || options.signal?.aborted || ingested >= maxIngest) {
+        // Left for the next pass. Its old document (if any) stays as it is meanwhile.
+        stopped = true;
+        if (current) seen.add(file.relativePath);
+        result.deferred += 1;
+        continue;
+      }
       let bytes: Uint8Array;
       try {
         bytes = new Uint8Array(readFileSync(file.absolutePath));
@@ -278,8 +344,11 @@ export class DocumentPipeline {
         result.refused += 1;
         continue;
       }
-      const current = existing.get(file.relativePath);
-      if (current && current.sha256 === sha256Hex(bytes)) {
+      const hash = sha256Hex(bytes);
+      const entry = { size: file.sizeBytes, mtime: file.modifiedAt, sha256: hash };
+      if (current && current.sha256 === hash) {
+        seen.add(file.relativePath);
+        manifest[file.relativePath] = entry;
         result.unchanged += 1;
         continue;
       }
@@ -287,24 +356,50 @@ export class DocumentPipeline {
         const name = file.relativePath.split('/').pop() ?? file.relativePath;
         const created = await this.ingest({ bytes, filename: name, collectionId: folder.collectionId, source: 'folder', folderId, sourcePath: file.relativePath, ...(current ? { replaces: current.id } : {}) });
         if (created.duplicate) {
-          result.unchanged += 1;
+          const twin = created.document;
+          const twinPath = twin.sourcePath ?? '';
+          if (!current && twin.folderId === folderId && twinPath && !onDisk.has(twinPath) && existing.get(twinPath)?.id === twin.id) {
+            // The same content under a new name, and the old name is gone: the file was renamed or moved. The document follows it.
+            store.moveFolderDocument(twin.id, file.relativePath, name);
+            existing.delete(twinPath);
+            existing.set(file.relativePath, { ...twin, sourcePath: file.relativePath, filename: name });
+            seen.add(file.relativePath);
+            result.renamed += 1;
+          } else {
+            // The collection already holds this content (another file, or an upload): it is not indexed twice.
+            if (current) seen.add(file.relativePath);
+            result.duplicates += 1;
+          }
+          manifest[file.relativePath] = entry;
           continue;
         }
+        seen.add(file.relativePath);
+        manifest[file.relativePath] = entry;
+        ingested += 1;
         if (current) result.updated += 1;
         else result.added += 1;
         result.queued.push(created.document.id);
       } catch {
+        // Not a supported document, too large or unreadable. Remembered, so it is not read again until it changes.
+        manifest[file.relativePath] = { size: file.sizeBytes, mtime: file.modifiedAt, sha256: null };
+        if (current) seen.add(file.relativePath);
         result.refused += 1;
       }
     }
-    if (!scan.truncated) {
+    result.more = result.deferred > 0;
+    // Documents whose file is gone are removed — but only after a complete
+    // pass. While files are still waiting, a "missing" file may be one that
+    // was renamed and has not been looked at yet.
+    if (!scan.truncated && !result.more) {
       for (const [relative, doc] of existing) {
         if (seen.has(relative)) continue;
         store.deleteDocument(doc.id);
         result.removed += 1;
       }
     }
-    store.recordFolderScan(folderId, { added: result.added, updated: result.updated, removed: result.removed, unchanged: result.unchanged, refused: result.refused, skippedSecret: result.skippedSecret, skippedOther: result.skippedOther });
+    result.manifest = manifest;
+    const { queued: _queued, manifest: _manifest, truncated, more, ...counts } = result;
+    store.recordFolderScan(folderId, { ...counts, truncated: truncated ? 1 : 0, more: more ? 1 : 0 });
     return result;
   }
 }

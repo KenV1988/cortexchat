@@ -105,7 +105,7 @@ export function decide(input: DecisionInput): Decision {
   // Content from outside must never be able to spend a permission the user gave earlier:
   // after the task has read any, only approval of the exact operation counts.
   if (ctx.tainted) {
-    return { decision: 'ask', category, reason: `${category === 'workspace_write' ? 'changes files in the workspace' : 'runs a program'} — and this task has read content from outside (a web page, a document or an external tool), so earlier permissions do not apply` };
+    return { decision: 'ask', category, reason: `${what(category)} — and this task has read content from outside (a web page, a document or an external tool), so earlier permissions do not apply` };
   }
 
   const command = tool.commandOf?.(args);
@@ -121,15 +121,22 @@ export function decide(input: DecisionInput): Decision {
   if (category === 'restricted_exec' && command !== undefined && ctx.workspace?.allowedCommands.includes(command)) {
     return { decision: 'allow', via: 'workspace_command', reason: `"${command}" is an approved command for this workspace` };
   }
-  return { decision: 'ask', category, reason: category === 'workspace_write' ? 'changes files in the workspace' : 'runs a program' };
+  return { decision: 'ask', category, reason: what(category) };
+}
+
+function what(category: PermissionCategory): string {
+  if (category === 'app_write') return "creates a file in the application's own storage";
+  return category === 'workspace_write' ? 'changes files in the workspace' : 'runs a program';
 }
 
 function rank(category: PermissionCategory): number {
-  return { read: 0, workspace_write: 1, restricted_exec: 2, high_impact: 3 }[category];
+  return { read: 0, app_write: 1, workspace_write: 2, restricted_exec: 3, high_impact: 4 }[category];
 }
 
 /** Which standing permissions the user may give for an operation of this category. High impact: none. */
 export function grantableScopes(category: PermissionCategory): Array<'once' | 'task' | 'workspace'> {
   if (category === 'high_impact') return ['once'];
+  // Creating files in the application's own storage is permitted for one task at most, never for a whole workspace.
+  if (category === 'app_write') return ['once', 'task'];
   return ['once', 'task', 'workspace'];
 }

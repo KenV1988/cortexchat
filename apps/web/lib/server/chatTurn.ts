@@ -671,6 +671,8 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
               escalated: routing.escalated,
               status,
               createdAt: at,
+              // The reply follows the message it answers; an earlier reply to it stays stored as another version.
+              parentId: latest.id,
             })
             .run();
           tx.update(conversationsTable).set({ updatedAt: at }).where(eq(conversationsTable.id, conversationId)).run();

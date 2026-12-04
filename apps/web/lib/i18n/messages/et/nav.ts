@@ -1,0 +1,31 @@
+import type { Shape } from '../../core';
+import type { nav as en } from '../en/nav';
+
+export const nav: Shape<typeof en> = {
+  primary: 'Peamenüü',
+  newChat: 'Uus vestlus',
+  temporaryChat: 'Ajutine vestlus',
+  temporaryHint: 'Ei kasuta mälu, ei jäta midagi meelde ja kustutatakse pärast lõpetamist',
+  search: 'Otsing',
+  searchHint: 'Otsi kõigest',
+  projects: 'Projektid',
+  agents: 'Agendid',
+  knowledge: 'Teadmised',
+  files: 'Failid',
+  memory: 'Mälu',
+  models: 'Mudelid',
+  settings: 'Seaded',
+  conversations: 'Vestlused',
+  pinned: 'Kinnitatud',
+  recent: 'Hiljutised',
+  folders: 'Kaustad',
+  archived: 'Arhiveeritud',
+  noConversations: 'Vestlusi veel pole. Alusta nupust „Uus vestlus“.',
+  untitled: 'Uus vestlus',
+  collapse: 'Ahenda külgriba',
+  expand: 'Laienda külgriba',
+  openMenu: 'Ava menüü',
+  closeMenu: 'Sulge menüü',
+  skipToContent: 'Liigu sisu juurde',
+  showAll: 'Näita kõiki vestlusi',
+};

@@ -111,7 +111,7 @@ export function executeMemoryCommand(
         const previous = db
           .select()
           .from(messages)
-          .where(and(eq(messages.conversationId, context.conversationId), eq(messages.role, 'user'), lt(messages.createdAt, sql`(SELECT created_at FROM messages WHERE id = ${context.messageId})`)))
+          .where(and(eq(messages.conversationId, context.conversationId), eq(messages.active, true), eq(messages.role, 'user'), lt(messages.createdAt, sql`(SELECT created_at FROM messages WHERE id = ${context.messageId})`)))
           .orderBy(desc(messages.createdAt), sql`rowid DESC`)
           .limit(1)
           .get();

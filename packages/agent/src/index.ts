@@ -4,6 +4,7 @@ export * from './permissions.js';
 export * from './registry.js';
 export * from './process.js';
 export * from './execution.js';
+export * from './isolation.js';
 export * from './diff.js';
 export * from './state.js';
 export * from './taskStore.js';

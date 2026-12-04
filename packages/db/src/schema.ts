@@ -8,10 +8,14 @@ import { blob, index, integer, primaryKey, real, sqliteTable, text, uniqueIndex 
  */
 export const LOCAL_OWNER = 'local';
 
+/** A folder the user sorts conversations into. Deleting a folder never deletes its conversations. */
 export const folders = sqliteTable('folders', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   createdAt: integer('created_at').notNull(),
+  ownerId: text('owner_id').notNull().default(LOCAL_OWNER),
+  /** Order in the sidebar, smallest first. */
+  position: integer('position').notNull().default(0),
 });
 
 /**
@@ -67,6 +71,21 @@ export const conversations = sqliteTable('conversations', {
   /** Extraction checkpoint: messages up to this one (by created_at, then id) were already examined. */
   extractedThroughAt: integer('extracted_through_at'),
   extractedThroughId: text('extracted_through_id'),
+  /** Set when the user archived the conversation: out of the ordinary list, still searchable and readable. */
+  archivedAt: integer('archived_at'),
+  /**
+   * Set when the user deleted the conversation and the undo period has not
+   * passed. From this moment it is hidden from every list, search, recall
+   * and prompt; it is removed for good by the purge.
+   */
+  deletedAt: integer('deleted_at'),
+  /** With `deletedAt`: also delete the memories that came only from this conversation when it is purged. */
+  purgeMemories: integer('purge_memories', { mode: 'boolean' }).notNull().default(false),
+  /** The user named the conversation; an automatic title never replaces it. */
+  titleManual: integer('title_manual', { mode: 'boolean' }).notNull().default(false),
+  /** For a branch: the conversation and message it was copied from (plain references, kept if the original is deleted). */
+  forkedFromConversationId: text('forked_from_conversation_id'),
+  forkedFromMessageId: text('forked_from_message_id'),
 });
 
 export const messages = sqliteTable('messages', {
@@ -88,7 +107,22 @@ export const messages = sqliteTable('messages', {
   // In both cases `content` holds whatever text had arrived, so it is kept.
   status: text('status'),
   createdAt: integer('created_at').notNull(),
-});
+  /**
+   * The message this one follows. Messages of a conversation form a tree:
+   * editing a message or asking for another reply adds a sibling (same
+   * parent) instead of changing what is stored. Null for the first message.
+   */
+  parentId: text('parent_id'),
+  /**
+   * True for the messages on the path the conversation currently shows —
+   * one unbroken chain from the first message to the latest. Prompts,
+   * summaries, memory extraction, recall and search read only these.
+   */
+  active: integer('active', { mode: 'boolean' }).notNull().default(true),
+}, (t) => ({
+  byConversation: index('messages_conversation_idx').on(t.conversationId, t.createdAt),
+  byParent: index('messages_parent_idx').on(t.conversationId, t.parentId),
+}));
 
 export const memoryItems = sqliteTable(
   'memory_items',

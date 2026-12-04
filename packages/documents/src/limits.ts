@@ -36,6 +36,8 @@ export interface DocumentLimits {
   parseMemoryMb: number;
   /** Time OCR may take per page. */
   ocrTimeoutMs: number;
+  /** Temporary disk space one parse may fill before it is stopped. */
+  maxTempBytes: number;
 }
 
 export const DEFAULT_LIMITS: DocumentLimits = {
@@ -59,6 +61,7 @@ export const DEFAULT_LIMITS: DocumentLimits = {
   parseTimeoutMs: 120_000,
   parseMemoryMb: 768,
   ocrTimeoutMs: 120_000,
+  maxTempBytes: 256 * 1024 * 1024,
 };
 
 /** Smaller machines get smaller bounds; nothing is assumed about the hardware. */
@@ -72,7 +75,7 @@ export function limitsForMemory(totalRamGb: number | undefined, base: DocumentLi
 export class DocumentError extends Error {
   constructor(
     message: string,
-    /** 'too_large' | 'unsupported_type' | 'dangerous_type' | 'malformed' | 'archive_bomb' | 'archive_traversal' | 'xml_entities' | 'too_deep' | 'timeout' | 'out_of_memory' | 'cancelled' | 'encrypted' | 'empty' | 'ocr_unavailable' */
+    /** 'too_large' | 'unsupported_type' | 'dangerous_type' | 'malformed' | 'archive_bomb' | 'archive_traversal' | 'xml_entities' | 'too_deep' | 'timeout' | 'out_of_memory' | 'temp_storage' | 'cancelled' | 'encrypted' | 'empty' | 'ocr_unavailable' */
     readonly code: string,
   ) {
     super(message);

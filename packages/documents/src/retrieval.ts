@@ -1,4 +1,4 @@
-import { describeLocator, estimateTokens, extractIdentifiers, foldText, identifierTokens, significantStems, stemSearchVariants, tokenizeWords, verbalNounStem, type EvidenceSource, type SourceLocator } from '@cortexchat/core';
+import { analyzeQueryTerms, describeLocator, estimateTokens, extractIdentifiers, foldText, identifierTokens, regularStem, tokenizeWords, type EvidenceSource, type QueryTerm, type SourceLocator } from '@cortexchat/core';
 import type { Chunk } from './chunker.js';
 import { bufferToVector, type DocumentStore } from './store.js';
 
@@ -26,7 +26,45 @@ export interface DocumentSearchOptions {
   tokenBudget?: number;
   /** Add the chunk before and after a hit when they fit, so a hit is not read out of context. */
   expand?: boolean;
+  /** `false` returns the best-ranked passages whatever their relevance (measurement and tests only). Default: the relevance bar applies. */
+  relevanceBar?: boolean;
+  /** Lowest cosine similarity at which a vector hit alone makes a passage relevant, for this embedding model. Default: `RELEVANCE.vectorFloor`. */
+  vectorFloor?: number;
 }
+
+/**
+ * The relevance bar. A passage is supplied only when it is about the
+ * question, not merely the best of what there is.
+ *
+ * Each significant word of the question has a weight: rare words weigh
+ * more than common ones (inverse document frequency over the index), and
+ * question words ("how many", "kui pikk") weigh little.
+ *
+ *  - `minQuestionCoverage`: the share of the question's weight carried by
+ *    words that occur somewhere in the searched documents. Below it, the
+ *    question is about something the documents do not mention, and nothing
+ *    is supplied.
+ *  - `minPassageCoverage`: the share of the question's weight a single
+ *    passage must hold.
+ *  - Exceptions that always pass: an exact identifier or a quoted phrase
+ *    of the question found in the passage, and a vector hit at or above
+ *    the floor that also stands out from the other passages of the search
+ *    (`vectorSigmas` standard deviations above their mean).
+ *
+ * The two coverage figures were calibrated on the document benchmark
+ * (`packages/documents/src/benchmark`); the vector figures were not
+ * measured with a real embedding model.
+ */
+export const RELEVANCE = {
+  minQuestionCoverage: 0.6,
+  minPassageCoverage: 0.45,
+  /** Weight of a question word against an ordinary word. */
+  genericWeight: 0.2,
+  /** How much a match in the other consonant grade counts. */
+  gradedMatch: 0.7,
+  vectorFloor: 0.5,
+  vectorSigmas: 2.5,
+} as const;
 
 export interface RetrievedChunk {
   chunkId: number;
@@ -45,12 +83,22 @@ export interface RetrievedChunk {
   matched: Array<'keyword' | 'vector' | 'identifier' | 'phrase'>;
   /** True when `text` is a shortened version of the chunk. */
   trimmed: boolean;
+  /** Share of the question's weighted words this passage holds (0–1). */
+  coverage: number;
 }
 
 export interface DocumentSearchResult {
   chunks: RetrievedChunk[];
   /** What was searched: counts only, for the status line and diagnostics. */
   stats: { documents: number; keywordHits: number; vectorHits: number; identifierHits: number; vectorsCompared: number; ms: number };
+  /**
+   * True when documents were searched and none of their passages is about
+   * the question: the available evidence is insufficient. Distinct from
+   * "nothing in scope" (`stats.documents === 0`).
+   */
+  insufficient: boolean;
+  /** How the relevance bar judged this search: counts and shares only. */
+  relevance: { applied: boolean; questionCoverage: number; considered: number; rejected: number; best: number };
 }
 
 interface Row {
@@ -138,17 +186,21 @@ export class DocumentRetriever {
   search(query: string, scope: DocumentScope, options: DocumentSearchOptions = {}): DocumentSearchResult {
     const started = Date.now();
     const limit = options.limit ?? 8;
-    const empty = (documents = 0): DocumentSearchResult => ({ chunks: [], stats: { documents, keywordHits: 0, vectorHits: 0, identifierHits: 0, vectorsCompared: 0, ms: Date.now() - started } });
+    const empty = (documents = 0, insufficient = false): DocumentSearchResult => ({ chunks: [], stats: { documents, keywordHits: 0, vectorHits: 0, identifierHits: 0, vectorsCompared: 0, ms: Date.now() - started }, insufficient, relevance: { applied: options.relevanceBar !== false, questionCoverage: 0, considered: 0, rejected: 0, best: 0 } });
     const docIds = this.documentsInScope(scope, options);
     if (!docIds.length || !query.trim()) return empty(docIds.length);
     const inDocs = `c.document_id IN (${docIds.map(() => '?').join(',')})`;
     const pool = Math.max(limit * 4, 24);
 
     // 1. Query analysis.
-    const stems = significantStems(query).slice(0, 24);
+    const terms: SearchTerm[] = analyzeQueryTerms(query)
+      .slice(0, 24)
+      .map((t) => ({ ...t, parts: [], inside: [] }));
+    const stems = terms.map((t) => t.stem);
     const identifiers = extractIdentifiers(query).slice(0, 8);
     const phrases = quotedPhrases(query).slice(0, 4);
     const numbers = [...new Set(query.match(/\d[\d.,:/-]*\d|\d/g) ?? [])].slice(0, 8);
+    this.compounds(terms);
 
     const rows = new Map<number, Row>();
     const ranks: Array<{ name: RetrievedChunk['matched'][number]; ids: number[]; weight: number }> = [];
@@ -164,14 +216,18 @@ export class DocumentRetriever {
       }
     };
 
-    // 2. Keyword search: every significant word as a stem prefix.
-    // Beside the stems: the verb stem of an Estonian verbal noun ("tagastamine" also finds "tagastada"), as a prefix,
-    // and the listed irregular forms of a word ("õde" also finds "õe"), as exact words.
-    const verbStems = [...new Set(tokenizeWords(query).map((w) => verbalNounStem(w)).filter((s): s is string => !!s && !!ftsTerm(s) && !stems.includes(s)))].slice(0, 12);
-    const irregular = [...new Set(stems.flatMap((s) => stemSearchVariants(s)).filter((s) => !!ftsTerm(s)))].slice(0, 40);
-    const terms = [...[...stems, ...verbStems].map((s) => ftsTerm(s)).filter((s): s is string => !!s).map((s) => `"${s}"*`), ...irregular.map((s) => `"${s}"`), ...numbers.map((n) => tokenizeWords(n).filter((t) => ftsTerm(t))).filter((t) => t.length).map((t) => `"${t.join(' ')}"`)];
-    const keywordIds = terms.length ? fts(terms.join(' OR '), pool) : [];
+    // 2. Keyword search: every significant word under each of its forms — the stem, the verb stem of an
+    // Estonian verbal noun ("tagastamine" also finds "tagastada") and the stem under a plural ending, as
+    // prefixes; listed irregular forms ("õde" also finds "õe") and compounds holding the word, as exact words.
+    const numberTerms = numbers.map((n) => tokenizeWords(n).filter((t) => ftsTerm(t))).filter((t) => t.length).map((t) => `"${t.join(' ')}"`);
+    const main = [...terms.flatMap((t) => strongForms(t)), ...numberTerms];
+    const keywordIds = main.length ? fts(main.join(' OR '), pool) : [];
     if (keywordIds.length) ranks.push({ name: 'keyword', ids: keywordIds, weight: 1 });
+    // The other consonant grade ("kauba" also finds "kaupa") and the parts of a compound the documents
+    // do not hold as one word: weaker signs, ranked in a list of their own.
+    const weak = terms.flatMap((t) => weakForms(t));
+    const weakIds = weak.length ? fts([...main, ...weak].join(' OR '), pool) : [];
+    if (weakIds.length) ranks.push({ name: 'keyword', ids: weakIds, weight: 0.6 });
 
     // 3. Exact identifiers and quoted phrases.
     const exact = (values: string[]): number[] => {
@@ -186,6 +242,7 @@ export class DocumentRetriever {
     // 4. Vector search, only against chunks embedded by the same model.
     let vectorsCompared = 0;
     let vectorIds: number[] = [];
+    const vectorRelevant = new Set<number>();
     if (options.queryEmbedding && options.embeddingModel) {
       const candidates = this.store.sqlite.prepare(`SELECT c.id, c.embedding FROM document_chunks c WHERE ${inDocs} AND c.embedding_model = ? AND c.embedding IS NOT NULL`).all(...docIds, options.embeddingModel) as Array<{
         id: number;
@@ -199,6 +256,12 @@ export class DocumentRetriever {
         scored.push({ id: candidate.id, value: cosine(options.queryEmbedding, vector) });
       }
       scored.sort((a, b) => b.value - a.value);
+      const mean = scored.reduce((sum, v) => sum + v.value, 0) / Math.max(1, scored.length);
+      const sigma = Math.sqrt(scored.reduce((sum, v) => sum + (v.value - mean) ** 2, 0) / Math.max(1, scored.length));
+      // With few passages there is no distribution to stand out from; the floor alone decides.
+      const standsOut = scored.length >= 20 ? mean + RELEVANCE.vectorSigmas * sigma : 0;
+      const floor = Math.max(options.vectorFloor ?? RELEVANCE.vectorFloor, standsOut);
+      for (const v of scored) if (v.value >= floor) vectorRelevant.add(v.id);
       vectorIds = scored
         .filter((s) => s.value > 0.2)
         .slice(0, pool)
@@ -221,14 +284,28 @@ export class DocumentRetriever {
         fused.set(id, entry);
       });
     }
+    // 5b. Relevance: how much of the question each candidate holds, by weighted words.
+    const weights = this.termWeights(terms, numbers, inDocs, docIds);
+    const total = weights.reduce((sum, w) => sum + w.weight, 0);
+    const questionCoverage = total ? weights.filter((w) => w.present).reduce((sum, w) => sum + w.weight, 0) / total : 0;
+    const coverage = new Map<number, number>();
     for (const [id, entry] of fused) {
       const row = rows.get(id);
-      if (!row || !stems.length) continue;
-      const haystack = foldText(`${row.heading} ${row.text}`);
-      const covered = stems.filter((s) => haystack.includes(s)).length / stems.length;
+      if (!row) continue;
+      const covered = total ? passageCoverage(row, weights) / total : 0;
+      coverage.set(id, covered);
       entry.score *= 1 + 0.5 * covered;
     }
-    const ordered = [...fused.entries()].sort((a, b) => b[1].score - a[1].score || a[0] - b[0]);
+    const applied = options.relevanceBar !== false;
+    const exactIds = new Set<number>([...identifierIds, ...phraseIds]);
+    const relevant = (id: number): boolean =>
+      exactIds.has(id) || vectorRelevant.has(id) || (questionCoverage >= RELEVANCE.minQuestionCoverage && (coverage.get(id) ?? 0) >= RELEVANCE.minPassageCoverage);
+    const considered = fused.size;
+    let best = 0;
+    for (const value of coverage.values()) best = Math.max(best, value);
+    const kept = applied ? [...fused.entries()].filter(([id]) => relevant(id)) : [...fused.entries()];
+    const relevance = { applied, questionCoverage: Math.round(questionCoverage * 1000) / 1000, considered, rejected: considered - kept.length, best: Math.round(best * 1000) / 1000 };
+    const ordered = kept.sort((a, b) => b[1].score - a[1].score || a[0] - b[0]);
 
     // 6. Duplicate elimination: the same text in two documents (or two versions of a page) is supplied once.
     const seenText = new Set<string>();
@@ -285,9 +362,107 @@ export class DocumentRetriever {
         score: hit.score,
         matched: hit.matched,
         trimmed,
+        coverage: Math.round((coverage.get(hit.row.id) ?? 0) * 1000) / 1000,
       });
     }
-    return { chunks, stats: { documents: docIds.length, keywordHits: keywordIds.length, vectorHits: vectorIds.length, identifierHits: identifierIds.length + phraseIds.length, vectorsCompared, ms: Date.now() - started } };
+    return { chunks, stats: { documents: docIds.length, keywordHits: keywordIds.length, vectorHits: vectorIds.length, identifierHits: identifierIds.length + phraseIds.length, vectorsCompared, ms: Date.now() - started }, insufficient: applied && chunks.length === 0, relevance };
+  }
+
+  /** The index's own word list (a temporary view of the full-text index; nothing is stored). */
+  private vocabulary(): boolean {
+    if (this.vocabularyReady === undefined) {
+      try {
+        this.store.sqlite.prepare("CREATE VIRTUAL TABLE IF NOT EXISTS temp.document_fts_words USING fts5vocab('main', 'document_fts', 'row')").run();
+        this.vocabularyReady = true;
+      } catch {
+        this.vocabularyReady = false; // compounds are then not taken apart; everything else works
+      }
+    }
+    return this.vocabularyReady;
+  }
+  private vocabularyReady: boolean | undefined;
+
+  private knownPrefix(prefix: string): boolean {
+    return !!this.store.sqlite.prepare('SELECT 1 FROM temp.document_fts_words WHERE term >= ? AND term < ? LIMIT 1').get(prefix, `${prefix}\u{10ffff}`);
+  }
+
+  /**
+   * Compounds, in both directions, from the words the index actually holds
+   * (no word list of our own):
+   *  - a long question word that occurs nowhere is split into two parts
+   *    that both begin indexed words ("koolituseelarve" → koolitus + eelarve);
+   *  - indexed words that end with a question word are searched as well
+   *    ("kustuti" also finds "tulekustuti").
+   */
+  private compounds(terms: SearchTerm[]): void {
+    if (!terms.length || !this.vocabulary()) return;
+    try {
+      for (const term of terms) {
+        if (/\d/.test(term.word)) continue;
+        // The shortest form of the word that is still five letters: "kustutite" is looked for as "kustut".
+        const core = term.prefixes.filter((p) => p.length >= 5).sort((x, y) => x.length - y.length)[0];
+        if (core) {
+          const found = this.store.sqlite
+            .prepare("SELECT term FROM temp.document_fts_words WHERE term LIKE ? ESCAPE '\\' AND length(term) <= ? LIMIT 6")
+            .all(`%_${core.replace(/[\\%_]/g, (c) => `\\${c}`)}%`, core.length + 24) as Array<{ term: string }>;
+          term.inside = found.map((f) => f.term).filter((t) => !!ftsTerm(t));
+        }
+        if (term.word.length < 8 || term.prefixes.some((p) => this.knownPrefix(p))) continue;
+        let bestSplit: [string, string] | undefined;
+        for (let i = 4; i <= term.word.length - 4; i += 1) {
+          const head = regularStem(term.word.slice(0, i));
+          const tail = regularStem(term.word.slice(i));
+          if (head.length < 4 || tail.length < 4 || !this.knownPrefix(head) || !this.knownPrefix(tail)) continue;
+          // The most even split: the least likely to be an ending mistaken for a word.
+          if (!bestSplit || Math.min(head.length, tail.length) > Math.min(bestSplit[0].length, bestSplit[1].length)) bestSplit = [head, tail];
+        }
+        if (bestSplit) term.parts = bestSplit;
+      }
+    } catch {
+      // the word list is an aid; a failure here must never break a search
+    }
+  }
+
+  /** Weight of each question word, and whether it occurs anywhere in the searched documents. */
+  private termWeights(terms: SearchTerm[], numbers: string[], inDocs: string, docIds: string[]): WeightedTerm[] {
+    const sqlite = this.store.sqlite;
+    let chunksTotal = 1;
+    try {
+      chunksTotal = Math.max(1, (sqlite.prepare('SELECT count(*) AS n FROM document_chunks').get() as { n: number }).n);
+    } catch {
+      /* keep 1 */
+    }
+    const count = (match: string): number => {
+      try {
+        return (sqlite.prepare('SELECT count(*) AS n FROM document_fts WHERE document_fts MATCH ?').get(match) as { n: number }).n;
+      } catch {
+        return 0;
+      }
+    };
+    const present = (match: string): boolean => {
+      try {
+        return !!sqlite.prepare(`SELECT 1 FROM document_fts JOIN document_chunks c ON c.id = document_fts.rowid WHERE document_fts MATCH ? AND ${inDocs} LIMIT 1`).get(match, ...docIds);
+      } catch {
+        return false;
+      }
+    };
+    const out: WeightedTerm[] = [];
+    for (const term of terms) {
+      const forms = [...strongForms(term), ...weakForms(term)];
+      if (!forms.length) continue;
+      const match = forms.join(' OR ');
+      const frequency = count(match);
+      const idf = Math.log(1 + chunksTotal / (1 + frequency));
+      out.push({ term, weight: idf * (term.generic ? RELEVANCE.genericWeight : 1), present: frequency > 0 && present(match) });
+    }
+    for (const number of numbers) {
+      const tokens = tokenizeWords(number).filter((t) => ftsTerm(t));
+      if (!tokens.length) continue;
+      const match = `"${tokens.join(' ')}"`;
+      const frequency = count(match);
+      out.push({ number: tokens.join(' '), weight: Math.log(1 + chunksTotal / (1 + frequency)), present: frequency > 0 && present(match) });
+    }
+    return out;
   }
 
   /**
@@ -317,11 +492,53 @@ export class DocumentRetriever {
         }
         used += estimateTokens(text);
         count += 1;
-        out.push({ chunkId: chunk.id, documentId, filename: doc.filename, title: doc.title ?? doc.filename, documentKind: doc.kind, seq: chunk.seq, kind: chunk.kind, heading: chunk.heading, text, locator: chunk.locator, score: 0, matched: [], trimmed });
+        out.push({ chunkId: chunk.id, documentId, filename: doc.filename, title: doc.title ?? doc.filename, documentKind: doc.kind, seq: chunk.seq, kind: chunk.kind, heading: chunk.heading, text, locator: chunk.locator, score: 0, matched: [], trimmed, coverage: 0 });
       }
     }
     return out;
   }
+}
+
+interface SearchTerm extends QueryTerm {
+  /** Two word beginnings a compound was split into, when the documents do not hold it as one word. */
+  parts: string[];
+  /** Indexed compounds that end with or contain this word. */
+  inside: string[];
+}
+
+interface WeightedTerm {
+  term?: SearchTerm;
+  number?: string;
+  weight: number;
+  present: boolean;
+}
+
+function strongForms(term: SearchTerm): string[] {
+  return [...term.prefixes.filter((p) => ftsTerm(p)).map((p) => `"${p}"*`), ...[...term.exact, ...term.inside].filter((e) => ftsTerm(e)).map((e) => `"${e}"`)];
+}
+
+function weakForms(term: SearchTerm): string[] {
+  return [...term.graded, ...term.parts].filter((p) => ftsTerm(p)).map((p) => `"${p}"*`);
+}
+
+/** The weight of the question's words this passage holds. */
+function passageCoverage(row: Row, weights: WeightedTerm[]): number {
+  const words = new Set(tokenizeWords(`${row.title ?? ''} ${row.heading} ${row.text}`));
+  const list = [...words];
+  const starts = (prefix: string) => list.some((w) => w.startsWith(prefix));
+  const sequence = ` ${tokenizeWords(`${row.heading} ${row.text}`).join(' ')} `;
+  let sum = 0;
+  for (const w of weights) {
+    if (w.number !== undefined) {
+      if (sequence.includes(` ${w.number} `)) sum += w.weight;
+      continue;
+    }
+    const term = w.term!;
+    if (term.prefixes.some(starts) || term.exact.some((e) => words.has(e)) || term.inside.some((e) => words.has(e))) sum += w.weight;
+    else if (term.parts.length && term.parts.every(starts)) sum += w.weight;
+    else if (term.graded.some(starts)) sum += w.weight * RELEVANCE.gradedMatch;
+  }
+  return sum;
 }
 
 function safeLocator(text: string): SourceLocator {

@@ -626,7 +626,8 @@ export class AgentRunner {
 
   /**
    * The tools a task may request: the profile's own, plus the application's
-   * read-only knowledge, data and artifact tools, plus the internet tools
+   * knowledge, data and artifact tools (offered, not pre-approved: creating
+   * or exporting a file still goes through the permission engine), plus the internet tools
    * only when the user switched internet access on for this task. Reading
    * a document or a web page never adds a tool.
    */
@@ -814,6 +815,7 @@ export function answerApproval(store: AgentStore, registry: ToolRegistry, approv
   if (!task) return undefined;
   let scope: 'once' | 'task' | 'workspace' = decision === 'approved' ? requestedScope : 'once';
   if (pending.category === 'high_impact' || pending.category === 'read') scope = 'once';
+  if (pending.category === 'app_write' && scope === 'workspace') scope = 'task';
   // A task that has read outside content gets no standing permission, whatever was asked for.
   if (task.usage.tainted) scope = 'once';
   if (scope === 'workspace' && !task.workspaceId) scope = 'task';

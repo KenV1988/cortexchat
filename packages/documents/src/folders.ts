@@ -105,17 +105,88 @@ export interface FolderScan {
   /** Files skipped because their name marks them as secrets, and entries skipped because they are links or hidden. */
   skippedSecret: number;
   skippedOther: number;
+  /** Entries left out by an exclusion rule of this folder. */
+  skippedExcluded: number;
   /** True when the file or depth limit stopped the scan early. */
   truncated: boolean;
 }
 
+/** Bounds on exclusion rules, so a rule list cannot grow without limit. */
+export const MAX_EXCLUSIONS = 50;
+export const MAX_EXCLUSION_LENGTH = 200;
+
+/**
+ * Turns exclusion rules into a test for a path relative to the folder
+ * root (forward slashes). The rules are simple patterns, not regular
+ * expressions:
+ *
+ *   `*.tmp`, `drafts`   — no slash: matches a file or folder of that name at any depth
+ *   `archive/2019`      — with a slash: matched from the folder root, and everything below it
+ *   `*` any characters within one name, `?` one character, `**` any number of folders
+ *
+ * Matching ignores case. A rule that is empty or too long is dropped.
+ */
+export function compileExclusions(patterns: readonly string[]): (relativePath: string) => boolean {
+  const byName: RegExp[] = [];
+  const byPath: RegExp[] = [];
+  for (const raw of patterns.slice(0, MAX_EXCLUSIONS)) {
+    const pattern = raw.trim().replace(/\\/g, '/').replace(/^\.?\/+/, '').replace(/\/+$/, '');
+    if (!pattern || pattern.length > MAX_EXCLUSION_LENGTH) continue;
+    let body = '';
+    for (let i = 0; i < pattern.length; i += 1) {
+      const ch = pattern[i]!;
+      if (ch === '*' && pattern[i + 1] === '*') {
+        if (pattern[i + 2] === '/') {
+          body += '(?:.*/)?';
+          i += 2;
+        } else {
+          body += '.*';
+          i += 1;
+        }
+      } else if (ch === '*') body += '[^/]*';
+      else if (ch === '?') body += '[^/]';
+      else body += ch.replace(/[.+^${}()|[\]\\]/g, '\\$&');
+    }
+    if (pattern.includes('/')) byPath.push(new RegExp(`^${body}(?:/.*)?$`, 'i'));
+    else byName.push(new RegExp(`^${body}$`, 'i'));
+  }
+  if (!byName.length && !byPath.length) return () => false;
+  return (relativePath) => {
+    if (byPath.some((r) => r.test(relativePath))) return true;
+    return byName.length > 0 && relativePath.split('/').some((part) => byName.some((r) => r.test(part)));
+  };
+}
+
+/** Cleans a list of exclusion rules for storing: trimmed, without duplicates, bounded. */
+export function normalizeExclusions(patterns: readonly string[]): string[] {
+  const out: string[] = [];
+  for (const raw of patterns) {
+    const pattern = raw.trim();
+    if (!pattern || pattern.length > MAX_EXCLUSION_LENGTH || pattern.includes('\0') || out.includes(pattern)) continue;
+    out.push(pattern);
+    if (out.length >= MAX_EXCLUSIONS) break;
+  }
+  return out;
+}
+
 /** Lists the regular files of an approved folder. Reads names and sizes only. */
-export function scanFolder(root: string, options: { maxFiles?: number; maxDepth?: number; maxFileBytes?: number } = {}): FolderScan {
+export function scanFolder(root: string, options: { maxFiles?: number; maxDepth?: number; maxFileBytes?: number; exclude?: readonly string[] } = {}): FolderScan {
   const maxFiles = options.maxFiles ?? 5000;
   const maxDepth = options.maxDepth ?? 12;
-  const out: FolderScan = { files: [], skippedSecret: 0, skippedOther: 0, truncated: false };
+  const excluded = compileExclusions(options.exclude ?? []);
+  const out: FolderScan = { files: [], skippedSecret: 0, skippedOther: 0, skippedExcluded: 0, truncated: false };
+  const realRoot = realSafe(root);
   const walk = (dir: string, depth: number): void => {
     if (out.truncated) return;
+    // Links are skipped by name below (a Windows junction is reported as a
+    // link too). This is the second check: whatever a folder turns out to
+    // be, it is only entered if its real location is still inside the
+    // approved folder.
+    const realDir = realSafe(dir);
+    if (!realRoot || !realDir || !isInside(realDir, realRoot)) {
+      out.skippedOther += 1;
+      return;
+    }
     let names: string[];
     try {
       names = readdirSync(dir).sort();
@@ -142,6 +213,11 @@ export function scanFolder(root: string, options: { maxFiles?: number; maxDepth?
         continue;
       }
       const lower = name.toLowerCase();
+      const relative = path.relative(root, full).split(path.sep).join('/');
+      if ((stat.isDirectory() || stat.isFile()) && excluded(relative)) {
+        out.skippedExcluded += 1;
+        continue;
+      }
       if (stat.isDirectory()) {
         if (name.startsWith('.') || SECRET_DIRECTORIES.has(lower) || NOISE_DIRECTORIES.has(lower)) {
           out.skippedOther += 1;
@@ -163,7 +239,7 @@ export function scanFolder(root: string, options: { maxFiles?: number; maxDepth?
         out.skippedOther += 1;
         continue;
       }
-      out.files.push({ relativePath: path.relative(root, full).split(path.sep).join('/'), absolutePath: full, sizeBytes: stat.size, modifiedAt: Math.floor(stat.mtimeMs) });
+      out.files.push({ relativePath: relative, absolutePath: full, sizeBytes: stat.size, modifiedAt: Math.floor(stat.mtimeMs) });
     }
   };
   walk(root, 0);
