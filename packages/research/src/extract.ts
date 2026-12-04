@@ -91,7 +91,11 @@ function httpUrl(value: string | null | undefined, base: string): string | undef
 
 function removeHidden(document: El): number {
   let removed = 0;
-  const walk = (node: El): void => {
+  // An explicit stack, not recursion: a page nested tens of thousands of
+  // elements deep must not end the extraction with a stack overflow.
+  const pending: El[] = document.documentElement ? [document.documentElement] : [];
+  while (pending.length > 0) {
+    const node = pending.pop()!;
     for (const child of [...(node.childNodes ?? [])]) {
       if (child.nodeType === 8) {
         child.remove?.();
@@ -110,10 +114,9 @@ function removeHidden(document: El): number {
         child.remove();
         continue;
       }
-      walk(child);
+      pending.push(child);
     }
-  };
-  if (document.documentElement) walk(document.documentElement);
+  }
   return removed;
 }
 

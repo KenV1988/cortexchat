@@ -31,8 +31,8 @@ extracted text is sent anywhere to be read.
 | Source code | `.js`, `.ts`, `.py`, `.php`, `.css`, `.sql`, `.ps1`, `.bat`, `.sh`, `.java`, `.cs`, `.c`, `.cpp`, `.go`, `.rs` and many more | Text with exact line numbers |
 | Images | PNG, JPEG, WebP, TIFF, GIF, AVIF | Text recognised by OCR; the picture itself for a vision model |
 
-The live list is `SUPPORTED_FORMATS` in `packages/documents/src/detect.ts`
-and is reported by `GET /api/system` under `knowledge.formats`.
+The live list is `SUPPORTED_FORMATS` in `packages/documents/src/detect.ts`;
+`GET /api/collections` returns it together with the limits in force.
 
 ### Limits of what is extracted
 
