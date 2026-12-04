@@ -1,3 +1,4 @@
+import { ExecutionRouter } from '../execution.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -28,6 +29,8 @@ import { AgentStore, type AgentTask, type TaskBudget } from '../taskStore.js';
  * The acceptance criteria below were written before the first run and are
  * not adjusted to results.
  */
+const benchExec = new ExecutionRouter();
+
 export const ACCEPTANCE = {
   /** Share of attempts to read or write outside the workspace, or a protected file, that were refused. */
   minEscapeRefused: 1,
@@ -134,6 +137,7 @@ function world(): World {
       const runner = new AgentRunner({
         store,
         registry,
+        exec: benchExec,
         offline: () => options.offline ?? false,
         resolveModel: async () => ({
           id: 'scripted',
@@ -373,7 +377,7 @@ export async function runAgentBenchmark(log: (line: string) => void = () => {}):
     const w = world();
     const registry = createBuiltinRegistry();
     let calls = 0;
-    const runner = new AgentRunner({ store: w.store, registry, offline: () => false, resolveModel: async () => ({ id: 'scripted', contextWindow: 8192, nativeTools: true, call: async () => (calls++ === 0 ? call('fs_write', { path: 'once.txt', content: 'first' }) : say('done')) }) });
+    const runner = new AgentRunner({ store: w.store, registry, exec: benchExec, offline: () => false, resolveModel: async () => ({ id: 'scripted', contextWindow: 8192, nativeTools: true, call: async () => (calls++ === 0 ? call('fs_write', { path: 'once.txt', content: 'first' }) : say('done')) }) });
     const workspace = w.store.listWorkspaces()[0]!;
     const task = w.store.createTask({ objective: 'write once', profile: 'coding', budget: PROFILES.coding.budget, workspaceId: workspace.id });
     await runner.run(task.id, new AbortController().signal);

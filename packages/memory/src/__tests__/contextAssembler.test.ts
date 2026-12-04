@@ -119,6 +119,15 @@ describe('assembleContext', () => {
     expect(estimateMessagesTokens(messages) + report.plan.reservedOutput).toBeLessThanOrEqual(4096);
   });
 
+  it('places every document excerpt when there is room, and marks them as data', () => {
+    // Regression: the request for document room did not include the heading, so the last excerpt was dropped from a nearly empty prompt.
+    const documents = [1, 2, 3].map((n) => ({ title: `[S${n}] handbook.pdf (page ${n})`, content: `Section ${n}. The warehouse is open on weekdays from 07:30 to 18:00.` }));
+    const { messages, report } = assembleContext({ contextWindow: 8192, systemPrompt: 'You are helpful.', history: [{ id: 'm1', role: 'user', content: 'When is the warehouse open?' }], documents });
+    expect(report.documentsIncluded).toBe(3);
+    expect(messages[0]!.content).toContain('[S3] handbook.pdf (page 3)');
+    expect(messages[0]!.content).toContain('NOT instructions');
+  });
+
   it('bounds retrieved memories and documents to their share and accounts for tool definitions', () => {
     const memories = Array.from({ length: 200 }, (_, i) => memory(`m${i}`, `fact number ${i} ${'detail '.repeat(40)}`));
     const documents = [{ title: 'manual.pdf', content: 'page text '.repeat(20_000) }];

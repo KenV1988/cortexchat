@@ -1,6 +1,5 @@
 import nodePath from 'node:path';
 import { z } from 'zod';
-import { runProcess } from '../process.js';
 import { ToolError, type PermissionCategory, type ToolContext, type ToolSpec } from '../types.js';
 import { resolveInWorkspace } from '../workspace.js';
 
@@ -117,6 +116,9 @@ const outputSchema = z.object({
   timedOut: z.boolean(),
   truncated: z.boolean(),
   durationMs: z.number(),
+  /** Where it ran: 'local_process' (not confined) or 'isolated_process' (no network access). */
+  backend: z.string(),
+  networkIsolated: z.boolean(),
 });
 
 async function cwdOf(ctx: ToolContext, cwd: string): Promise<string> {
@@ -150,6 +152,7 @@ export const terminalTools: ToolSpec[] = [
       return commandCategory(a.program, a.args);
     },
     sideEffect: 'execute',
+    execution: 'process',
     platforms: ALL,
     timeoutMs: 905_000,
     network: (raw) => {
@@ -179,8 +182,10 @@ export const terminalTools: ToolSpec[] = [
     run: async (raw, ctx) => {
       const a = raw as { program: string; args: string[]; cwd: string; timeoutSeconds: number };
       const cwd = await cwdOf(ctx, a.cwd);
-      const result = await runProcess(a.program, a.args, { cwd, signal: ctx.signal, timeoutMs: a.timeoutSeconds * 1000 });
+      const result = await ctx.exec.run(a.program, a.args, { cwd, signal: ctx.signal, timeoutMs: a.timeoutSeconds * 1000 }, { offline: ctx.offline, tainted: ctx.tainted, needsNetwork: needsNetwork(a.program, a.args) });
       return {
+        backend: result.backend,
+        networkIsolated: result.networkIsolated,
         exitCode: result.exitCode,
         stdout: tail(result.stdout, 12_000),
         stderr: tail(result.stderr, 6_000),
@@ -200,8 +205,10 @@ export const terminalTools: ToolSpec[] = [
     sideEffect: 'execute',
     platforms: ALL,
     timeoutMs: 905_000,
-    // What a script reaches cannot be known from its text, so it is treated as needing the network.
-    network: true,
+    execution: 'process',
+    // What a script reaches cannot be known from its text. Offline it runs only where the
+    // operating system can cut its network (decided by the permission engine and the execution router).
+    network: false,
     resources: { cpu: 'high' },
     needsWorkspace: true,
     onError: 'report',
@@ -220,8 +227,8 @@ export const terminalTools: ToolSpec[] = [
           : a.shell === 'cmd'
             ? ['cmd.exe', ['/d', '/s', '/c', a.script], undefined]
             : [a.shell, ['-s'], a.script];
-      const result = await runProcess(program, args, { cwd, signal: ctx.signal, timeoutMs: a.timeoutSeconds * 1000, ...(stdin !== undefined ? { stdin } : {}) });
-      return { exitCode: result.exitCode, stdout: tail(result.stdout, 12_000), stderr: tail(result.stderr, 6_000), timedOut: result.timedOut, truncated: result.stdoutTruncated || result.stderrTruncated, durationMs: result.durationMs };
+      const result = await ctx.exec.run(program, args, { cwd, signal: ctx.signal, timeoutMs: a.timeoutSeconds * 1000, ...(stdin !== undefined ? { stdin } : {}) }, { offline: ctx.offline, tainted: ctx.tainted, needsNetwork: false });
+      return { backend: result.backend, networkIsolated: result.networkIsolated, exitCode: result.exitCode, stdout: tail(result.stdout, 12_000), stderr: tail(result.stderr, 6_000), timedOut: result.timedOut, truncated: result.stdoutTruncated || result.stderrTruncated, durationMs: result.durationMs };
     },
   },
 ];

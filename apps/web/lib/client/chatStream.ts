@@ -7,6 +7,7 @@
  * outcome, so the UI always has a definite state to return to.
  */
 
+import type { SourceRow } from './knowledgeTypes';
 import type { UsedMemory } from './memoryTypes';
 
 export type StreamEvent =
@@ -35,7 +36,11 @@ export type StreamEvent =
       contextWindow: number;
       /** Long-term memory that was placed in this prompt. Absent when none was. */
       memory?: { used: UsedMemory[]; recalledMessages: number; project?: string };
+      /** Document excerpts placed in this prompt, and how attached pictures reach the model. */
+      documents?: { supplied: number; images?: { count: number; seenByModel: boolean } };
     }
+  /** The numbered evidence supplied to the reply, after its citation markers were checked. */
+  | { type: 'sources'; sources: SourceRow[]; removedMarkers: number[] }
   /** An explicit memory instruction in the message was carried out, or refused (`reason`). */
   | { type: 'memory'; action: string; count: number; reason?: string }
   /** Progress that is not part of the answer (queued, retrying with less memory, checking a draft). */
@@ -201,6 +206,7 @@ export async function runTurn(options: RunTurnOptions): Promise<TurnOutcome> {
         case 'meta':
         case 'memory':
         case 'context':
+        case 'sources':
         case 'status':
         case 'thinking':
           options.onEvent(event);

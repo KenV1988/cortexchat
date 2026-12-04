@@ -3,6 +3,7 @@ import type { IntelligenceMode } from '@cortexchat/core';
 import { embeddingModelKey } from '@cortexchat/memory';
 import { getDb } from './db';
 import { runChatTurn, type ChatStreamEvent, type ChatTurnDeps } from './chatTurn';
+import { TurnDocumentSource } from './documentTurn';
 import { enqueueEmbedding, enqueueExtraction, enqueueSummarization } from './jobs';
 import {
   getEmbeddingProviderIfReady,
@@ -13,6 +14,7 @@ import {
   getSummarizer,
   invalidateEmbeddingResolution,
 } from './memory';
+import { documentQueryEmbedding, getDocumentRetriever, getDocumentStore, waitForDocument } from './knowledge';
 import { TurnMemory } from './memoryTurn';
 import { getProviderFor, isLocalOnly } from './providers';
 import { acquireSlot, getModelStats, getRouter, getSettings, invalidateRuntime, prepareCall, recordModelFailure, recordModelSuccess } from './runtime';
@@ -88,6 +90,17 @@ export function getTurnMemory(): TurnMemory {
   });
 }
 
+export function getTurnDocuments(): TurnDocumentSource {
+  return new TurnDocumentSource({
+    db: getDb(),
+    store: getDocumentStore(),
+    retriever: getDocumentRetriever(),
+    waitFor: waitForDocument,
+    // Document text is embedded by the local model only, so the query is too.
+    embedQuery: documentQueryEmbedding,
+  });
+}
+
 async function buildDeps(): Promise<ChatTurnDeps> {
   const router = await getRouter();
   return {
@@ -95,6 +108,9 @@ async function buildDeps(): Promise<ChatTurnDeps> {
     route: (messages, options) => router.route(messages, options),
     chat: (model, params) => getProviderFor(model).chat(params),
     memory: getTurnMemory(),
+    documents: getTurnDocuments(),
+    // A picture is sent only where it can really arrive: the model accepts images and its adapter transmits them.
+    acceptsImages: (model) => model.features?.includes('vision') === true && getProviderFor(model).supports?.images === true,
     getSummary: (conversationId, ordered) => {
       const summarizer = getSummarizer();
       const active = summarizer.activeSummary(conversationId);
@@ -131,6 +147,8 @@ export interface ReplyOptions {
   mode?: IntelligenceMode;
   /** Model picked for this turn (`provider:id`); the stored default model is used when absent. */
   model?: string;
+  /** Knowledge collections switched on for this turn. */
+  collectionIds?: string[];
 }
 
 /**
@@ -165,6 +183,7 @@ export async function* streamAssistantReply(
     ...(signal ? { signal } : {}),
     mode,
     ...(explicitModel ? { explicitModel } : {}),
+    ...(options.collectionIds?.length ? { collectionIds: options.collectionIds } : {}),
     // The environment switch and Private Offline mode both forbid hosted models; no mode can lift that.
     ...(isLocalOnly() || mode === 'private' ? { localOnly: true } : {}),
   });

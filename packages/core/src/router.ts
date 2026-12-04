@@ -75,6 +75,14 @@ export interface RouteOptions {
   localOnly?: boolean;
   /** Models (`provider:id`) that already failed in this turn and must not be chosen again. */
   excludeModels?: string[];
+  /**
+   * Something the request needs from the model beyond its category — an
+   * attached image needs a model that accepts images. When a usable model
+   * passes the test, only such models are considered; when none does,
+   * routing continues without the requirement and says so. The caller must
+   * then not pretend the requirement was met.
+   */
+  requirement?: { label: string; test: (model: ModelInfo) => boolean };
 }
 
 const byCost = (a: ModelInfo, b: ModelInfo) => a.costPerMTokIn + a.costPerMTokOut - (b.costPerMTokIn + b.costPerMTokOut);
@@ -189,13 +197,26 @@ export class Router {
     // ---- 3. Candidate pool -----------------------------------------------
     // Coding mode answers with a programming model whatever the message looks like.
     const skill: Category = effectiveMode === 'coding' ? 'programming' : category;
-    const declaring = this.models.filter((m) => m.capabilities.includes(skill));
+    let declaring = this.models.filter((m) => m.capabilities.includes(skill));
     if (declaring.length === 0) {
       throw new NoCapableModelError(category);
     }
 
     const usable = (m: ModelInfo) => allowed(m) && this.options.isAvailable(m);
     const runnable = (m: ModelInfo) => this.assess(m).fit !== 'no' && this.assess(m).healthy;
+
+    // A feature the request cannot do without (an image needs a model that
+    // accepts images) narrows the pool — whatever the message was classified as.
+    const requirement = routeOptions.requirement;
+    if (requirement) {
+      const meeting = this.models.filter((m) => requirement.test(m) && usable(m) && runnable(m));
+      if (meeting.length) {
+        declaring = meeting;
+        reasoning.push(`the request needs ${requirement.label}: only models that have it are considered`);
+      } else {
+        reasoning.push(`no usable model has ${requirement.label}; continuing without it`);
+      }
+    }
     const reachable = declaring.filter(usable);
     let pool = reachable.filter(runnable);
 

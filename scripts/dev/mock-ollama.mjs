@@ -9,6 +9,7 @@
 //
 //   node scripts/dev/mock-ollama.mjs [port]        default port 11999
 //   MOCK_OOM_MODEL=name   that model fails to load with Ollama's out-of-memory error
+//   MOCK_VISION=1         also "installs" mock-vision:4b, which reports the vision capability
 import http from 'node:http';
 
 const port = Number(process.argv[2] ?? process.env.MOCK_OLLAMA_PORT ?? 11999);
@@ -26,7 +27,70 @@ const installed = new Map([
   ['mock-embed:latest', { size: 0.3 * GB, params: '137M', caps: ['embedding'], ctx: 8192 }],
   ['mock-remote:cloud', { size: 400, params: '120B', caps: ['completion', 'tools'], ctx: 262144, remote: true }],
 ]);
+if (process.env.MOCK_VISION === '1') installed.set('mock-vision:4b', { size: 3.1 * GB, params: '4.0B', caps: ['completion', 'vision'], ctx: 32768 });
 const loaded = new Map(); // name -> { ctx, until }
+
+// ---------------------------------------------------------------------------
+// Scripted replies for documents, pictures and research. Like everything
+// here they are FIXED TEXT assembled from the request: the first words of
+// the first supplied excerpt with its marker, a count of received pictures,
+// search queries cut from the question. They exercise cortexchat's own
+// handling (what was supplied, citation checking, limits, refusals) and say
+// nothing about what a real model would answer.
+// ---------------------------------------------------------------------------
+const firstWords = (text, n = 22) => String(text).replace(/\s+/g, ' ').trim().split(' ').slice(0, n).join(' ');
+
+/** Reply to a chat turn that carries document excerpts, a "nothing found" notice or pictures. Undefined: an ordinary turn. */
+function documentReply(messages) {
+  const system = String(messages.find((m) => m.role === 'system')?.content ?? '');
+  const lastMessage = messages[messages.length - 1] ?? {};
+  const last = String(lastMessage.content ?? '');
+  const parts = [];
+  const images = Array.isArray(lastMessage.images) ? lastMessage.images.length : 0;
+  if (images) parts.push(`Scripted reply (mock, no model): ${images} picture(s) arrived with this message. Nothing looked at them.`);
+  if (system.includes('You CANNOT see pictures')) parts.push('Scripted reply (mock, no model): I cannot see the picture itself; only recognised text was supplied.');
+  // Each excerpt: its marker and its body up to the next excerpt, without Markdown heading lines.
+  const excerpts = system
+    .split(/^(?=### \[S\d+\] )/m)
+    .map((block) => block.match(/^### \[S(\d+)\] [^\n]*\n([\s\S]*)/))
+    .filter(Boolean)
+    .map((m) => [m[0], m[1], m[2].split('\n\n## ')[0].split('\n').filter((line) => !/^#{1,6} /.test(line)).join(' ')]);
+  if (excerpts.length) {
+    const quoted = excerpts.slice(0, /compare|võrdle/i.test(last) ? 4 : 1).map((e) => `"${firstWords(e[2])}" [S${e[1]}]`);
+    parts.push(`Scripted reply (mock, no model). The supplied excerpt says: ${quoted.join(' and ')}.`);
+    if (last.includes('MOCK:badcite')) parts.push('A made-up reference follows [S97].');
+  } else if (system.includes('nothing relevant was found')) {
+    parts.push('Scripted reply (mock, no model): the available documents do not contain the answer.');
+  }
+  return parts.length ? parts.join(' ') : undefined;
+}
+
+/** Replies for the three calls of a research run. Undefined: not a research call. */
+function researchReply(messages) {
+  const system = String(messages.find((m) => m.role === 'system')?.content ?? '');
+  const users = messages.filter((m) => m.role === 'user').map((m) => String(m.content ?? ''));
+  const question = (users[0] ?? '').replace(/^Research question:\s*/, '');
+  if (system.startsWith('You prepare internet searches')) {
+    const base = firstWords(question.replace(/MOCK:[a-z]+/g, ''), 6);
+    // "MOCK:many" asks for more searches than any limit allows, to exercise the limit.
+    const queries = question.includes('MOCK:many') ? Array.from({ length: 4 }, (_, i) => `${base} part ${i + 1}`) : [base];
+    return JSON.stringify({ queries });
+  }
+  if (system.startsWith('You review the sources found so far')) {
+    const base = firstWords(question.replace(/MOCK:[a-z]+/g, ''), 6);
+    return JSON.stringify({ queries: question.includes('MOCK:many') ? Array.from({ length: 4 }, (_, i) => `${base} more ${users.length}-${i + 1}`) : [] });
+  }
+  if (system.startsWith('You write a research answer')) {
+    const sources = users.flatMap((u) => {
+      const m = u.match(/\[S(\d+)\] [^\n]*\n([\s\S]*)/);
+      return m ? [{ n: m[1], text: m[2] }] : [];
+    });
+    if (!sources.length) return 'Scripted report (mock, no model): the available evidence is insufficient.';
+    const lines = sources.map((s) => `"${firstWords(s.text, 18)}" [S${s.n}].`);
+    return `Scripted report (mock, no model). ${lines.join(' ')}${question.includes('MOCK:badcite') ? ' A made-up reference follows [S97].' : ''}`;
+  }
+  return undefined;
+}
 
 // ---------------------------------------------------------------------------
 // Scripted agent. cortexchat's agent loop asks a model which tool to call
@@ -196,7 +260,13 @@ http
       let words;
       let toolCalls;
       const scripted = agentStep(messages);
-      if (scripted) {
+      const research = scripted ? undefined : researchReply(messages);
+      const aboutDocuments = scripted || research !== undefined || body.format ? undefined : documentReply(messages);
+      if (research !== undefined) {
+        words = [research];
+      } else if (aboutDocuments !== undefined) {
+        words = aboutDocuments.split(/(?<= )/);
+      } else if (scripted) {
         await sleep(Number(process.env.MOCK_AGENT_DELAY_MS ?? 0));
         const nativeTools = Array.isArray(body.tools) && body.tools.length > 0;
         if (scripted.toolCalls && nativeTools) {

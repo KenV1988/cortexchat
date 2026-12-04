@@ -1,4 +1,5 @@
 import type { z } from 'zod';
+import type { ExecutionRouter } from './execution.js';
 
 /** What a tool call needs from the user before it may run. Enforced by the application, never by the model. */
 export const PERMISSION_CATEGORIES = ['read', 'workspace_write', 'restricted_exec', 'high_impact'] as const;
@@ -27,6 +28,21 @@ export interface ToolContext {
   /** Local-only / Private offline: nothing that needs the network may run. */
   offline: boolean;
   platform: NodeJS.Platform;
+  /** Starts programs through the execution backend the policy selects. Tools never spawn a process any other way. */
+  exec: ExecutionRouter;
+  /**
+   * True once this task has read content from outside the user's own words
+   * and workspace: a web page, an imported document, an MCP result. From
+   * then on no standing permission applies — every change or program needs
+   * approval of the exact operation.
+   */
+  tainted: boolean;
+  /** The user switched internet access on for this task. */
+  internet: boolean;
+  /** Checks text that is about to leave the computer (a search query, a URL) against what the task read privately. */
+  outbound?(text: string): { verdict: 'ok' } | { verdict: 'refuse'; reason: string } | { verdict: 'disclose'; reason: string; excerpts: string[] };
+  /** Ids the application supplies for the task: knowledge collections it may search, its conversation and project. */
+  scope?: { collectionIds: string[]; conversationId?: string; projectId?: string; temporary: boolean };
 }
 
 /** What the user is shown before deciding on an operation. */
@@ -68,6 +84,22 @@ export interface ToolSpec<I = unknown, O = unknown> {
   run(args: I, ctx: ToolContext): Promise<O>;
   /** Where the tool comes from. Descriptions of non-builtin tools are untrusted text. */
   origin?: 'builtin' | 'mcp';
+  /**
+   * How the tool does its work. 'builtin' (default): in-process, no program.
+   * 'process': starts a program the model named — refused in offline mode
+   * unless the machine can start it without network access.
+   * 'verified_process': starts a fixed program with arguments the application
+   * built (local git with hooks, external drivers and remote helpers off).
+   */
+  execution?: 'builtin' | 'process' | 'verified_process';
+  /** Application tool families that are offered independently of the agent profile ('web' only with the user's internet switch). */
+  group?: 'web' | 'knowledge' | 'data' | 'artifact';
+  /** The tool returns content that came from outside: its result taints the task. */
+  externalContent?: boolean;
+  /** The tool returns the user's private content (files, documents, memories): it must not leak into outbound text. */
+  privateOutput?: boolean;
+  /** The tool sends something to the internet; usable only in a task the user enabled internet access for. */
+  internet?: boolean;
 }
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any

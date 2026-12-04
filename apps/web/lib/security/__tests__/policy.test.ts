@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadSecurityConfig } from '../config';
+import { isUploadPath, loadSecurityConfig } from '../config';
 import { evaluateRequest, type PolicyRequest } from '../policy';
 import { createSessionToken, verifySessionToken } from '../session';
 
@@ -153,5 +153,70 @@ describe('session tokens', () => {
     expect(await verifySessionToken('k', undefined, NOW)).toBe(false);
     expect(await verifySessionToken('k', '.abc', NOW)).toBe(false);
     expect(await verifySessionToken('k', `${NOW + 1000}.!!!not-base64!!!`, NOW)).toBe(false);
+  });
+});
+
+describe('request policy — file uploads', () => {
+  const config = loadSecurityConfig({ CORTEXCHAT_MAX_BODY_BYTES: '1000', CORTEXCHAT_MAX_UPLOAD_BYTES: '5000' });
+  const upload = (pathname: string, headers: Record<string, string> = {}, method = 'POST') =>
+    request({ method, pathname, headers: { 'content-type': 'application/octet-stream', 'content-length': '2000', ...headers } });
+
+  it('recognises only the two upload paths', () => {
+    expect(isUploadPath('/api/documents')).toBe(true);
+    expect(isUploadPath('/api/documents/0b6c1c2e-1111-4222-8333-444455556666/replace')).toBe(true);
+    for (const path of [
+      '/api/documents/',
+      '/api/documents/abc',
+      '/api/documents/abc/file',
+      '/api/documents/abc/replace/',
+      '/api/documents/abc/replace/more',
+      '/api/documents/a/b/replace',
+      '/api/documents/../chat/replace',
+      '/api/documents/search',
+      '/api/documentsx',
+      '/api/chat',
+      '/api/artifacts',
+      '/API/documents',
+    ]) {
+      expect(isUploadPath(path), path).toBe(false);
+    }
+  });
+
+  it('accepts raw bytes on the upload paths, up to the upload limit', async () => {
+    expect(await evaluateRequest(upload('/api/documents'), config, NOW)).toEqual({ action: 'allow' });
+    expect(await evaluateRequest(upload('/api/documents/abc-123/replace'), config, NOW)).toEqual({ action: 'allow' });
+    expect(await evaluateRequest(upload('/api/documents', { 'content-type': 'application/octet-stream; x=1' }), config, NOW)).toEqual({ action: 'allow' });
+    expect(await evaluateRequest(upload('/api/documents', { 'content-length': '5000' }), config, NOW)).toEqual({ action: 'allow' });
+    expect(await evaluateRequest(upload('/api/documents', { 'content-length': '5001' }), config, NOW)).toMatchObject({ action: 'deny', status: 413 });
+  });
+
+  it('refuses raw bytes everywhere else, and for other methods on the upload paths', async () => {
+    for (const path of ['/api/chat', '/api/artifacts', '/api/documents/abc', '/api/documents/abc/actions', '/api/documents/search', '/api/collections']) {
+      expect(await evaluateRequest(upload(path, { 'content-length': '10' }), config, NOW), path).toMatchObject({ action: 'deny', status: 415 });
+    }
+    for (const method of ['PUT', 'PATCH', 'DELETE']) {
+      expect(await evaluateRequest(upload('/api/documents', { 'content-length': '10' }, method), config, NOW), method).toMatchObject({ action: 'deny', status: 415 });
+    }
+  });
+
+  it('an upload path takes nothing but raw bytes, and the larger limit applies only there', async () => {
+    for (const type of ['application/json', 'multipart/form-data; boundary=x', 'text/plain', 'application/x-www-form-urlencoded', 'application/octet-streamx', '']) {
+      expect(await evaluateRequest(upload('/api/documents', { 'content-type': type }), config, NOW), type).toMatchObject({ action: 'deny', status: 415 });
+    }
+    // JSON elsewhere keeps the small limit.
+    const json = request({ method: 'POST', pathname: '/api/chat', headers: { 'content-type': 'application/json', 'content-length': '2000' } });
+    expect(await evaluateRequest(json, config, NOW)).toMatchObject({ action: 'deny', status: 413 });
+  });
+
+  it('an upload is still subject to the cross-site and Host checks', async () => {
+    expect(await evaluateRequest(upload('/api/documents', { origin: 'https://evil.example' }), config, NOW)).toMatchObject({ action: 'deny', status: 403 });
+    expect(await evaluateRequest(upload('/api/documents', { 'sec-fetch-site': 'cross-site' }), config, NOW)).toMatchObject({ action: 'deny', status: 403 });
+    expect(await evaluateRequest(upload('/api/documents', { host: 'evil.example' }), config, NOW)).toMatchObject({ action: 'deny', status: 403 });
+  });
+
+  it('the upload limit defaults to 50 MB and ignores nonsense values', () => {
+    expect(loadSecurityConfig({}).maxUploadBytes).toBe(50 * 1024 * 1024);
+    expect(loadSecurityConfig({ CORTEXCHAT_MAX_UPLOAD_BYTES: 'lots' }).maxUploadBytes).toBe(50 * 1024 * 1024);
+    expect(loadSecurityConfig({ CORTEXCHAT_MAX_UPLOAD_BYTES: '-5' }).maxUploadBytes).toBe(50 * 1024 * 1024);
   });
 });

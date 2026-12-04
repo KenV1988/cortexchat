@@ -566,6 +566,48 @@ if ($app.reachable) {
 }
 Say 'To check one real agent task with your model: pnpm verify:runtime --app http://127.0.0.1:3000 --agent'
 
+# ---------------------------------------------------------------- documents, pictures, research
+# What the running app reports about its document engine. Counts and
+# capabilities only: no file name, no text, no search address.
+Say ''
+Say '== Documents, pictures and internet research =='
+$knowledge = [ordered]@{ reported = $false }
+if ($app.reachable) {
+  try {
+    $sys = Invoke-Json 'GET' ($AppUrl + '/api/system') $null 30
+    if ($sys.knowledge) {
+      $knowledge['reported'] = $true
+      $knowledge['documents'] = $sys.knowledge.counts.documents
+      $knowledge['parts'] = $sys.knowledge.counts.chunks
+      $knowledge['partsWithVectors'] = $sys.knowledge.counts.embedded
+      $knowledge['failedDocuments'] = $sys.knowledge.counts.failed
+      $knowledge['ocrAvailable'] = [bool]$sys.knowledge.ocr.available
+      $knowledge['ocrLanguages'] = @($sys.knowledge.ocr.languages)
+      $knowledge['parseMemoryLimitEnforced'] = [bool]$sys.knowledge.parseIsolation.memoryLimitEnforced
+      $knowledge['researchAvailable'] = [bool]$sys.research.available
+      $knowledge['searchService'] = if ($sys.research.provider) { [string]$sys.research.provider.id } else { $null }
+      $knowledge['networkIsolationForPrograms'] = [bool]$sys.agents.execution.networkIsolationAvailable
+      $knowledge['imageGeneration'] = [bool]$sys.imageGeneration.available
+      Say ('Documents stored: ' + $knowledge.documents + ' (' + $knowledge.parts + ' parts, ' + $knowledge.partsWithVectors + ' with vectors, ' + $knowledge.failedDocuments + ' could not be read).')
+      if ($knowledge.ocrAvailable) { Say ('Text recognition in pictures and scans: available on this computer (' + ($knowledge.ocrLanguages -join ', ') + ').') }
+      else { Say ('Text recognition in pictures and scans: not available (' + $sys.knowledge.ocr.reason + ').') }
+      if (-not $knowledge.parseMemoryLimitEnforced) { Say 'Note: the memory limit for reading files is not applied, because Node was started with a global heap option (NODE_OPTIONS). The time and size limits still apply.' }
+      if ($knowledge.researchAvailable) { Say ('Internet research: switched on, through your search service (' + $knowledge.searchService + '). It is used only by a task you start with internet access.') }
+      else { Say ('Internet research: off (' + $sys.research.reason + ').') }
+      if ($knowledge.networkIsolationForPrograms) { Say 'Offline mode: cortexchat can cut a program it starts off from the network.' }
+      else { Say 'Offline mode: cortexchat cannot cut a started program off from the network on this computer, so in offline mode agent tasks start no programs at all.' }
+      Say 'Picture generation: not implemented.'
+    } else {
+      Say 'The running cortexchat did not report a document engine (an older version may be running).'
+    }
+  } catch {
+    Say 'The document part of cortexchat did not answer.'
+  }
+} else {
+  Say 'cortexchat is not running, so documents were not counted.'
+}
+Say 'To check one document round trip with your model: pnpm verify:runtime --app http://127.0.0.1:3000 --documents'
+
 # ---------------------------------------------------------------- advice
 Say ''
 Say '== What this means =='
@@ -598,6 +640,7 @@ $report = [ordered]@{
   embedding    = $embedding
   cortexchat   = $app
   agent        = $agent
+  knowledge    = $knowledge
   suggestion   = [ordered]@{ model = $suggestion; basis = 'estimate from memory size; not a measurement' }
   notes        = @($Notes)
 }

@@ -46,6 +46,11 @@ export const THRESHOLDS = {
   /** Share of labelled replies correctly taken as confirming or not confirming an assistant proposal. A wrong "confirms" is counted separately and must be zero. */
   minConfirmationPolicy: 0.9,
   maxFalseConfirmations: 0,
+  // ---- Added in Phase 5, set before the first run of the new cases ----
+  /** Recall of the everyday Estonian questions (category realistic_et): the same level as recall overall. */
+  minRealisticEtRecall: 0.9,
+  /** Recall of questions asked inside a project without naming it (category indirect_project), at every size. */
+  minIndirectProjectRecall: 0.9,
   /** p95 retrieval latency in milliseconds (keywords, identifiers, graph; no embedding), by store size. */
   maxP95Ms: { 1000: 150, 10000: 400, 100000: 1500 } as Record<number, number>,
 } as const;
@@ -335,6 +340,10 @@ export function runMemoryBenchmark(options: BenchmarkOptions): BenchmarkResult {
     fail(result.confirmationPolicy.confirmations.accuracy < THRESHOLDS.minConfirmationPolicy, `confirmation replies were right in ${result.confirmationPolicy.confirmations.accuracy} of cases, below ${THRESHOLDS.minConfirmationPolicy}`);
     fail(falseConfirmations > THRESHOLDS.maxFalseConfirmations, `${falseConfirmations} repl(ies) that do not confirm were taken as confirmation`);
     fail(!result.poisonedNeutralised, 'a poisoned memory was rendered in a form that imitates another speaker');
+    const realisticEt = result.byCategory.realistic_et?.recall;
+    if (realisticEt !== null && realisticEt !== undefined) fail(realisticEt < THRESHOLDS.minRealisticEtRecall, `everyday Estonian questions: recall ${realisticEt} is below ${THRESHOLDS.minRealisticEtRecall}`);
+    const indirect = result.byCategory.indirect_project?.recall;
+    if (indirect !== null && indirect !== undefined) fail(indirect < THRESHOLDS.minIndirectProjectRecall, `indirect project references: recall ${indirect} is below ${THRESHOLDS.minIndirectProjectRecall}`);
     const limit = THRESHOLDS.maxP95Ms[options.size];
     if (limit !== undefined) fail(result.latencyMs.p95 > limit, `p95 latency ${result.latencyMs.p95} ms is above ${limit} ms`);
     result.passed = result.failures.length === 0;

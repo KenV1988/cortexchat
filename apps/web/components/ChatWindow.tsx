@@ -6,7 +6,8 @@ import type { ClientMessage, ConversationMemoryInfo } from '../lib/client/types'
 import Link from 'next/link';
 import { api, type Mode, type SettingsInfo } from '../lib/client/api';
 import { EMPTY_REPLY, applyEvent, runTurn, type ReplyView, type StreamEvent, type TurnOutcome } from '../lib/client/chatStream';
-import { Composer } from './Composer';
+import type { CollectionRow, ResearchInfo } from '../lib/client/knowledgeTypes';
+import { Composer, type SendExtras } from './Composer';
 import { ConversationMemoryBar } from './memory/ConversationMemoryBar';
 import { MessageBubble } from './MessageBubble';
 
@@ -58,6 +59,8 @@ export function ChatWindow({ conversationId, initialMessages = [], initialMemory
   const [notice, setNotice] = useState<string | undefined>();
   const [config, setConfig] = useState<SettingsInfo | undefined>();
   const [live, setLive] = useState<{ status?: string; thinking: string } | undefined>();
+  const [collections, setCollections] = useState<CollectionRow[] | undefined>();
+  const [research, setResearch] = useState<{ text: string; collectionIds: string[]; info?: ResearchInfo; deep: boolean; busy: boolean } | undefined>();
   const router = useRouter();
   const convIdRef = useRef(conversationId);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -82,6 +85,16 @@ export function ChatWindow({ conversationId, initialMessages = [], initialMemory
     };
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    api<{ collections: CollectionRow[] }>('/api/collections')
+      .then((c) => !cancelled && setCollections(c.collections))
+      .catch(() => undefined); // chat works without the list
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   async function changeMode(mode: Mode) {
     try {
       setConfig(await api<SettingsInfo>('/api/settings', { method: 'PUT', body: { mode } }));
@@ -93,7 +106,7 @@ export function ChatWindow({ conversationId, initialMessages = [], initialMemory
   const last = messages[messages.length - 1];
   const canRetry = !streaming && messages.length > 0 && (last?.role === 'user' || last?.status !== undefined || error !== undefined);
 
-  async function run(body: { message?: string; regenerate?: boolean }) {
+  async function run(body: { message?: string; regenerate?: boolean; attachments?: string[]; collectionIds?: string[] }) {
     if (abortRef.current) return; // one turn at a time
     const controller = new AbortController();
     abortRef.current = controller;
@@ -124,10 +137,14 @@ export function ChatWindow({ conversationId, initialMessages = [], initialMemory
         }
         // Only what the server reports as placed in the prompt is shown as supplied.
         const used = event.memory?.used ?? [];
+        const images = event.documents?.images;
         update((m) => {
-          const { memoryUsed: _old, ...rest } = m;
-          return used.length > 0 ? { ...rest, memoryUsed: used } : rest;
+          const { memoryUsed: _old, images: _images, ...rest } = m;
+          return { ...rest, ...(used.length > 0 ? { memoryUsed: used } : {}), ...(images ? { images } : {}) };
         });
+      } else if (event.type === 'sources') {
+        // What the server recorded as supplied, with `cited` set from the reply's own text.
+        update((m) => ({ ...m, sources: event.sources, ...(event.removedMarkers.length ? { removedMarkers: event.removedMarkers } : {}) }));
       } else if (event.type === 'memory') {
         setMemoryNote(memoryNotice(event));
       } else if (event.type === 'delta' || event.type === 'revision') {
@@ -196,10 +213,49 @@ export function ChatWindow({ conversationId, initialMessages = [], initialMemory
     }
   }
 
-  function send(text: string) {
+  function send(text: string, extras: SendExtras = { attachments: [], collectionIds: [] }) {
     if (streaming) return;
-    setMessages((prev) => [...prev, { id: newId(), role: 'user', content: text }]);
-    void run({ message: text });
+    setMessages((prev) => [...prev, { id: newId(), role: 'user', content: text, ...(extras.attachments.length ? { attachments: extras.attachments } : {}) }]);
+    void run({
+      message: text,
+      ...(extras.attachments.length ? { attachments: extras.attachments.map((a) => a.id) } : {}),
+      ...(extras.collectionIds.length ? { collectionIds: extras.collectionIds } : {}),
+    });
+  }
+
+  /** Opens the confirmation for internet research: what will be sent, where, and the limits of the run. */
+  async function prepareResearch(text: string, collectionIds: string[]) {
+    setError(undefined);
+    setResearch({ text, collectionIds, deep: false, busy: true });
+    try {
+      const info = await api<ResearchInfo>('/api/research');
+      setResearch({ text, collectionIds, info, deep: false, busy: false });
+    } catch (e) {
+      setResearch(undefined);
+      setError(e instanceof Error ? e.message : 'Internet research is not available.');
+    }
+  }
+
+  async function startResearch() {
+    if (!research?.info?.available) return;
+    setResearch({ ...research, busy: true });
+    try {
+      const { task } = await api<{ task: { id: string } }>('/api/agent/tasks', {
+        method: 'POST',
+        body: {
+          objective: research.text,
+          kind: research.deep ? 'deep_research' : 'research',
+          internet: true,
+          ...(research.collectionIds.length ? { collectionIds: research.collectionIds } : {}),
+          ...(convIdRef.current ? { conversationId: convIdRef.current } : {}),
+          ...(memoryInfo.temporary ? { temporary: true } : {}),
+        },
+      });
+      router.push(`/agents/${task.id}`);
+    } catch (e) {
+      setResearch(undefined);
+      setError(e instanceof Error ? e.message : 'The research task could not be started.');
+    }
   }
 
   function retry() {
@@ -266,7 +322,7 @@ export function ChatWindow({ conversationId, initialMessages = [], initialMemory
             </div>
           )}
           {messages.map((m) => (
-            <MessageBubble key={m.id} message={m} reasoning={reasoning[m.id]} />
+            <MessageBubble key={m.id} message={m} reasoning={reasoning[m.id]} conversationId={convIdRef.current} />
           ))}
           {live && (live.status || live.thinking) && (
             <div className="text-xs text-[var(--text-muted)]" aria-live="polite">
@@ -302,6 +358,46 @@ export function ChatWindow({ conversationId, initialMessages = [], initialMemory
           </div>
         </div>
       </div>
+      {research && (
+        <div className="border-t border-[var(--border)] bg-[var(--bg-subtle)] p-3 text-sm" role="dialog" aria-label="Internet research" data-testid="research-confirm">
+          <div className="mx-auto max-w-3xl">
+            <p className="font-medium">Research on the internet</p>
+            {research.busy && !research.info && <p className="text-[var(--text-muted)]">Checking…</p>}
+            {research.info && !research.info.available && (
+              <p className="mt-1 text-red-500" data-testid="research-unavailable">
+                Internet research cannot be used right now: {research.info.reason}.
+                {research.info.reason?.includes('no search service') ? ' Set CORTEXCHAT_SEARXNG_URL (your own SearXNG instance) or BRAVE_SEARCH_API_KEY in the .env file and restart.' : ''}
+              </p>
+            )}
+            {research.info?.available && research.info.provider && (
+              <>
+                <p className="mt-1 text-[var(--text-muted)]">
+                  Search queries made from your question will be sent to <strong className="text-[var(--text)]">{research.info.provider.destination}</strong> ({research.info.provider.name}; {research.info.provider.costNote}), and the pages found will be retrieved from their own sites. Your memory, documents and files are not
+                  included in queries; a query that would contain text from them is not sent without your approval.
+                </p>
+                <p className="mt-1 break-words">
+                  Question: <span className="text-[var(--text-muted)]">{research.text.slice(0, 400)}</span>
+                </p>
+                <label className="mt-2 flex items-center gap-2 text-xs">
+                  <input type="checkbox" checked={research.deep} onChange={(e) => setResearch({ ...research, deep: e.target.checked })} data-testid="research-deep" />
+                  Deep research: up to {research.info.limits.deep_research.rounds} rounds, {research.info.limits.deep_research.maxSearches} searches and {research.info.limits.deep_research.maxSources} pages (otherwise {research.info.limits.research.maxSearches} searches and{' '}
+                  {research.info.limits.research.maxSources} pages). Slower.
+                </label>
+              </>
+            )}
+            <div className="mt-2 flex gap-2">
+              {research.info?.available && (
+                <button type="button" disabled={research.busy} onClick={() => void startResearch()} className="rounded-md bg-[var(--accent)] px-3 py-1 text-xs text-white disabled:opacity-50" data-testid="research-start">
+                  Send and start
+                </button>
+              )}
+              <button type="button" onClick={() => setResearch(undefined)} className="rounded-md border border-[var(--border)] px-3 py-1 text-xs" data-testid="research-cancel">
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
       <Composer
         onSend={send}
         onStop={stop}
@@ -311,6 +407,10 @@ export function ChatWindow({ conversationId, initialMessages = [], initialMemory
         localOnly={config?.localOnly}
         localOnlyLocked={config?.localOnlyByEnvironment}
         onAgentTask={(text) => void startAgentTask(text)}
+        onResearch={(text, collectionIds) => void prepareResearch(text, collectionIds)}
+        collections={collections}
+        projectId={memoryInfo.projectId}
+        onError={setError}
       />
     </div>
   );

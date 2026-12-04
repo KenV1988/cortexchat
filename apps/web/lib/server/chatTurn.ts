@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import {
   NoCapableModelError,
+  checkCitations,
   classify,
+  describeLocator,
   estimateMessageTokens,
   estimateTokens,
   providerErrorKind,
   type Category,
+  type EvidenceSource,
   type ChatParams,
   type IntelligenceMode,
   type MemoryItem,
@@ -20,7 +23,21 @@ import {
 import { conversations as conversationsTable, listConversationMessages, messages as messagesTable, type Db } from '@cortexchat/db';
 import { assembleContext, type ContextReport, type HistoryMessage } from '@cortexchat/memory';
 import { eq } from 'drizzle-orm';
+import { EVIDENCE_RULES, NO_EVIDENCE_RULE, type TurnDocumentSource, type TurnDocuments } from './documentTurn';
 import type { TurnMemory, TurnMemoryContext, UsedMemory } from './memoryTurn';
+
+/** A source as the client shows it: what was supplied under a marker and whether the reply cited it. */
+export interface ReplySource {
+  n: number;
+  kind: string;
+  title: string;
+  /** Where in the source: "page 3", "sheet Q1, rows 2–40"… Empty when the source has no such position. */
+  where: string;
+  snippet: string;
+  cited: boolean;
+  documentId?: string;
+  url?: string;
+}
 
 /**
  * One assistant turn, end to end, with every dependency injected so the
@@ -57,7 +74,15 @@ export type ChatStreamEvent =
       contextWindow: number;
       /** Long-term memory that is really in this prompt. Absent when none was supplied. */
       memory?: { used: UsedMemory[]; recalledMessages: number; project?: string };
+      /** Document excerpts that are really in this prompt (count), and how the attached pictures reach the model. */
+      documents?: { supplied: number; images?: { count: number; seenByModel: boolean } };
     }
+  /**
+   * The evidence supplied to this reply under citation markers, after the
+   * reply was checked: `cited` is set from the reply's own text, and
+   * `removedMarkers` lists markers the model wrote that match nothing supplied.
+   */
+  | { type: 'sources'; sources: ReplySource[]; removedMarkers: number[] }
   /** An explicit memory instruction in the user's message was carried out (or refused). */
   | { type: 'memory'; action: string; count: number; reason?: string }
   /** Progress that is not part of the answer: waiting for a slot, retrying with less memory, checking a draft. */
@@ -140,6 +165,10 @@ export interface ChatTurnDeps {
   recordSuccess?(model: ModelInfo, measurement: CallMeasurementInput): void;
   /** Records a failed call and returns its kind. */
   recordFailure?(model: ModelInfo, error: unknown): ProviderErrorKind;
+  /** Document evidence for the turn. Absent: the conversation has no document features. */
+  documents?: Pick<TurnDocumentSource, 'gather' | 'record'>;
+  /** True when this model can really be sent a picture (the model accepts images and its adapter sends them). Absent: none can. */
+  acceptsImages?(model: ModelInfo): boolean;
 }
 
 export interface ChatTurnParams {
@@ -150,8 +179,12 @@ export interface ChatTurnParams {
   explicitModel?: string;
   /** Hosted models are off limits for this turn. */
   localOnly?: boolean;
+  /** Knowledge collections the user switched on for this turn. */
+  collectionIds?: string[];
 }
 
+/** Room planned for one picture in the model's window. Real cost depends on the model; this is a deliberate over-estimate for small pictures. */
+const IMAGE_TOKENS = 800;
 const MEMORY_LIMIT = 5;
 /** Upper bound on prompt size even for very large windows: keeps latency predictable. */
 const MAX_INPUT_TOKENS = 32_000;
@@ -370,9 +403,58 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
       return value;
     };
     const localMemory = await recallFor(false);
-    const systemPrompt = [deps.systemPrompt, ...(localMemory?.systemAdditions ?? []), ...(commandNote ? [commandNote] : [])].join('\n\n');
 
-    const irreducible = estimateTokens(systemPrompt) + estimateMessageTokens(latest) + 64;
+    // ---- Document evidence: attachments and the collections this conversation may read ----
+    // Gathered once per kind of model, like memory: a hosted model is not
+    // given project collections the user did not pick for this message.
+    const gathered = new Map<boolean, TurnDocuments>();
+    const documentsFor = async (hosted: boolean): Promise<TurnDocuments | undefined> => {
+      if (!deps.documents) return undefined;
+      let value = gathered.get(hosted);
+      if (!value) {
+        try {
+          value = await deps.documents.gather({
+            conversationId,
+            messageId: latest.id,
+            text: latest.content,
+            hosted,
+            trivial,
+            ...(params.collectionIds?.length ? { collectionIds: params.collectionIds } : {}),
+            signal: abort.signal,
+          });
+        } catch (err) {
+          // A failed search must not cost the user their reply; it is said openly instead.
+          console.warn('[chat] document search failed:', err instanceof Error ? err.message : err);
+          value = { sources: [], inScope: false, notes: ['The documents of this conversation could not be searched for this reply.'], images: [] };
+        }
+        gathered.set(hosted, value);
+      }
+      return value;
+    };
+    const localDocuments = await documentsFor(false);
+    if (abort.signal.aborted) {
+      yield { type: 'stopped' };
+      return;
+    }
+    const turnImages = localDocuments?.images ?? [];
+
+    const baseSystemPrompt = [deps.systemPrompt, ...(localMemory?.systemAdditions ?? []), ...(commandNote ? [commandNote] : [])].join('\n\n');
+    /** The system text for one attempt: the base plus what is true about the evidence and pictures this model gets. */
+    const systemFor = (documents: TurnDocuments | undefined, seesImages: boolean): string => {
+      const parts = [baseSystemPrompt];
+      if (documents?.inScope) parts.push(documents.sources.length ? EVIDENCE_RULES : NO_EVIDENCE_RULE);
+      if (turnImages.length && !seesImages) {
+        parts.push(
+          `The user attached ${turnImages.length === 1 ? 'a picture' : `${turnImages.length} pictures`} (${turnImages.map((i) => i.filename).join(', ')}). ` +
+            'You CANNOT see pictures. At most, text recognised in them by OCR is supplied as a document excerpt; it may be incomplete or wrong. ' +
+            'Say plainly that you cannot see the picture itself; do not describe its appearance, layout, colours or anything that is not in the recognised text.',
+        );
+      }
+      return parts.join('\n\n');
+    };
+    const systemPrompt = systemFor(localDocuments, false);
+
+    const irreducible = estimateTokens(systemPrompt) + estimateMessageTokens(latest) + 64 + turnImages.length * IMAGE_TOKENS;
     const neededWindow = Math.ceil(irreducible / 0.9) + MIN_REPLY_TOKENS;
     const excluded: string[] = [];
     let contextOverride: number | undefined;
@@ -397,6 +479,7 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
           // a failure must not become a silent move to a hosted one.
           ...(params.localOnly || recoveringLocally ? { localOnly: true } : {}),
           ...(excluded.length ? { excludeModels: excluded } : {}),
+          ...(turnImages.length && deps.acceptsImages ? { requirement: { label: 'image input', test: (m: ModelInfo) => deps.acceptsImages!(m) } } : {}),
         });
       } catch (err) {
         if (err instanceof NoCapableModelError) {
@@ -454,15 +537,26 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
 
       // ---- Assemble a context that fits the window the model will really get ----
       const turnMemory = await recallFor(!model.local);
+      const turnDocuments = await documentsFor(!model.local);
+      const seesImages = turnImages.length > 0 && deps.acceptsImages?.(model) === true;
+      const evidence: EvidenceSource[] = turnDocuments?.sources ?? [];
       if (!deps.memory) memories ??= ((await deps.retrieveMemories?.(latest.content)) ?? []).filter((m) => m.id !== ownSummaryId).slice(0, MEMORY_LIMIT);
       const scale = Math.min(Math.max(deps.tokenScale?.(model) ?? 1, 1), 1.6);
       const deep = routing.mode === 'deep' && !TRIVIAL_CATEGORIES.has(routing.category);
       const context = assembleContext({
         // Our token estimate runs low for some tokenizers; plan against a
         // correspondingly smaller window so the real prompt still fits.
-        contextWindow: Math.floor(prepared.contextWindow / scale),
-        systemPrompt,
+        contextWindow: Math.floor(prepared.contextWindow / scale) - (seesImages ? turnImages.length * IMAGE_TOKENS : 0),
+        systemPrompt: systemFor(turnDocuments, seesImages),
         history,
+        ...(evidence.length
+          ? {
+              documents: evidence.map((source) => ({
+                title: `[S${source.n}] ${source.title}${source.locator && describeLocator(source.locator) ? ` (${describeLocator(source.locator)})` : ''}`,
+                content: source.snippet,
+              })),
+            }
+          : {}),
         summary,
         ...(memories ? { memories } : {}),
         ...(turnMemory ? { memoryContext: turnMemory.context } : {}),
@@ -470,6 +564,20 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
         ...(deep ? { desiredOutputTokens: DEEP_OUTPUT_TOKENS } : {}),
       });
       const report: ContextReport = context.report;
+      // The assembler places a prefix of the offered evidence; only that prefix can be cited.
+      const supplied = evidence.slice(0, report.documentsIncluded);
+      const promptMessages: Message[] = seesImages
+        ? context.messages.map((m, i) => (i === context.messages.length - 1 && m.role === 'user' ? { ...m, images: turnImages.map((image) => image.base64) } : m))
+        : context.messages;
+      const imageNotes = turnImages.length
+        ? [
+            seesImages
+              ? `${turnImages.length} attached picture(s) were sent to ${model.id}, which accepts images.`
+              : `${model.id} cannot see pictures: only text recognised in the attached picture(s) by OCR was supplied.`,
+          ]
+        : [];
+      const evidenceNotes =
+        evidence.length > supplied.length ? [`${evidence.length - supplied.length} of ${evidence.length} document excerpts did not fit this model's context window and were left out.`] : [];
 
       // Only what the assembler really placed in the prompt counts as used.
       const usedMemories: UsedMemory[] = report.memoryIdsIncluded.flatMap((id) => {
@@ -478,11 +586,14 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
       });
       yield {
         type: 'context',
-        notes: [...prepared.notes, ...report.notes, ...(turnMemory?.notes ?? [])],
+        notes: [...prepared.notes, ...report.notes, ...(turnMemory?.notes ?? []), ...(turnDocuments?.notes ?? []), ...evidenceNotes, ...imageNotes],
         promptTokens: report.totalTokens,
         contextWindow: prepared.contextWindow,
         ...(usedMemories.length > 0 || report.recalledMessageIds.length > 0
           ? { memory: { used: usedMemories, recalledMessages: report.recalledMessageIds.length, ...(turnMemory?.project ? { project: turnMemory.project.name } : {}) } }
+          : {}),
+        ...(supplied.length > 0 || turnImages.length > 0
+          ? { documents: { supplied: supplied.length, ...(turnImages.length ? { images: { count: turnImages.length, seenByModel: seesImages } } : {}) } }
           : {}),
       };
 
@@ -501,7 +612,7 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
       };
 
       // ---- Stream the reply ----
-      const draft: StreamOutcome = yield* streamOnce(model, context.messages, callOptions, (text) => [{ type: 'delta', text }]);
+      const draft: StreamOutcome = yield* streamOnce(model, promptMessages, callOptions, (text) => [{ type: 'delta', text }]);
       let fullText = draft.text;
 
       // ---- Recovery: nothing arrived and the failure is one a smaller footprint can fix ----
@@ -565,8 +676,46 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
           tx.update(conversationsTable).set({ updatedAt: at }).where(eq(conversationsTable.id, conversationId)).run();
         });
         if (usedMemories.length > 0) deps.memory?.recordUse(messageId, usedMemories);
+        if (supplied.length > 0) {
+          try {
+            deps.documents?.record(messageId, supplied, citedMarkers);
+          } catch (err) {
+            console.warn('[chat] could not store the sources of a reply:', err instanceof Error ? err.message : err);
+          }
+        }
         return messageId;
       };
+
+      /**
+       * Checks the reply's citation markers against what was supplied. A
+       * marker that matches nothing is removed from the stored text, and the
+       * client is told to replace what it showed.
+       */
+      let citedMarkers: number[] = [];
+      function* settleCitations(): Generator<ChatStreamEvent> {
+        if (!supplied.length && !/\[S\d{1,3}\]/.test(fullText)) return;
+        const check = checkCitations(fullText, supplied.map((source) => source.n));
+        citedMarkers = check.cited;
+        if (check.invented.length && check.text.trim()) {
+          fullText = check.text;
+          yield { type: 'revision' };
+          yield { type: 'delta', text: fullText };
+        }
+        yield {
+          type: 'sources',
+          removedMarkers: check.invented,
+          sources: supplied.map((source) => ({
+            n: source.n,
+            kind: source.kind,
+            title: source.title,
+            where: source.locator ? describeLocator(source.locator) : '',
+            snippet: source.snippet.slice(0, 1200),
+            cited: check.cited.includes(source.n),
+            ...(source.documentId ? { documentId: source.documentId } : {}),
+            ...(source.url ? { url: source.url } : {}),
+          })),
+        };
+      }
 
       /** A finished turn is handed to the background extractor (which decides whether this conversation may be learned from). */
       const handOffExtraction = () => deps.memory?.afterTurn({ conversationId, hostedReply: !model.local && !params.localOnly });
@@ -588,6 +737,7 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
       };
 
       if (draft.abortReason === 'client') {
+        if (fullText) yield* settleCitations();
         const partialMessageId = fullText ? persist('partial') : undefined;
         yield { type: 'stopped', ...(partialMessageId ? { partialMessageId } : {}) };
         return;
@@ -600,6 +750,7 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
         } else {
           deps.recordFailure?.(model, draft.failure);
         }
+        if (fullText) yield* settleCitations();
         const partialMessageId = fullText ? persist('error') : undefined;
         let message: string;
         if (draft.abortReason === 'stall') {
@@ -641,6 +792,7 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
 
       if (!draft.sawTerminalChunk) {
         // The connection closed without the provider's end-of-reply marker.
+        yield* settleCitations();
         const messageId = persist('partial');
         handOffSummarization();
         handOffExtraction();
@@ -671,7 +823,7 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
         } else {
           yield { type: 'status', message: 'Checking the draft for errors…' };
           const reviewMessages: Message[] = [
-            ...context.messages,
+            ...promptMessages,
             { role: 'assistant', content: fullText },
             { role: 'user', content: REVIEW_INSTRUCTION },
           ];
@@ -708,6 +860,7 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
         }
       }
 
+      yield* settleCitations();
       const messageId = persist(truncated ? 'partial' : null);
       handOffSummarization();
       handOffExtraction();

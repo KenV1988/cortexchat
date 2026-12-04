@@ -1,4 +1,4 @@
-import { hostnameOf, isLoopbackHost, SESSION_COOKIE, type SecurityConfig } from './config';
+import { hostnameOf, isLoopbackHost, isUploadPath, SESSION_COOKIE, type SecurityConfig } from './config';
 import { verifySessionToken } from './session';
 
 /**
@@ -92,16 +92,24 @@ export async function evaluateRequest(request: PolicyRequest, config: SecurityCo
 
     // Bodies must be JSON. Besides keeping parsing strict, this is a second
     // CSRF barrier: a cross-site page cannot send application/json without a
-    // CORS preflight, and this app never answers one.
+    // CORS preflight, and this app never answers one. The one exception is a
+    // file upload, which is raw bytes on the upload paths only — also a
+    // content type that needs a preflight.
     const hasBody = Number(request.headers.get('content-length') ?? '0') > 0 || request.headers.get('transfer-encoding') !== null;
     if (hasBody) {
       const contentType = (request.headers.get('content-type') ?? '').toLowerCase();
-      if (!/^application\/json\s*(;|$)/.test(contentType)) {
+      const upload = method === 'POST' && isUploadPath(request.pathname);
+      if (upload) {
+        if (!/^application\/octet-stream\s*(;|$)/.test(contentType)) {
+          return deny(415, 'Files must be uploaded as application/octet-stream.');
+        }
+      } else if (!/^application\/json\s*(;|$)/.test(contentType)) {
         return deny(415, 'Request bodies must be sent as application/json.');
       }
+      const limit = upload ? config.maxUploadBytes : config.maxBodyBytes;
       const length = Number(request.headers.get('content-length') ?? '0');
-      if (Number.isFinite(length) && length > config.maxBodyBytes) {
-        return deny(413, `Request body is larger than the ${config.maxBodyBytes}-byte limit.`);
+      if (Number.isFinite(length) && length > limit) {
+        return deny(413, `Request body is larger than the ${limit}-byte limit.`);
       }
     }
   } else if (isApi && fetchSite === 'cross-site') {

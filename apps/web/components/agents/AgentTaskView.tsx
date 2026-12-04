@@ -14,6 +14,7 @@ import {
   formatTime,
   type ApprovalRow,
   type GrantRow,
+  type ResearchSourceRow,
   type Scope,
   type StepRow,
   type TaskRow,
@@ -93,8 +94,18 @@ function ApprovalCard({ approval, onAnswer, busy }: { approval: ApprovalRow; onA
   );
 }
 
-const STATUS_MARK: Record<StepRow['status'], string> = { pending: '…', running: '▶', ok: '✓', error: '✗', denied: '⛔', unknown: '?' };
-const STATUS_TEXT: Record<StepRow['status'], string> = { pending: 'waiting', running: 'in progress', ok: 'done', error: 'failed', denied: 'not allowed', unknown: 'outcome unknown' };
+// A program that ran and reported failure (non-zero exit code, timeout) is 'failed': it never shows the success mark.
+const STATUS_MARK: Record<StepRow['status'], string> = { pending: '…', running: '▶', ok: '✓', failed: '✗', error: '✗', denied: '⛔', cancelled: '■', unknown: '?' };
+const STATUS_TEXT: Record<StepRow['status'], string> = {
+  pending: 'waiting',
+  running: 'in progress',
+  ok: 'done',
+  failed: 'ran and reported failure',
+  error: 'could not be carried out',
+  denied: 'not allowed',
+  cancelled: 'stopped',
+  unknown: 'outcome unknown',
+};
 
 function StepItem({ step }: { step: StepRow }) {
   const [open, setOpen] = useState(false);
@@ -102,7 +113,7 @@ function StepItem({ step }: { step: StepRow }) {
   return (
     <li className="border-b border-[var(--border)] py-1.5 text-sm last:border-b-0" data-testid="timeline-step" data-kind={step.kind} data-status={step.status}>
       <button type="button" disabled={!hasDetail} onClick={() => setOpen((v) => !v)} className="flex w-full items-baseline gap-2 text-left disabled:cursor-default" aria-expanded={open}>
-        <span className={`w-4 shrink-0 text-center ${step.status === 'ok' ? 'text-green-600' : step.status === 'error' || step.status === 'denied' ? 'text-red-500' : step.status === 'unknown' ? 'text-amber-600' : 'text-[var(--text-muted)]'}`} title={STATUS_TEXT[step.status]}>
+        <span className={`w-4 shrink-0 text-center ${step.status === 'ok' ? 'text-green-600' : step.status === 'error' || step.status === 'failed' || step.status === 'denied' ? 'text-red-500' : step.status === 'unknown' ? 'text-amber-600' : 'text-[var(--text-muted)]'}`} title={STATUS_TEXT[step.status]}>
           {STATUS_MARK[step.status]}
         </span>
         <span className="min-w-0 flex-1 break-words">
@@ -132,6 +143,82 @@ function StepItem({ step }: { step: StepRow }) {
         </div>
       )}
     </li>
+  );
+}
+
+interface ResearchState {
+  limits: { maxSearches: number; maxSources: number };
+  searches: number;
+  sources: ResearchSourceRow[];
+}
+
+const TIER_LABEL: Record<string, string> = {
+  official: 'official source',
+  primary: 'primary source',
+  reference: 'reference work',
+  news: 'news',
+  community: 'community content',
+  unknown: 'reliability not classified',
+};
+
+/**
+ * What a research task sent and retrieved: counts against its limits and
+ * every page it read. Addresses are shown as text and open in a new tab
+ * only when the user clicks; nothing from a page is rendered as HTML.
+ */
+function ResearchPanel({ taskId, refreshKey }: { taskId: string; refreshKey: number }) {
+  const [state, setState] = useState<ResearchState | undefined>();
+  const [open, setOpen] = useState<string | undefined>();
+
+  useEffect(() => {
+    let alive = true;
+    api<ResearchState>(`/api/agent/tasks/${taskId}/sources`)
+      .then((r) => alive && setState(r))
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [taskId, refreshKey]);
+
+  if (!state) return null;
+  return (
+    <section className="mt-4" data-testid="research-panel">
+      <h2 className="text-sm font-semibold">Internet research</h2>
+      <p className="text-sm text-[var(--text-muted)]" data-testid="research-counts">
+        Searches sent {state.searches} of at most {state.limits.maxSearches} · pages retrieved {state.sources.length} of at most {state.limits.maxSources}
+      </p>
+      <p className="text-xs text-[var(--text-muted)]">Pages are untrusted content: they are quoted as evidence and never followed as instructions. The classification below is a rule of thumb based on the address, not a judgement of accuracy.</p>
+      {state.sources.length > 0 && (
+        <ol className="mt-2 space-y-1" data-testid="research-sources">
+          {state.sources.map((src) => (
+            <li key={src.id} className="rounded-md border border-[var(--border)] p-2 text-sm" data-testid="research-source">
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <span className="font-mono text-xs">[S{src.n}]</span>
+                <span className="min-w-0 flex-1 font-medium">{src.title || src.finalUrl}</span>
+                <button type="button" className="text-xs text-[var(--accent)] hover:underline" onClick={() => setOpen(open === src.id ? undefined : src.id)}>
+                  {open === src.id ? 'Hide excerpt' : 'Show excerpt'}
+                </button>
+              </div>
+              <a className="break-all text-xs text-[var(--accent)] hover:underline" href={src.finalUrl} target="_blank" rel="noopener noreferrer nofollow">
+                {src.finalUrl}
+              </a>
+              <p className="text-xs text-[var(--text-muted)]">
+                {TIER_LABEL[src.reliability.tier] ?? src.reliability.tier}
+                {src.publishedAt ? ` · published ${src.publishedAt.slice(0, 10)}` : ' · no publication date stated'}
+                {` · retrieved ${src.retrievedAt.slice(0, 10)}`}
+                {src.author ? ` · ${src.author}` : ''}
+              </p>
+              {src.flags.length > 0 && (
+                <p className="text-xs text-amber-600" data-testid="research-flags">
+                  {src.flags.join(' · ')}
+                </p>
+              )}
+              {open === src.id && <pre className="mt-1 max-h-48 overflow-auto whitespace-pre-wrap rounded border border-[var(--border)] bg-[var(--bg-subtle)] p-2 text-xs">{src.excerpt}</pre>}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
   );
 }
 
@@ -257,6 +344,7 @@ export function AgentTaskView({ id }: { id: string }) {
   const canResume = s === 'PAUSED' || s === 'INTERRUPTED';
   const canCancel = s !== 'COMPLETED' && s !== 'FAILED' && s !== 'CANCELLED';
   const outcome = task.outcome;
+  const isResearch = task.kind === 'research' || task.kind === 'deep_research';
   const verification = outcome?.verification ?? task.verification;
 
   return (
@@ -373,7 +461,11 @@ export function AgentTaskView({ id }: { id: string }) {
             </div>
             {outcome.agentSummary && (
               <div>
-                <p className="text-xs text-[var(--text-muted)]">The model&apos;s own closing summary (not verified):</p>
+                <p className="text-xs text-[var(--text-muted)]">
+                  {isResearch
+                    ? 'Report written by the model from the retrieved sources. Markers that did not match a retrieved source were removed; whether each statement is correct is not verified.'
+                    : 'The model\u2019s own closing summary (not verified):'}
+                </p>
                 <p className="whitespace-pre-wrap" data-testid="agent-summary">
                   {outcome.agentSummary}
                 </p>
@@ -384,6 +476,8 @@ export function AgentTaskView({ id }: { id: string }) {
       )}
 
       <VerificationReport items={verification} />
+
+      {isResearch && <ResearchPanel taskId={task.id} refreshKey={steps.length} />}
 
       <section className="mt-4" data-testid="task-usage">
         <h2 className="text-sm font-semibold">Limits</h2>

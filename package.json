@@ -20,7 +20,8 @@
     "eval": "node packages/eval/dist/cli.js",
     "verify:runtime": "node scripts/verify-runtime.mjs",
     "bench:memory": "node packages/memory/dist/benchmark/cli.js",
-    "bench:agent": "node packages/agent/dist/benchmark/cli.js"
+    "bench:agent": "node packages/agent/dist/benchmark/cli.js",
+    "bench:artifacts": "node packages/artifacts/dist/benchmark/cli.js"
   },
   "devDependencies": {
     "@typescript-eslint/eslint-plugin": "^8.15.0",

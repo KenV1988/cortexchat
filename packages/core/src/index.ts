@@ -17,3 +17,5 @@ export * from './memoryCommands.js';
 export * from './requestIntent.js';
 export * from './statementKind.js';
 export { uw } from './unicodeWord.js';
+export * from './documentModel.js';
+export * from './imageGeneration.js';

@@ -44,7 +44,9 @@ export type QueryCategory =
   | 'indirect_project'
   | 'irregular_et'
   | 'agent_misinformation'
-  | 'standing_unconfirmed';
+  | 'standing_unconfirmed'
+  // Added in Phase 5.
+  | 'realistic_et';
 
 export interface BenchmarkQuery {
   category: QueryCategory;
@@ -140,6 +142,31 @@ const IRREGULAR_ET: Array<[string, string]> = [
   ['Mul on kaks last, Mari ja Jaan', 'Mis on minu laste nimed?'],
   ['Serverit parandab mees nimega Peeter Kask', 'Mis on selle mehe nimi, kes serveriga tegeleb?'],
   ['Raamatupidaja käsi on murtud ja ta on haiguslehel', 'Mis raamatupidaja käega juhtus?'],
+];
+
+/**
+ * Everyday Estonian, the way a person would actually ask: the question uses a
+ * different case, number or verb form than the memory does (õde/õe,
+ * käisin/käivad, autot/auto, lähen/minema). Written before the first run and
+ * not adjusted to what the retriever finds.
+ */
+const REALISTIC_ET: Array<[string, string]> = [
+  ['Minu õe nimi on Kadri ja ta elab Tartus', 'Mis mu õe nimi oli?'],
+  ['Eelmisel suvel käisin perega Saaremaal puhkamas', 'Kus ma eelmisel suvel puhkamas käisin?'],
+  ['Minu naine Liis töötab haiglas õena', 'Kus mu naine töötab?'],
+  ['Ostsin märtsis uue sülearvuti Lenovo ThinkPad', 'Millise sülearvuti ma ostsin?'],
+  ['Meie kass Miisu on kaheksa aastat vana', 'Kui vana meie kass on?'],
+  ['Raamatupidajale maksan iga kuu 250 eurot', 'Kui palju ma raamatupidajale maksan?'],
+  ['Laste kool asub Nõmmel Raudtee tänaval', 'Kus mu lapsed koolis käivad?'],
+  ['Autot hooldatakse Mustamäe töökojas iga kevad', 'Kus mu autot hooldatakse?'],
+  ['Kolisin 2024. aastal Tallinnast Pärnusse', 'Millal ma Pärnusse kolisin?'],
+  ['Sõber Marko laenas mulle 500 eurot', 'Kui palju Marko mulle laenas?'],
+  ['Poeg Karl õpib Tartu Ülikoolis arstiks', 'Mida mu poeg ülikoolis õpib?'],
+  ['Koer Muki sööb ainult teraviljavaba toitu', 'Mida meie koer sööb?'],
+  ['Arsti juurde lähen järgmisel teisipäeval kell kümme', 'Millal ma arsti juurde pean minema?'],
+  ['Ema sünnipäev on 14. mail', 'Millal on ema sünnipäev?'],
+  ['Ettevõtte arveldusarve on LHV pangas', 'Mis pangas on ettevõtte arveldusarve?'],
+  ['Suvila võtmed on naabrimehe Antsu käes', 'Kelle käes suvila võtmed on?'],
 ];
 
 const PROJECT_STEMS = [
@@ -314,6 +341,12 @@ export function buildDataset(deps: { db: Db; store: SqliteMemoryStore; ingestor:
   for (const [content, question] of IRREGULAR_ET) {
     const id = ingest({ kind: 'fact', layer: 'personal', content });
     queries.push({ category: 'irregular_et', text: question, expected: [id], forbidden: [] });
+  }
+
+  // ---- Phase 5: everyday Estonian questions ----
+  for (const [content, question] of REALISTIC_ET) {
+    const id = ingest({ kind: 'fact', layer: 'personal', content });
+    queries.push({ category: 'realistic_et', text: question, expected: [id], forbidden: [] });
   }
 
   // ---- Preferences, one of them changed ----

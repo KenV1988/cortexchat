@@ -8,7 +8,9 @@ import { agentRecovery, getAgentStore, getMcpManager, getToolRegistry, isTaskAct
 import { getDb } from './db';
 import { PublicError } from './http';
 import { getProjectStore } from './memory';
+import { getDocumentStore } from './knowledge';
 import { isLocalOnly } from './privacy';
+import { RESEARCH_LIMITS, getSearchProvider } from './research';
 
 /** Shapes and rules shared by the agent API routes. Kept out of the route files so it can be tested without Next. */
 
@@ -32,6 +34,14 @@ export const createTaskSchema = z
     temporary: z.boolean().optional(),
     allowCloud: z.boolean().optional(),
     budget: budgetSchema.optional(),
+    /** 'agent' (default), or a research run: a bounded search-read-write pipeline. */
+    kind: z.enum(['agent', 'research', 'deep_research']).optional(),
+    /** Internet search and page retrieval are allowed for this task. Off unless the user switched it on. */
+    internet: z.boolean().optional(),
+    /** Knowledge collections the task may search. */
+    collectionIds: z.array(z.string().min(1).max(100)).max(20).optional(),
+    maxSearches: z.number().int().min(1).max(RESEARCH_LIMITS.ceiling.maxSearches).optional(),
+    maxSources: z.number().int().min(1).max(RESEARCH_LIMITS.ceiling.maxSources).optional(),
   })
   .strict();
 
@@ -84,10 +94,31 @@ export function createTask(input: CreateTaskInput): AgentTask {
 
   if (input.allowCloud && isLocalOnly()) throw new PublicError('Local-only mode is on: an agent task cannot use a hosted model.', 409);
 
+  const kind = input.kind ?? 'agent';
+  const research = kind !== 'agent';
+  // Internet access is the user's choice per task, and it does not exist in local-only / offline mode.
+  if (input.internet && isLocalOnly()) throw new PublicError('Local-only / offline mode is on: internet access is switched off.', 409);
+  if (research && !input.internet) throw new PublicError('Internet research needs internet access to be switched on for the task.', 400);
+  if (research && !getSearchProvider()) {
+    throw new PublicError('No search service is configured. Set CORTEXCHAT_SEARXNG_URL (your own SearXNG) or BRAVE_SEARCH_API_KEY in .env, then restart.', 409);
+  }
+  const collectionIds = [...new Set(input.collectionIds ?? [])];
+  for (const id of collectionIds) if (!getDocumentStore().getCollection(id)) throw new PublicError('collection not found', 404);
+  // A project's own collections are the task's by default, as in chat.
+  if (projectId) for (const c of getDocumentStore().listCollections({ projectId })) if (!collectionIds.includes(c.id)) collectionIds.push(c.id);
+  const researchProfile = research ? getProfile('research') : profile;
+
   const task = store.createTask({
+    kind,
+    options: {
+      ...(input.internet ? { internet: true } : {}),
+      ...(collectionIds.length ? { collectionIds } : {}),
+      ...(input.maxSearches ? { maxSearches: input.maxSearches } : {}),
+      ...(input.maxSources ? { maxSources: input.maxSources } : {}),
+    },
     objective: input.objective,
-    profile: profile.id,
-    budget: clampBudget(profile.budget, Object.fromEntries(Object.entries(input.budget ?? {}).filter(([, v]) => v !== undefined))),
+    profile: researchProfile.id,
+    budget: clampBudget(researchProfile.budget, Object.fromEntries(Object.entries(input.budget ?? {}).filter(([, v]) => v !== undefined))),
     temporary,
     allowCloud: input.allowCloud ?? false,
     ...(input.conversationId ? { conversationId: input.conversationId } : {}),

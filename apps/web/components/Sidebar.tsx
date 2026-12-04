@@ -58,6 +58,12 @@ export function Sidebar() {
         <Link href="/agents" className={`rounded-md border border-[var(--border)] px-1 py-1.5 hover:bg-[var(--bg)] ${pathname.startsWith('/agents') ? 'bg-[var(--bg)] font-medium' : ''}`} title="Tasks that work in steps with tools, inside folders you approved">
           Agents
         </Link>
+        <Link href="/knowledge" className={`rounded-md border border-[var(--border)] px-1 py-1.5 hover:bg-[var(--bg)] ${pathname.startsWith('/knowledge') ? 'bg-[var(--bg)] font-medium' : ''}`} title="Document collections the assistant can read and cite">
+          Knowledge
+        </Link>
+        <Link href="/files" className={`rounded-md border border-[var(--border)] px-1 py-1.5 hover:bg-[var(--bg)] ${pathname.startsWith('/files') ? 'bg-[var(--bg)] font-medium' : ''}`} title="Files the assistant generated">
+          Files
+        </Link>
         <Link href="/?temporary=1" className="rounded-md border border-[var(--border)] px-1 py-1.5 hover:bg-[var(--bg)]" title="A chat that uses no memory, remembers nothing and is deleted afterwards">
           Temporary
         </Link>

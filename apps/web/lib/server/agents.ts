@@ -4,10 +4,12 @@ import { analyzeRecallIntent, type Message, type ModelInfo, type ToolCall } from
 import {
   AgentRunner,
   AgentStore,
+  ExecutionRouter,
   McpManager,
   PAUSE_REASON,
   answerApproval,
   createBuiltinRegistry,
+  getProfile,
   type AgentProfile,
   type AgentTask,
   type McpServerRecord,
@@ -19,13 +21,15 @@ import {
 } from '@cortexchat/agent';
 import { estimateMessagesTokens } from '@cortexchat/core';
 import { renderMemoryLine } from '@cortexchat/memory';
+import { registerApplicationTools } from './appTools';
 import { getDb } from './db';
 import { getMemoryIngestor, getMemoryRetriever, getMemoryStore, getProjectStore } from './memory';
 import { taskMemoryState } from './memoryTurn';
 import { isLocalOnly } from './privacy';
 import { processState } from './processState';
 import { getProviderFor } from './providers';
-import { getHardware, getLimits, getRegistry, getScheduler, getSettings, prepareCall, recordModelFailure } from './runtime';
+import { checkOutbound, forgetPrivate, notePrivate, runResearch } from './research';
+import { getHardware, getLimits, getRegistry, getScheduler, getSettings, onPrivacyChange, prepareCall, recordModelFailure } from './runtime';
 
 /**
  * Wires the agent package into the application: which model a task runs on,
@@ -51,6 +55,9 @@ interface AgentState {
   ready: string[];
   recovery?: { interrupted: string[]; unknownCalls: number };
   mcpStarted: boolean;
+  exec?: ExecutionRouter;
+  /** Local-only as last seen, to notice the moment it is switched on. */
+  wasOffline?: boolean;
 }
 
 const state = processState<AgentState>('agents', () => ({ controllers: new Map(), ready: [], mcpStarted: false }));
@@ -71,7 +78,21 @@ export function agentRecovery(): { interrupted: string[]; unknownCalls: number }
 }
 
 export function getToolRegistry(): ToolRegistry {
-  return (state.registry ??= createBuiltinRegistry());
+  if (!state.registry) {
+    state.registry = createBuiltinRegistry();
+    // Internet, knowledge, data and file-generation tools of the application itself.
+    registerApplicationTools(state.registry);
+  }
+  return state.registry;
+}
+
+/**
+ * How programs are started for agent tasks. Probed once at start: whether
+ * this computer can start a program with its network cut off decides what
+ * offline mode allows (see `decide` in packages/agent).
+ */
+export function getExecutionRouter(): ExecutionRouter {
+  return (state.exec ??= new ExecutionRouter());
 }
 
 export function getMcpManager(): McpManager {
@@ -108,7 +129,7 @@ export async function pickAgentModel(task: Pick<AgentTask, 'allowCloud'>, profil
   return best(usable.filter((e) => e.hosted));
 }
 
-async function resolveModel(task: AgentTask, profile: AgentProfile): Promise<ResolvedModel | undefined> {
+export async function resolveModel(task: AgentTask, profile: AgentProfile): Promise<ResolvedModel | undefined> {
   const model = await pickAgentModel(task, profile);
   if (!model) return undefined;
   const adapter = getProviderFor(model);
@@ -255,6 +276,10 @@ export function getAgentRunner(): AgentRunner {
     registry: getToolRegistry(),
     resolveModel,
     offline: () => isLocalOnly(),
+    exec: getExecutionRouter(),
+    // Text about to leave the computer is checked against what the task read from private data.
+    outbound: (task, text) => checkOutbound(task, text),
+    notePrivate: (task, toolId, text) => notePrivate(task, toolId, text),
     memoryContext,
     projectInstructions,
     onCompleted: rememberOutcome,
@@ -274,11 +299,17 @@ export function pumpAgents(): void {
     const taskId = id;
     const controller = new AbortController();
     state.controllers.set(taskId, controller);
-    void getAgentRunner()
-      .run(taskId, controller.signal)
+    const task = store.getTask(taskId);
+    const run =
+      task && task.kind !== 'agent'
+        ? runResearch({ store, registry: getToolRegistry(), exec: getExecutionRouter(), resolveModel: (t) => resolveModel(t, getProfile(t.profile)), offline: () => isLocalOnly() }, taskId, controller.signal)
+        : getAgentRunner().run(taskId, controller.signal);
+    void run
       .catch((error) => console.error('[agents] task failed outside the runner:', error instanceof Error ? error.message : error))
       .finally(() => {
         state.controllers.delete(taskId);
+        const after = store.getTask(taskId);
+        if (!after || after.state === 'COMPLETED' || after.state === 'FAILED' || after.state === 'CANCELLED') forgetPrivate(taskId);
         pumpAgents();
       });
   }
@@ -369,7 +400,15 @@ export async function connectMcpServer(server: McpServerRecord): Promise<McpServ
     return server;
   }
   try {
-    const discovered = await getMcpManager().connect({ id: server.id, name: server.name, command: server.command, args: server.args });
+    // In offline mode a server is started only where its network can be cut off; otherwise it is not started at all.
+    const offline = isLocalOnly();
+    const exec = getExecutionRouter();
+    await exec.probe();
+    if (offline && !exec.networkIsolationAvailable) {
+      await getMcpManager().disconnect(server.id);
+      return store.updateMcpServer(server.id, { lastError: `not started: offline mode is on and this computer cannot start a program without network access (${exec.unavailableReason})` }) ?? server;
+    }
+    const discovered = await getMcpManager().connect({ id: server.id, name: server.name, command: server.command, args: server.args }, offline ? { isolate: (program, args) => exec.isolated.wrap(program, args) } : {});
     return store.updateMcpServer(server.id, { discovered, lastError: null }) ?? server;
   } catch (error) {
     return store.updateMcpServer(server.id, { lastError: error instanceof Error ? error.message : String(error) }) ?? server;
@@ -383,8 +422,28 @@ export async function startApprovedMcpServers(): Promise<void> {
   for (const server of getAgentStore().listMcpServers()) if (server.approved && server.enabled) await connectMcpServer(server);
 }
 
+/**
+ * Called when local-only / offline mode changes. Switching it on stops
+ * every MCP server that was started with network access; they are started
+ * again (isolated where possible) on the next connect.
+ */
+export async function applyOfflineToMcp(): Promise<void> {
+  const offline = isLocalOnly();
+  if (offline === state.wasOffline) return;
+  state.wasOffline = offline;
+  const manager = getMcpManager();
+  if (offline) await manager.disconnectUnisolated();
+  for (const server of getAgentStore().listMcpServers()) if (server.approved && server.enabled) await connectMcpServer(server);
+}
+
 export function startAgents(): void {
   getAgentStore();
+  getToolRegistry();
+  state.wasOffline = isLocalOnly();
+  void getExecutionRouter()
+    .probe()
+    .catch((error) => console.error('[agents] could not probe process isolation:', error instanceof Error ? error.message : error));
+  onPrivacyChange(() => void applyOfflineToMcp().catch((error) => console.error('[agents] could not apply offline mode to MCP servers:', error instanceof Error ? error.message : error)));
   void startApprovedMcpServers().catch((error) => console.error('[agents] could not start MCP servers:', error instanceof Error ? error.message : error));
   // Tasks that were queued and never started may begin; interrupted tasks wait for the user.
   pumpAgents();

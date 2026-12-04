@@ -1,8 +1,9 @@
 import { eq, inArray, sql } from 'drizzle-orm';
-import { conversations, listConversationMessages, messageMemories } from '@cortexchat/db';
+import { conversations, listConversationMessages, messageMemories, messageSources } from '@cortexchat/db';
 import { notFound } from 'next/navigation';
 import { ChatWindow } from '../../../components/ChatWindow';
 import { getDb } from '../../../lib/server/db';
+import { getDocumentStore } from '../../../lib/server/knowledge';
 import type { ClientMessage } from '../../../lib/client/types';
 
 interface Props {
@@ -30,6 +31,19 @@ export default async function ConversationPage({ params }: Props) {
     for (const c of counts) used.set(c.messageId, c.n);
   }
 
+  // How many numbered sources each reply was given, and the files sent with each message.
+  const sourced = new Map<string, number>();
+  for (let i = 0; i < replyIds.length; i += 400) {
+    const counts = db
+      .select({ messageId: messageSources.messageId, n: sql<number>`count(*)` })
+      .from(messageSources)
+      .where(inArray(messageSources.messageId, replyIds.slice(i, i + 400)))
+      .groupBy(messageSources.messageId)
+      .all();
+    for (const c of counts) sourced.set(c.messageId, c.n);
+  }
+  const attached = getDocumentStore().messageAttachments(rows.filter((r) => r.role === 'user').map((r) => r.id));
+
   const initialMessages: ClientMessage[] = rows.map((r) => ({
     id: r.id,
     role: r.role as ClientMessage['role'],
@@ -41,6 +55,8 @@ export default async function ConversationPage({ params }: Props) {
     ...(r.escalated !== null ? { escalated: r.escalated } : {}),
     ...(r.status === 'partial' || r.status === 'error' ? { status: r.status } : {}),
     ...(used.get(r.id) ? { memoryCount: used.get(r.id)! } : {}),
+    ...(sourced.get(r.id) ? { sourceCount: sourced.get(r.id)! } : {}),
+    ...(attached.get(r.id)?.length ? { attachments: attached.get(r.id)!.map((d) => ({ id: d.id, filename: d.filename, kind: d.kind, status: d.status, sizeBytes: d.sizeBytes })) } : {}),
   }));
 
   const memoryMode = conversation.memoryMode === 'normal' || conversation.memoryMode === 'read_only' || conversation.memoryMode === 'disabled' ? conversation.memoryMode : null;

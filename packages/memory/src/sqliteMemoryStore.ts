@@ -5,6 +5,8 @@ import {
   MEMORY_STOPWORDS,
   normalizeForHash,
   significantStems,
+  significantStemVariants,
+  stemSearchVariants,
   stemJaccard,
   tokenizeWords,
   type MemoryConfirmation,
@@ -692,7 +694,8 @@ export class SqliteMemoryStore implements MemoryStore {
 
   /** Whether the user asked for this information (or something that says the same) to be forgotten. */
   isSuppressed(text: string): boolean {
-    const hashes = new Set(significantStems(text).map(wordHash));
+    // Both the current stems and the ending-rule stems: a signature stored before a word was added to the irregular-form table still matches.
+    const hashes = new Set(significantStemVariants(text).map(wordHash));
     if (hashes.size === 0) return false;
     const rows = this.db.select({ signature: memorySuppressions.signature }).from(memorySuppressions).where(eq(memorySuppressions.ownerId, this.ownerId)).all();
     for (const row of rows) {
@@ -1085,13 +1088,17 @@ export class SqliteMemoryStore implements MemoryStore {
    * forms find each other; `phrases` are matched exactly (identifiers).
    * Returns ids best first with the engine's relevance score (higher is better).
    */
-  ftsSearch(text: string, limit: number, phrases: string[][] = [], extraStems: string[] = []): Array<{ id: string; score: number }> {
-    const match = buildFtsQuery([...new Set([...significantStems(text), ...extraStems])], phrases);
+  ftsSearch(text: string, limit: number, phrases: string[][] = [], extraStems: string[] = [], projectId?: string): Array<{ id: string; score: number }> {
+    const stems = [...new Set([...significantStems(text), ...extraStems])];
+    // Forms the prefix search cannot reach ("tuba" stored as "toas", "linna" stored as "linn") are searched as exact words.
+    const variants = stems.flatMap((s) => stemSearchVariants(s)).map((v) => [v]);
+    const match = buildFtsQuery(stems, [...phrases, ...variants]);
     if (!match) return [];
-    return this.ftsMatch(match, limit);
+    return this.ftsMatch(match, limit, projectId);
   }
 
-  ftsMatch(match: string, limit: number): Array<{ id: string; score: number }> {
+  /** `projectId` limits the search to one project's memories, so its best matches are found however many other projects use the same words. */
+  ftsMatch(match: string, limit: number, projectId?: string): Array<{ id: string; score: number }> {
     try {
       const rows = this.sqlite
         .prepare(
@@ -1099,11 +1106,11 @@ export class SqliteMemoryStore implements MemoryStore {
              FROM memory_fts
              JOIN memory_fts_map m ON m.id = memory_fts.rowid
              JOIN memory_items i ON i.id = m.memory_id
-            WHERE memory_fts MATCH ? AND i.owner_id = ?
+            WHERE memory_fts MATCH ? AND i.owner_id = ?${projectId ? ' AND i.project_id = ?' : ''}
             ORDER BY bm25(memory_fts, 1.0, 2.0)
             LIMIT ?`,
         )
-        .all(match, this.ownerId, limit) as Array<{ id: string; score: number }>;
+        .all(...(projectId ? [match, this.ownerId, projectId, limit] : [match, this.ownerId, limit])) as Array<{ id: string; score: number }>;
       return rows;
     } catch {
       // A malformed MATCH expression must never break a chat turn.

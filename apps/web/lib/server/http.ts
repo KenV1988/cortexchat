@@ -90,6 +90,50 @@ export async function readJson<T>(req: Request, schema: ZodType<T>, maxBytes: nu
   return result.data;
 }
 
+/**
+ * Reads an uploaded file sent as raw bytes. The size limit is enforced
+ * while reading; the declared content type must be the one the admission
+ * policy allows for uploads. What the bytes really are is decided later,
+ * from their signature — never from this header or the file name.
+ */
+export async function readBytes(req: Request, maxBytes: number): Promise<Uint8Array> {
+  const contentType = (req.headers.get('content-type') ?? '').toLowerCase();
+  if (!/^application\/octet-stream\s*(;|$)/.test(contentType)) {
+    throw new PublicError('Files must be uploaded as application/octet-stream.', 415);
+  }
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  if (req.body) {
+    const reader = req.body.getReader();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new PublicError(`The file is larger than the ${Math.floor(maxBytes / (1024 * 1024))} MB limit.`, 413);
+      }
+      chunks.push(value);
+    }
+  }
+  if (total === 0) throw new PublicError('The file is empty.', 400);
+  return new Uint8Array(Buffer.concat(chunks));
+}
+
+/** Validates the query string of a request against a schema (all values arrive as strings). */
+export function readQuery<T>(req: Request, schema: ZodType<T>): T {
+  const params = Object.fromEntries(new URL(req.url).searchParams.entries());
+  const result = schema.safeParse(params);
+  if (!result.success) {
+    const issues = result.error.issues
+      .slice(0, 5)
+      .map((i) => `${i.path.join('.') || 'query'}: ${i.message}`)
+      .join('; ');
+    throw new PublicError(`Invalid request: ${issues}`, 400);
+  }
+  return result.data;
+}
+
 /** Wraps a route handler so every failure goes through `errorResponse`. */
 export function route<Args extends unknown[]>(context: string, handler: (...args: Args) => Promise<Response>) {
   return async (...args: Args): Promise<Response> => {

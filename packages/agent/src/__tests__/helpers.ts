@@ -1,3 +1,4 @@
+import { ExecutionRouter } from '../execution.js';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -41,8 +42,11 @@ export function workspaceOf(root: string, patch: Partial<Workspace> = {}): Works
   return { id: 'ws-1', name: 'test', rootPath: root, readOnly: false, allowedCommands: [], ...patch };
 }
 
+/** One router for the tests: probes the machine's isolation once. */
+export const testExec = new ExecutionRouter();
+
 export function ctxOf(workspace?: Workspace, patch: Partial<ToolContext> = {}): ToolContext {
-  return { taskId: 'task-1', ...(workspace ? { workspace } : {}), signal: new AbortController().signal, offline: false, platform: process.platform, ...patch };
+  return { taskId: 'task-1', ...(workspace ? { workspace } : {}), signal: new AbortController().signal, offline: false, platform: process.platform, exec: testExec, tainted: false, internet: false, ...patch } as ToolContext;
 }
 
 export function git(cwd: string, ...args: string[]): string {
@@ -89,7 +93,7 @@ export function harness(options: { files?: Record<string, string>; repo?: boolea
   const workspace = options.noWorkspace ? undefined : store.createWorkspace({ name: 'test', rootPath: dir.root });
   const model = scriptedModel(options.script ?? [], { ...(options.nativeTools !== undefined ? { nativeTools: options.nativeTools } : {}) });
   let offline = options.offline ?? false;
-  const runner = new AgentRunner({ store, registry, resolveModel: async () => model, offline: () => offline, ...options.deps });
+  const runner = new AgentRunner({ store, registry, resolveModel: async () => model, offline: () => offline, exec: testExec, ...options.deps } as RunnerDeps);
   const create = (objective: string, profile: keyof typeof PROFILES = 'coding', budget = PROFILES[profile].budget) => store.createTask({ objective, profile, budget, ...(workspace ? { workspaceId: workspace.id } : {}) });
   const run = (taskId: string, signal: AbortSignal = new AbortController().signal) => runner.run(taskId, signal);
   /** Answers every pending approval and continues, until the task stops asking. */

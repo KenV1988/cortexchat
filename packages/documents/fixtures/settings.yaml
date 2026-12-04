@@ -1,0 +1,5 @@
+service: nordwind-worker
+retries: 4
+queues:
+  - picking
+  - returns

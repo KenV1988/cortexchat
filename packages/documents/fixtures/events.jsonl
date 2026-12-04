@@ -1,0 +1,3 @@
+{"id": 1, "type": "login", "user": "mari"}
+{"id": 2, "type": "order", "user": "jaan"}
+{"id": 3, "type": "logout", "user": "mari"}

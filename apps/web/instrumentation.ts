@@ -14,6 +14,9 @@ export async function register(): Promise<void> {
       // Agent tasks that were running when the server last stopped are marked interrupted; nothing is resumed by itself.
       const { startAgents } = await import('./lib/server/agents');
       startAgents();
+      // Documents that were queued or half-processed when the server last stopped are processed again from the start.
+      const { startKnowledge } = await import('./lib/server/knowledge');
+      startKnowledge();
     } catch (error) {
       // Never block startup on background work; /api/health reports the cause.
       console.error('[startup] could not start background jobs:', error);

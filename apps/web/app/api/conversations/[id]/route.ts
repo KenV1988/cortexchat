@@ -1,9 +1,11 @@
-import { eq } from 'drizzle-orm';
+import { eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
-import { conversations, folders, listConversationMessages } from '@cortexchat/db';
+import { conversations, folders, listConversationMessages, messageSources } from '@cortexchat/db';
 import { getDb } from '../../../../lib/server/db';
 import { PublicError, readJson, route } from '../../../../lib/server/http';
 import { deleteConversationCompletely } from '../../../../lib/server/jobs';
+import { getArtifactStore, getDocumentStore } from '../../../../lib/server/knowledge';
+import { presentArtifact } from '../../../../lib/server/knowledgeApi';
 import { getProjectStore } from '../../../../lib/server/memory';
 
 export const runtime = 'nodejs';
@@ -20,7 +22,23 @@ export const GET = route('api/conversations/[id]', async (_req: Request, context
   const [conversation] = await db.select().from(conversations).where(eq(conversations.id, id));
   if (!conversation) throw new PublicError('not found', 404);
 
-  return Response.json({ conversation, messages: listConversationMessages(db, id) });
+  const rows = listConversationMessages(db, id);
+  // Files attached to each message, and how many numbered sources each reply was given.
+  const attached = getDocumentStore().messageAttachments(rows.filter((m) => m.role === 'user').map((m) => m.id));
+  const attachments: Record<string, Array<{ id: string; filename: string; kind: string; status: string; sizeBytes: number }>> = {};
+  for (const [messageId, docs] of attached) attachments[messageId] = docs.map((d) => ({ id: d.id, filename: d.filename, kind: d.kind, status: d.status, sizeBytes: d.sizeBytes }));
+  const sourceCounts: Record<string, number> = {};
+  if (rows.length) {
+    const counted = db
+      .select({ messageId: messageSources.messageId })
+      .from(messageSources)
+      .where(inArray(messageSources.messageId, rows.filter((m) => m.role === 'assistant').map((m) => m.id)))
+      .all();
+    for (const row of counted) sourceCounts[row.messageId] = (sourceCounts[row.messageId] ?? 0) + 1;
+  }
+  const artifacts = getArtifactStore().list({ conversationId: id, latestOnly: true, limit: 100 }).map(presentArtifact);
+
+  return Response.json({ conversation, messages: rows, attachments, sourceCounts, artifacts });
 });
 
 const patchSchema = z

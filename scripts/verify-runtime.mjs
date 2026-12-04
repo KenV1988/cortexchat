@@ -9,6 +9,8 @@
 //   node scripts/verify-runtime.mjs --model NAME    test one model (repeatable)
 //   node scripts/verify-runtime.mjs --all           test every installed chat model, one at a time
 //   node scripts/verify-runtime.mjs --app http://localhost:3000   also check a running cortexchat
+//   node scripts/verify-runtime.mjs --app URL --documents   adds one document round trip through the app:
+//                                                   store a small synthetic file, find it, ask about it, delete it
 //   node scripts/verify-runtime.mjs --out FILE      report path (default cortexchat-verify-report.json)
 //
 // It never downloads a model, never changes a setting, runs one model call
@@ -392,8 +394,107 @@ async function main() {
     } catch (error) {
       record(report.app.checks, 'app answers /api/health', 'fail', { error: `${String(error.message ?? error).slice(0, 200)} — is cortexchat running?` });
     }
+    await knowledgeStatus();
+    if (flag('--documents')) await documentCheck();
+    else record(report.app.checks, 'document round trip', 'skip', { note: 'add --documents to store, search, ask about and delete one small synthetic document' });
     if (flag('--agent')) await agentCheck();
     else record(report.app.checks, 'agent task with tools', 'skip', { note: 'add --agent to run one small read-only agent task in a temporary folder' });
+  }
+}
+
+/**
+ * What the app reports about documents, text recognition, internet research
+ * and program execution. Counts and capabilities only. Nothing here is a
+ * test of a model: it records what is available on this computer.
+ */
+async function knowledgeStatus() {
+  try {
+    const res = await fetch(`${appUrl}/api/system`, { signal: AbortSignal.timeout(60_000) });
+    if (!res.ok) return record(report.app.checks, 'documents and research status', 'fail', { error: `HTTP ${res.status}` });
+    const system = await res.json();
+    const k = system.knowledge;
+    const r = system.research;
+    const e = system.agents?.execution;
+    if (!k || !r) return record(report.app.checks, 'documents and research status', 'fail', { error: 'the app did not report its document engine (is it an older version?)' });
+    report.app.knowledge = {
+      counts: k.counts,
+      ocr: { available: k.ocr?.available === true, languages: k.ocr?.languages ?? [] },
+      parsing: { timeLimitMs: k.parseIsolation?.timeLimitMs, memoryLimitEnforced: k.parseIsolation?.memoryLimitEnforced === true },
+    };
+    report.app.research = { available: r.available === true, provider: r.provider?.id ?? null, reason: r.reason ?? null };
+    report.app.execution = e ? { networkIsolationAvailable: e.networkIsolationAvailable === true, backends: (e.backends ?? []).map((b) => b.backend) } : null;
+    record(report.app.checks, 'document engine answers', typeof k.counts?.documents === 'number' ? 'pass' : 'fail', { note: `${k.counts?.documents ?? '?'} documents, ${k.counts?.chunks ?? '?'} parts, ${k.counts?.embedded ?? 0} with vectors` });
+    record(report.app.checks, 'local text recognition (OCR)', k.ocr?.available ? 'pass' : 'skip', { note: k.ocr?.available ? `languages: ${(k.ocr.languages ?? []).join(', ')}` : `not available: ${k.ocr?.reason ?? 'unknown reason'}` });
+    record(report.app.checks, 'internet research', 'skip', { note: r.available ? `configured (${r.provider?.id}); not exercised by this script — no request is sent to the internet` : `off: ${r.reason}` });
+    record(report.app.checks, 'program isolation for offline mode', 'skip', { note: e?.networkIsolationAvailable ? 'the app reports it can cut a started program off from the network' : 'not available on this computer: in offline mode the app does not start programs at all' });
+  } catch (error) {
+    record(report.app.checks, 'documents and research status', 'fail', { error: String(error.message ?? error).slice(0, 200) });
+  }
+}
+
+/**
+ * One document through the running app: a small synthetic text file is
+ * stored in a temporary collection, read, found by search, asked about in
+ * a chat that is told to use that collection, and then everything is
+ * deleted again. With a real model the last step shows whether THAT model
+ * answered from the file and cited it; with the development mock it only
+ * shows that the pipeline carried the evidence. Only counts and yes/no
+ * facts go into the report.
+ */
+async function documentCheck() {
+  const name = 'document round trip';
+  const json = (path, body, method = 'POST') => fetch(`${appUrl}${path}`, { method, headers: body ? { 'content-type': 'application/json' } : {}, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
+  const code = `VR-${Math.floor(Date.now() / 1000) % 100000}-${Math.floor(Math.random() * 9000 + 1000)}`;
+  let collectionId;
+  let conversationId;
+  try {
+    const col = await json('/api/collections', { name: `verify-${Date.now()}` });
+    if (!col.ok) return record(report.app.checks, name, 'fail', { error: `a collection could not be created (HTTP ${col.status})` });
+    collectionId = (await col.json()).collection.id;
+    const text = `Synthetic verification note.\n\nThe maintenance window for the test pump station is on Thursdays from 02:00 to 04:30.\nThe reference code of this note is ${code}.\n`;
+    const up = await fetch(`${appUrl}/api/documents?${new URLSearchParams({ filename: 'verify-note.txt', collectionId })}`, { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: text, signal: AbortSignal.timeout(60_000) });
+    if (!up.ok) return record(report.app.checks, name, 'fail', { error: `the file was not accepted (HTTP ${up.status})` });
+    const documentId = (await up.json()).document.id;
+    const started = Date.now();
+    let doc;
+    for (;;) {
+      doc = (await (await json(`/api/documents/${documentId}`, undefined, 'GET')).json()).document;
+      if (!doc || !['queued', 'processing'].includes(doc.status) || Date.now() - started > 120_000) break;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    const ready = doc?.status === 'ready' && doc.chunkCount > 0;
+    const found = await (await json('/api/documents/search', { query: 'reference code of this note', collectionIds: [collectionId] })).json();
+    const searchable = (found.results ?? []).some((h) => String(h.text).includes(code));
+    const t0 = Date.now();
+    const chatRes = await json('/api/chat', { message: 'What is the reference code of the note? Answer with the code and cite the source.', collectionIds: [collectionId] });
+    conversationId = chatRes.headers.get('x-conversation-id');
+    const events = (await chatRes.text()).split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return {}; } });
+    let reply = '';
+    for (const e of events) {
+      if (e.type === 'revision') reply = '';
+      else if (e.type === 'delta') reply += e.text ?? '';
+      conversationId ??= e.conversationId;
+    }
+    const sources = events.find((e) => e.type === 'sources');
+    const supplied = (sources?.sources ?? []).some((s) => String(s.snippet).includes(code));
+    const cited = (sources?.sources ?? []).some((s) => s.cited);
+    const answered = reply.includes(code);
+    const removed = await json(`/api/collections/${collectionId}`, undefined, 'DELETE');
+    const gone = removed.ok && (await json(`/api/documents/${documentId}`, undefined, 'GET')).status === 404;
+    if (removed.ok) collectionId = undefined;
+    report.app.documents = { read: ready, searchable, suppliedToTheModel: supplied, replyHasTheCode: answered, replyCitesASource: cited, removedMarkers: (sources?.removedMarkers ?? []).length, deleted: gone, seconds: Math.round((Date.now() - t0) / 1000), model: events.find((e) => e.type === 'meta')?.routing?.model ?? null };
+    // The application's part must work with any model; what the model made of the evidence is recorded, not required.
+    record(report.app.checks, name, ready && searchable && supplied && gone ? 'pass' : 'fail', {
+      note: `read: ${ready ? 'yes' : 'no'}, found by search: ${searchable ? 'yes' : 'no'}, supplied to the model: ${supplied ? 'yes' : 'no'}, deleted afterwards: ${gone ? 'yes' : 'no'}`,
+    });
+    record(report.app.checks, 'model answers from the document and cites it', report.mock ? 'skip' : answered && cited ? 'pass' : 'fail', {
+      note: report.mock ? 'development mock: scripted text, not a model' : `code in the reply: ${answered ? 'yes' : 'no'}, cited a supplied source: ${cited ? 'yes' : 'no'}`,
+    });
+  } catch (error) {
+    record(report.app.checks, name, 'fail', { error: String(error.message ?? error).slice(0, 200) });
+  } finally {
+    if (collectionId) await json(`/api/collections/${collectionId}`, undefined, 'DELETE').catch(() => {});
+    if (conversationId) await json(`/api/conversations/${conversationId}`, undefined, 'DELETE').catch(() => {});
   }
 }
 
@@ -468,6 +569,13 @@ await main().catch((error) => {
 
 const testedAModel = report.models.some((m) => m.checks.some((c) => c.name === 'loads and answers' && c.status === 'pass'));
 report.summary.realRuntimeVerified = !report.mock && testedAModel && report.summary.failed === 0;
+// What this run is evidence of, in one place, so a report cannot be read as more than it is.
+report.evidence = {
+  runtime: report.mock ? 'development mock (scripted text, no model): not evidence about any model' : 'the Ollama on this computer',
+  operatingSystem: `${process.platform} only — other operating systems are not verified by this run`,
+  realModel: report.mock ? 'not verified' : testedAModel ? 'verified for the models listed under "models"' : 'not verified (no model was tested)',
+  internet: 'not exercised: this script sends nothing to the internet',
+};
 writeFileSync(outFile, JSON.stringify(report, null, 2) + '\n');
 
 console.log(`\n${report.summary.passed} passed, ${report.summary.failed} failed, ${report.summary.skipped} skipped`);

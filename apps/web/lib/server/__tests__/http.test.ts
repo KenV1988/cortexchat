@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { z } from 'zod';
-import { PublicError, errorResponse, readJson, route } from '../http';
+import { PublicError, errorResponse, readBytes, readJson, readQuery, route } from '../http';
 
 const schema = z.object({ message: z.string().min(1).max(50) }).strict();
 
@@ -53,6 +53,84 @@ describe('readJson', () => {
       duplex: 'half',
     });
     expect((await failure(readJson(streamed, schema, 1000))).status).toBe(413);
+  });
+});
+
+describe('readBytes', () => {
+  const upload = (body: BodyInit | null, contentType = 'application/octet-stream', extra: Record<string, unknown> = {}) =>
+    new Request('http://localhost:3000/api/documents', { method: 'POST', headers: { 'content-type': contentType }, body, ...extra });
+
+  it('returns exactly the bytes that were sent', async () => {
+    const bytes = new Uint8Array([0x25, 0x50, 0x44, 0x46, 0, 255, 10]);
+    expect(Array.from(await readBytes(upload(bytes), 100))).toEqual(Array.from(bytes));
+    expect((await readBytes(upload(new Uint8Array(100)), 100)).byteLength).toBe(100);
+  });
+
+  it('accepts only application/octet-stream', async () => {
+    expect((await failure(readBytes(upload('x', 'application/json'), 100))).status).toBe(415);
+    expect((await failure(readBytes(upload('x', 'multipart/form-data; boundary=a'), 100))).status).toBe(415);
+    expect((await readBytes(upload('x', 'application/octet-stream; charset=binary'), 100)).byteLength).toBe(1);
+  });
+
+  it('refuses an empty file', async () => {
+    expect((await failure(readBytes(upload(null), 100))).status).toBe(400);
+    expect((await failure(readBytes(upload(new Uint8Array(0)), 100))).status).toBe(400);
+  });
+
+  it('refuses a file over the limit', async () => {
+    expect((await failure(readBytes(upload(new Uint8Array(101)), 100))).status).toBe(413);
+  });
+
+  it('enforces the limit on the bytes actually read: a streamed body with no declared length is stopped', async () => {
+    let sent = 0;
+    const streamed = upload(
+      new ReadableStream({
+        pull(controller) {
+          sent += 1;
+          if (sent > 1000) controller.close();
+          else controller.enqueue(new Uint8Array(1024));
+        },
+      }),
+      'application/octet-stream',
+      { duplex: 'half' },
+    );
+    expect((await failure(readBytes(streamed, 4096))).status).toBe(413);
+    // Reading stopped soon after the limit instead of buffering the whole megabyte.
+    expect(sent).toBeLessThan(50);
+  });
+
+  it('a small declared length does not let a larger body through', async () => {
+    const lying = new Request('http://localhost:3000/api/documents', { method: 'POST', headers: { 'content-type': 'application/octet-stream' }, body: new Uint8Array(500) });
+    Object.defineProperty(lying.headers, 'get', { value: (name: string) => (name.toLowerCase() === 'content-length' ? '10' : name.toLowerCase() === 'content-type' ? 'application/octet-stream' : null) });
+    expect((await failure(readBytes(lying, 100))).status).toBe(413);
+  });
+});
+
+describe('readQuery', () => {
+  const query = z.object({ kind: z.enum(['original', 'text']).default('original'), count: z.coerce.number().int().min(1).max(50).optional() }).strict();
+  const get = (qs: string) => new Request(`http://localhost:3000/api/x${qs}`);
+
+  it('returns validated values with defaults', () => {
+    expect(readQuery(get(''), query)).toEqual({ kind: 'original' });
+    expect(readQuery(get('?kind=text&count=7'), query)).toEqual({ kind: 'text', count: 7 });
+  });
+
+  it('rejects wrong values and unknown parameters with a 400 that names the field', () => {
+    for (const qs of ['?kind=secret', '?count=0', '?count=abc', '?count=51', '?path=../../etc/passwd']) {
+      let caught: unknown;
+      try {
+        readQuery(get(qs), query);
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught, qs).toBeInstanceOf(PublicError);
+      expect((caught as PublicError).status).toBe(400);
+    }
+    try {
+      readQuery(get('?kind=secret'), query);
+    } catch (err) {
+      expect((err as PublicError).message).toMatch(/kind/);
+    }
   });
 });
 

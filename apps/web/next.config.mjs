@@ -40,6 +40,8 @@ const csp = [
   "frame-ancestors 'none'",
 ].join('; ');
 
+const NODE_LOADED = ['@cortexchat/documents', '@cortexchat/research', '@cortexchat/artifacts'];
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   eslint: { ignoreDuringBuilds: true },
@@ -50,10 +52,20 @@ const nextConfig = {
   // rather than apps/web's own package.json — bundling it breaks the
   // `bindings` package's runtime lookup of the compiled binary. Explicitly
   // externalizing it in the webpack config is the well-established fix.
-  serverExternalPackages: ['better-sqlite3'],
+  //
+  // The document, research and artifact packages are loaded by Node itself,
+  // not bundled: they start worker threads from their own files and use
+  // native or WebAssembly modules (sharp, canvas, the OCR engine, pdf.js).
+  // Like better-sqlite3 they are workspace-linked, so they are named as
+  // webpack externals explicitly; they are ES modules, hence `import`.
+  serverExternalPackages: ['better-sqlite3', ...NODE_LOADED],
   webpack: (config, { isServer }) => {
     if (isServer) {
-      config.externals = [...(config.externals ?? []), 'better-sqlite3'];
+      config.externals = [
+        ...(config.externals ?? []),
+        'better-sqlite3',
+        ({ request }, callback) => (NODE_LOADED.includes(request) ? callback(null, `import ${request}`) : callback()),
+      ];
     }
     return config;
   },

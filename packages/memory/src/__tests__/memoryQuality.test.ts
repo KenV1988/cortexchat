@@ -221,6 +221,20 @@ describe('indirect references', () => {
     }
   });
 
+  it('"our staging address" inside a project finds that project\'s own, however many other projects have one', () => {
+    // More projects with the same words than the store-wide candidate pool holds.
+    const made = Array.from({ length: 130 }, (_, i) => projects.create({ name: `Client${i}` }));
+    const own = made.map((p, i) => say(`The staging address of ${p.name} is https://staging-${i}.client${i}.example`, { projectId: p.id }));
+    for (const i of [0, 64, 129]) {
+      for (const text of ['What is our staging address?', 'Mis on meie staging-aadress?']) {
+        const result = recall(text, { projectId: made[i]!.id });
+        expect(result.memories.map((m) => m.record.id), `${text} in project ${i}`).toEqual([own[i]!.id]);
+      }
+    }
+    // Outside any project the same question names nothing: no project's address is picked out by the scoped search.
+    expect(recall('What is our staging address?').memories.every((m) => m.reasons.includes('keyword'))).toBe(true);
+  });
+
   it('asks instead of guessing when several projects fit equally', () => {
     projects.create({ name: 'Kenshop', urls: ['https://kenshop.example'] });
     projects.create({ name: 'Reisiblogi', urls: ['https://reisiblogi.example'] });
@@ -342,3 +356,43 @@ describe('maintenance', () => {
     expect(consolidateMemories({ db: t.db, store, graph, projects }, { now: clock, archiveUnusedAfterDays: 0 }).linksAdded).toBe(0);
   });
 });
+
+describe('Estonian word forms in retrieval (Phase 5)', () => {
+  it('finds a memory that holds an irregular form when the question holds the dictionary form, and the other way round', () => {
+    const rooms = say('Koosolekuid peetakse teise korruse toas');
+    const sister = say('Minu õde Kadri elab Tartus');
+    const trip = say('Eelmisel suvel käisin perega Saaremaal');
+    expect(recall('Milline tuba on koosolekute jaoks?').memories.map((m) => m.record.id)).toContain(rooms.id);
+    expect(recall('Kus mu õe kodu on, kas Tartus?').memories.map((m) => m.record.id)).toContain(sister.id);
+    expect(recall('Kus me perega suvel käime?').memories.map((m) => m.record.id)).toContain(trip.id);
+  });
+
+  it('finds the bare four-letter word when the question inflects it', () => {
+    const cat = say('Meie kass Miisu on kaheksa aastat vana');
+    const town = say('Kontor asub Viljandi linn keskuses');
+    expect(recall('Kui vana on meie kassi Miisu?').memories.map((m) => m.record.id)).toContain(cat.id);
+    expect(recall('Mis linnas kontor asub?').memories.map((m) => m.record.id)).toContain(town.id);
+  });
+
+  it('the same holds for English irregular verbs', () => {
+    const sent = say('The signed contract was sent to the notary on Monday');
+    expect(recall('When did we send the contract to the notary?').memories.map((m) => m.record.id)).toContain(sent.id);
+  });
+
+  it('does not bring a memory to a question that shares no word with it', () => {
+    say('Meie kass Miisu on kaheksa aastat vana');
+    say('Minu õde Kadri elab Tartus');
+    expect(recall('Kuidas keeta riisi?').memories).toEqual([]);
+    expect(recall('Mis on Eesti pealinn?').memories).toEqual([]);
+  });
+
+  it('a "forget this" still blocks a statement whose words are listed irregular forms, also when reworded', () => {
+    const memory = say('Mu naise sünnipäev on 3. juunil');
+    store.delete(memory.id, { suppress: true });
+    expect(store.isSuppressed('Mu naise sünnipäev on 3. juunil')).toBe(true);
+    expect(store.isSuppressed('Naise sünnipäev on juunil 3.')).toBe(true);
+    const again = ingestor.ingest({ kind: 'fact', content: 'Mu naise sünnipäev on 3. juunil', provenance: 'user_explicit', createdBy: 'extraction' }, POLICY);
+    expect(again.status).toBe('rejected');
+  });
+});
+

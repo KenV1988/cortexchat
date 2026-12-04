@@ -96,15 +96,41 @@ const IRREGULAR_ET_FORMS: Record<string, string[]> = {
   tegema: ['teeb', 'teen', 'teeme', 'teevad', 'tegi', 'tegin', 'tegid', 'tehtud', 'teha', 'teinud'],
   tulema: ['tuleb', 'tulen', 'tuleme', 'tulevad', 'tulin', 'tulid', 'tulnud', 'tulla'],
   nagema: ['naeb', 'naen', 'naeme', 'naevad', 'nagi', 'nagin', 'nainud', 'naha'],
+  // Added in Phase 5: more family and everyday nouns, and frequent verbs whose
+  // present and past forms do not begin with the -ma form.
+  naine: ['naise', 'naist', 'naised', 'naiste', 'naisele', 'naisega'],
+  inimene: ['inimese', 'inimest', 'inimesed', 'inimeste', 'inimesele', 'inimesega', 'inimesi'],
+  poiss: ['poisi', 'poissi', 'poisid', 'poiste', 'poisile', 'poisiga'],
+  suvi: ['suve', 'suvel', 'suvest', 'suved', 'suvede', 'suveks'],
+  talv: ['talve', 'talvel', 'talvest', 'talved', 'talveks'],
+  sugis: ['sugise', 'sugisel', 'sugisest', 'sugiseks'],
+  aasta: ['aastal', 'aastat', 'aastad', 'aastate', 'aastast', 'aastaks'],
+  kaima: ['kain', 'kaib', 'kaime', 'kaivad', 'kaisin', 'kais', 'kaisid', 'kainud', 'kaia', 'kaidud'],
+  elama: ['elan', 'elab', 'elame', 'elavad', 'elasin', 'elas', 'elasid', 'elanud', 'elada'],
+  tootama: ['tootan', 'tootab', 'tootame', 'tootavad', 'tootas', 'tootasin', 'tootanud', 'tootada'],
+  ostma: ['ostan', 'ostab', 'ostis', 'ostsin', 'ostnud', 'osta', 'ostetud'],
+  muuma: ['muun', 'muub', 'muusin', 'muudi', 'muua', 'muudud', 'muunud'],
+  maksma: ['maksan', 'maksab', 'maksis', 'maksin', 'maksnud', 'maksta', 'makstud'],
+  saatma: ['saadan', 'saadab', 'saatis', 'saatsin', 'saatnud', 'saata', 'saadetud', 'saadetakse'],
+  andma: ['annan', 'annab', 'andis', 'andsin', 'andnud', 'anda', 'antud'],
+  votma: ['votan', 'votab', 'vottis', 'votsin', 'votnud', 'votta', 'voetud'],
+  panema: ['panen', 'paneb', 'pani', 'panin', 'pannud', 'panna', 'pandud'],
+  utlema: ['utlen', 'utleb', 'utles', 'utlesin', 'oelda', 'oeldud', 'oelnud'],
+  sooma: ['soob', 'soi', 'soin', 'soonud', 'suua'],
+  jooma: ['joob', 'joi', 'joonud', 'juua'],
+  oppima: ['opin', 'opib', 'oppis', 'oppisin', 'oppinud', 'oppida', 'opitud'],
+  lugema: ['loen', 'loeb', 'luges', 'lugesin', 'lugenud', 'lugeda', 'loetud'],
+  kolima: ['kolin', 'kolib', 'kolis', 'kolisin', 'kolinud', 'kolida'],
+  puhkama: ['puhkan', 'puhkab', 'puhkas', 'puhkasin', 'puhkanud', 'puhata'],
 };
 for (const [lemma, forms] of Object.entries(IRREGULAR_ET_FORMS)) for (const form of forms) IRREGULAR[form] ??= lemma;
 // "poega" is both "son" (partitive) and a rare form of "shop"; the family word wins.
 IRREGULAR.poega = 'poeg';
 delete IRREGULAR.naha; // also "of the skin / leather"
 
-export function stem(word: string): string {
+/** The stem by the ending rules alone, without the irregular-form tables. */
+export function regularStem(word: string): string {
   let w = foldText(word);
-  w = IRREGULAR[w] ?? w;
   if (w.length <= MIN_STEM || /\d/.test(w)) return w;
   for (const suffix of SUFFIXES) {
     // A one-letter ending is only trusted on a longer word ("world" keeps its d).
@@ -118,6 +144,55 @@ export function stem(word: string): string {
   return w;
 }
 
+export function stem(word: string): string {
+  const w = foldText(word);
+  return regularStem(IRREGULAR[w] ?? w);
+}
+
+/** Every listed form (and the dictionary form) by the stem they share. */
+const FORMS_BY_STEM: Map<string, string[]> = (() => {
+  const map = new Map<string, Set<string>>();
+  for (const [form, base] of Object.entries(IRREGULAR)) {
+    const key = regularStem(base);
+    const set = map.get(key) ?? new Set<string>([base]);
+    set.add(form);
+    map.set(key, set);
+  }
+  return new Map([...map].map(([key, set]) => [key, [...set]]));
+})();
+
+/**
+ * Other spellings under which a stemmed query word may be stored, for an
+ * exact-word search beside the prefix search: the listed irregular forms
+ * of the word ("tuba" → toas, toast, tuppa…; "send" → sent), and for a
+ * five-letter stem ending in a vowel the same word without it ("kassi" →
+ * kass, "linna" → linn), which the prefix search cannot reach. Limited to
+ * the tables in this file; not a morphological analyser.
+ */
+export function stemSearchVariants(stemmed: string): string[] {
+  const out = new Set<string>(FORMS_BY_STEM.get(stemmed) ?? []);
+  if (stemmed.length === MIN_STEM + 1 && /[aeiu]$/.test(stemmed) && !/\d/.test(stemmed)) out.add(stemmed.slice(0, -1));
+  out.delete(stemmed);
+  return [...out];
+}
+
+const VERBAL_NOUN = /^(.{3,}[aeiu])(?:mine|mise|mist|misel|misest|miseks|misega|mised|miste)$/;
+
+/**
+ * The verb stem of an Estonian verbal noun, for a prefix search:
+ * "tagastamine", "tagastamise" → "tagast", which also begins "tagastada",
+ * "tagastab" and "tagastus". The ending rules alone leave "tagastamin",
+ * which begins none of them. Only this one, very regular, ending is
+ * handled, and stored stems are not changed by it; undefined for every
+ * other word.
+ */
+export function verbalNounStem(word: string): string | undefined {
+  const match = foldText(word).match(VERBAL_NOUN);
+  if (!match) return undefined;
+  const base = match[1]!;
+  return base.length > MIN_STEM + 1 ? base.slice(0, -1) : base;
+}
+
 /** Two stems name the same word when one is a prefix of the other (both may come from inflected forms). */
 function sameStem(a: string, b: string): boolean {
   if (a === b) return true;
@@ -125,11 +200,30 @@ function sameStem(a: string, b: string): boolean {
   return a.startsWith(b) || b.startsWith(a);
 }
 
+/**
+ * `significantStems` plus, for every word the irregular tables change, its
+ * stem by the ending rules alone. Used where stems were stored earlier
+ * (the "forget this" signatures): a table that grew must not stop an
+ * older signature from matching.
+ */
+export function significantStemVariants(text: string): string[] {
+  const seen = new Set<string>();
+  for (const word of tokenizeWords(text)) {
+    // Very short words carry no signal, except a listed irregular form ("õe" is "õde").
+    if (word.length < 3 && !/\d/.test(word) && !(word in IRREGULAR)) continue;
+    if (MEMORY_STOPWORDS.has(word)) continue;
+    seen.add(stem(word));
+    seen.add(regularStem(word));
+  }
+  return [...seen];
+}
+
 /** Stems of the significant words of a text: stopwords and very short words removed, de-duplicated, in order. */
 export function significantStems(text: string): string[] {
   const seen = new Set<string>();
   for (const word of tokenizeWords(text)) {
-    if (word.length < 3 && !/\d/.test(word)) continue;
+    // Very short words carry no signal, except a listed irregular form ("õe" is "õde").
+    if (word.length < 3 && !/\d/.test(word) && !(word in IRREGULAR)) continue;
     if (MEMORY_STOPWORDS.has(word)) continue;
     seen.add(stem(word));
   }
@@ -144,7 +238,9 @@ export function stemMatches(queryStem: string, word: string): boolean {
   const w = foldText(word);
   // An ending, not a second word: "raamat" finds raamatut and raamatutega, not raamatupidaja.
   // An irregular form is matched through its dictionary form whatever its length ("toas" for the stem of "tuba").
-  return (w.startsWith(queryStem) && w.length - queryStem.length <= MAX_ENDING) || (queryStem.length > MIN_STEM && stem(w) === queryStem) || (w in IRREGULAR && stem(w) === queryStem);
+  if ((w.startsWith(queryStem) && w.length - queryStem.length <= MAX_ENDING) || (queryStem.length > MIN_STEM && stem(w) === queryStem) || (w in IRREGULAR && stem(w) === queryStem)) return true;
+  // The question holds the inflected form of a four-letter word and the text its bare form: "kassi" and "kass", "linna" and "linn".
+  return queryStem.length === MIN_STEM + 1 && w.length === MIN_STEM && queryStem.startsWith(w) && /[aeiu]$/.test(queryStem);
 }
 
 /** Share of the smaller stem set found in the larger: 1 for the same statement, near 0 for unrelated ones. */

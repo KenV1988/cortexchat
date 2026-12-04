@@ -100,7 +100,7 @@ async function status(ctx: ToolContext) {
   };
 }
 
-const read = { category: 'read' as const, sideEffect: 'read' as const, platforms: ALL, timeoutMs: 40_000, network: false, resources: { cpu: 'low' as const }, needsWorkspace: true, onError: 'report' as const };
+const read = { execution: 'verified_process' as const, category: 'read' as const, sideEffect: 'read' as const, platforms: ALL, timeoutMs: 40_000, network: false, resources: { cpu: 'low' as const }, needsWorkspace: true, onError: 'report' as const };
 const write = { ...read, category: 'workspace_write' as const, sideEffect: 'write' as const };
 
 export const gitTools: ToolSpec[] = [

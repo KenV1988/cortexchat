@@ -41,6 +41,25 @@ export interface Usage {
   activeMs: number;
   invalidToolCalls: number;
   deniedToolCalls: number;
+  searches?: number;
+  sources?: number;
+}
+
+/** A page a research task retrieved. */
+export interface ResearchSourceRow {
+  id: string;
+  n: number;
+  url: string;
+  finalUrl: string;
+  title: string;
+  author?: string;
+  publishedAt?: string;
+  modifiedAt?: string;
+  retrievedAt: string;
+  reliability: { tier: string; reasons: string[] };
+  flags: string[];
+  query?: string;
+  excerpt: string;
 }
 
 export interface Verification {
@@ -62,6 +81,7 @@ export interface Outcome {
 
 export interface TaskRow {
   id: string;
+  kind?: 'agent' | 'research' | 'deep_research';
   conversationId?: string;
   projectId?: string;
   workspaceId?: string;
@@ -92,7 +112,8 @@ export interface StepRow {
   role?: string;
   toolId?: string;
   args?: unknown;
-  status: 'pending' | 'running' | 'ok' | 'error' | 'denied' | 'unknown';
+  /** 'failed': the program ran and reported failure. 'error': the tool could not do its work. */
+  status: 'pending' | 'running' | 'ok' | 'failed' | 'error' | 'denied' | 'cancelled' | 'unknown';
   sideEffect?: string;
   summary: string;
   result?: string;

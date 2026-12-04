@@ -300,8 +300,8 @@ and safety logic, **not** how well a model extracts or uses memories.
 
 Thresholds are fixed in `packages/memory/src/benchmark/run.ts` and are not
 changed to make a run pass. The Phase 3 thresholds are unchanged. Phase 4
-added cases and six new thresholds, written before the new cases were first
-run.
+added cases and six new thresholds, and Phase 5 two more, each written
+before the new cases were first run.
 
 Measured on 2026-12-04 in the Linux build container (all three sizes
 passed):
@@ -368,6 +368,56 @@ the old cases; they come from what was added:
   changed. Irregular-form recall rose from 0.25 to 0.75 after a table of
   common irregular Estonian forms was added to the stemmer.
 
+### Phase 5 changes (measured 2026-12-04, Linux build container)
+
+Two thresholds were added before the new cases were first run, and no
+existing threshold was changed: recall ≥ 0.90 for everyday Estonian
+questions and recall ≥ 0.90 for indirect project references at every size.
+The table above is the Phase 4 run and is kept for comparison; the
+Phase 5 run (all three sizes passed):
+
+| Measure | 1,000 | 10,000 | 100,000 |
+| --- | --- | --- | --- |
+| Recall | 0.990 | 0.997 | 0.998 |
+| Precision | 0.724 | 0.790 | 0.799 |
+| Mean reciprocal rank | 0.944 | 0.951 | 0.952 |
+| Forbidden memory supplied / memory supplied to an unrelated question | 0 / 0% | 0 / 0% | 0 / 0% |
+| Indirect project reference (recall / precision) | 1 / 1 | 1 / 1 | **1** / 1 (was 0.6 / 1) |
+| Everyday Estonian questions, 16 (recall / precision) | 1 / 0.94 | 1 / 0.94 | 1 / 0.94 |
+| Irregular Estonian forms, 8 (recall / precision) | 0.75 / 0.67 | 0.75 / 0.67 | 0.75 / 0.67 |
+| Retrieval time, median / 95th percentile | 5.9 / 8.9 ms | 15.4 / 20.8 ms | 169 / 206 ms |
+
+What changed in the code:
+
+- **Indirect project references.** At 100,000 memories every project's
+  staging address matched "our staging address" equally, and the store-wide
+  keyword search returned only its best 80 — often none from the project
+  the conversation belongs to. The same words are now also searched within
+  that project when the message does not name a project. This only adds
+  candidates: each still has to pass the relevance gate, a memory found by
+  both searches is counted once, and a message that names its project is
+  searched as before (a first version that applied the scoped search there
+  too lowered precision in three categories and was narrowed, not kept).
+- **Estonian word forms.** The irregular-form table grew (naine, inimene,
+  poiss, suvi, talv, aasta; käima, elama, töötama, ostma, müüma, maksma,
+  saatma, andma, võtma, panema, ütlema, sööma, jooma, õppima, lugema,
+  kolima, puhkama). A question in the dictionary form now also finds a
+  memory holding a listed irregular form (and "send" finds "sent"), an
+  inflected four-letter word finds its bare form ("kassi" → "kass",
+  "linnas" → "linn"), and a two-letter word is kept when it is a listed
+  form ("õe" is "õde").
+- "Forget this" signatures are compared against both the current and the
+  ending-rule stems, so a signature stored before a word was added to the
+  table still matches.
+
+What did not improve: irregular-form **recall is still 0.75** — the same
+two questions are missed ("last" is also an English word; the other shares
+one word of three with its memory). Its precision fell from 0.86 to 0.67
+because the sixteen new personal memories share words such as "laste" and
+"nimi" with those questions. The everyday Estonian questions are sixteen
+sentences written for this benchmark; they show the rules work on those
+sentences, not on Estonian in general.
+
 Notes on the figures:
 
 - Precision and MRR are computed over the memories that were looked up for
@@ -411,12 +461,19 @@ installed model.
   A hypothetical, joke or temporary remark phrased in a way the patterns
   do not know is stored as an ordinary unconfirmed statement.
 - Forgetting is not complete paraphrase detection (see "Deleting").
-- Inside a very large store (measured at 100,000 memories), a question
-  that refers to "our" project without naming it finds the project's fact
-  only about 6 times in 10.
+- A question asked inside a project without naming it ("What is our
+  staging address?") is also searched within that project (Phase 5); on
+  the benchmark it now finds the project's fact at every size. This helps
+  only when the conversation belongs to the project: outside any project
+  the same question names nothing and is not resolved.
 - Meaning search compares against vectors held in memory; it is fast to
   tens of thousands of memories and was not measured beyond that.
-- Stemming is rule-based, with a small table of common irregular Estonian
-  forms. A word that changes its stem and is not in the table, and compound
-  words, are matched less well than regular ones.
+- Stemming is rule-based, with a bounded table of common irregular
+  Estonian forms (about 50 nouns and verbs, extended in Phase 5) and of
+  English irregular verbs. It is not a morphological analyser: a word that
+  changes its stem and is not in the table, and compound words, are
+  matched less well than regular ones, and forms that are also ordinary
+  words ("last" for *laps*, "joon", "soon") are deliberately not listed.
+  A question whose only link to a memory is meaning, not a shared word,
+  needs the embedding model.
 - Deleting a memory does not delete the conversation it was said in.

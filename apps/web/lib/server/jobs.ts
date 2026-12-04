@@ -5,6 +5,7 @@ import { consolidateMemories, extractConversationMemories, indexPendingEmbedding
 import { and, desc, eq, lt, sql } from 'drizzle-orm';
 import { removeTasksOfConversation } from './agents';
 import { getDb } from './db';
+import { removeFilesOfConversation } from './knowledge';
 import { processState } from './processState';
 import { collectChat } from './collect';
 import {
@@ -322,6 +323,8 @@ export function deleteConversationCompletely(conversationId: string): void {
   getJobQueue().removePending([`summarize:${conversationId}`, `extract:${conversationId}`]);
   // Agent tasks of the conversation are stopped and removed with their steps, approvals and permissions.
   removeTasksOfConversation(conversationId);
+  // Attached files (with their extracted text, index entries and previews) and generated files go with it.
+  removeFilesOfConversation(conversationId);
   db.delete(conversations).where(eq(conversations.id, conversationId)).run();
 }
 

@@ -39,6 +39,8 @@ export const RECALL_DEFAULTS = {
   /** Half-life, in days, of the recency prior. */
   recencyHalfLifeDays: 180,
   candidatePool: 80,
+  /** Keyword candidates taken from within the project the request is about, beside the store-wide ones. */
+  scopedPool: 40,
 } as const;
 
 /** Why a memory was selected. Shown to the user next to the reply it influenced. */
@@ -315,6 +317,12 @@ export class MemoryRetriever {
     const queryStems = [...new Set([...stems, ...extraStems])];
 
     if (queryStems.length > 0) lists.set('keyword', this.store.ftsSearch(text, RECALL_DEFAULTS.candidatePool, [], extraStems).map((h) => h.id));
+    // "What is our staging address?", asked inside a project, names nothing that tells projects apart:
+    // every project's staging address matches equally, and in a large store this project's own may not be
+    // among the first candidates at all. The same words are therefore also searched within the project the
+    // request is about. This adds candidates only; each still has to pass the relevance gate below. A message
+    // that names its project needs no such help: the name itself tells the projects apart.
+    const scopedKeyword = target && mentioned.length === 0 && queryStems.length > 0 ? this.store.ftsSearch(text, RECALL_DEFAULTS.scopedPool, [], extraStems, target.id).map((h) => h.id) : [];
     if (phrases.length > 0) {
       const hits = new Map<string, number>();
       for (const phrase of phrases) {
@@ -371,8 +379,17 @@ export class MemoryRetriever {
 
     // ---- Fuse ----
     const fused = new Map<string, { score: number; reasons: Set<RecallReason> }>();
-    for (const [signal, ids] of lists) {
+    const signals: Array<[Exclude<RecallReason, 'standing' | 'conflict'>, string[]]> = [...lists];
+    if (scopedKeyword.length > 0) signals.push(['keyword', scopedKeyword]);
+    const keywordSeen = new Set<string>();
+    for (const [signal, ids] of signals) {
       ids.forEach((id, rank) => {
+        // A memory found by both keyword searches is counted once (by the store-wide one, which comes first):
+        // the scoped search adds candidates, it does not rank a project's memory above an equally good global one.
+        if (signal === 'keyword') {
+          if (keywordSeen.has(id)) return;
+          keywordSeen.add(id);
+        }
         const entry = fused.get(id) ?? { score: 0, reasons: new Set<RecallReason>() };
         entry.score += SIGNAL_WEIGHT[signal] / (RECALL_DEFAULTS.rrfK + rank + 1);
         entry.reasons.add(signal);

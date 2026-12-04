@@ -3,7 +3,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { PROFILES } from '../profiles.js';
 import { PAUSE_REASON, answerApproval, type ModelReply } from '../runner.js';
-import { call, harness, say } from './helpers.js';
+import { call, harness, say, ctxOf } from './helpers.js';
 
 const BUGGY = 'function total(items) {\n  return items.reduce((sum, i) => sum - i.price, 0);\n}\nmodule.exports = { total };\n';
 const TEST = "const { total } = require('./price.js');\nconst got = total([{ price: 2 }, { price: 3 }]);\nif (got !== 5) { console.error('FAIL: expected 5, got ' + got); process.exit(1); }\nconsole.log('ok');\n";
@@ -410,7 +410,7 @@ describe('verification', () => {
     expect(task.outcome!.commits).toHaveLength(1);
     expect(task.verification.find((v) => v.check.startsWith('Commit '))).toMatchObject({ passed: true });
     expect(readFileSync(path.join(h.root, 'notes.md'), 'utf8')).toBe('the user is still editing this\n');
-    const status = await h.registry.execute(h.registry.get('git_status')!, {}, { taskId: 't', workspace: h.workspace!, signal: new AbortController().signal, offline: false, platform: process.platform });
+    const status = await h.registry.execute(h.registry.get('git_status')!, {}, ctxOf(h.workspace!));
     expect(status).toMatchObject({ ok: true, output: { modified: ['notes.md'] } });
   });
 });

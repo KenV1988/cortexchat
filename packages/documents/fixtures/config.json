@@ -1,0 +1,1 @@
+{"service": "nordwind-api", "port": 8443, "regions": ["tartu", "tallinn"], "limits": {"maxOrders": 500, "timeoutSeconds": 30}}

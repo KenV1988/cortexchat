@@ -477,6 +477,10 @@ export const agentTasks = sqliteTable(
     /** Hosted models may be used only when the user allowed it for this task. */
     allowCloud: integer('allow_cloud', { mode: 'boolean' }).notNull().default(false),
     model: text('model'),
+    /** 'agent' (model-driven tool loop) | 'research' | 'deep_research' (bounded research pipeline). */
+    kind: text('kind').notNull().default('agent'),
+    /** JSON: per-task switches the user set — internet access, knowledge collections, research limits. */
+    options: text('options').notNull().default('{}'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
     startedAt: integer('started_at'),
@@ -594,3 +598,280 @@ export const mcpServers = sqliteTable('mcp_servers', {
   createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
 });
+
+// ---------------------------------------------------------------------------
+// Phase 5: knowledge collections, documents, chunks, citations, artifacts, research sources
+// ---------------------------------------------------------------------------
+
+/** A named set of documents the user put together. Independent of personal memory. */
+export const knowledgeCollections = sqliteTable(
+  'knowledge_collections',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull().default(LOCAL_OWNER),
+    /** Optional: the project whose conversations search this collection by default. */
+    projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    name: text('name').notNull(),
+    description: text('description').notNull().default(''),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => ({ byOwner: index('knowledge_collections_owner_idx').on(t.ownerId, t.projectId) }),
+);
+
+/** A local folder the user approved as a source for one collection. Nothing outside it is read. */
+export const collectionFolders = sqliteTable(
+  'collection_folders',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull().default(LOCAL_OWNER),
+    collectionId: text('collection_id')
+      .notNull()
+      .references(() => knowledgeCollections.id, { onDelete: 'cascade' }),
+    /** Canonical absolute path at the time of approval. */
+    rootPath: text('root_path').notNull(),
+    /** True: re-scanned when the user asks or the application starts. False: imported once. */
+    sync: integer('sync', { mode: 'boolean' }).notNull().default(false),
+    lastSyncedAt: integer('last_synced_at'),
+    /** JSON: counts from the last scan (added, updated, removed, skipped, refused). */
+    lastResult: text('last_result'),
+    lastError: text('last_error'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => ({ byCollection: index('collection_folders_collection_idx').on(t.collectionId) }),
+);
+
+/** One stored file (or retrieved web page) and the state of its processing. */
+export const documents = sqliteTable(
+  'documents',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull().default(LOCAL_OWNER),
+    collectionId: text('collection_id').references(() => knowledgeCollections.id, { onDelete: 'cascade' }),
+    projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    /** Set for a chat attachment: the conversation it was attached in. */
+    conversationId: text('conversation_id').references(() => conversations.id, { onDelete: 'cascade' }),
+    /** Attached in a temporary conversation: removed, file included, with that conversation. */
+    temporary: integer('temporary', { mode: 'boolean' }).notNull().default(false),
+    /** 'upload' | 'folder' | 'attachment' | 'web' */
+    source: text('source').notNull().default('upload'),
+    /** For source 'folder': the folder row and the path relative to its root. */
+    folderId: text('folder_id').references(() => collectionFolders.id, { onDelete: 'set null' }),
+    sourcePath: text('source_path'),
+    sourceUrl: text('source_url'),
+    filename: text('filename').notNull(),
+    /** Detected from the content, not the name: 'pdf' | 'docx' | 'xlsx' | … */
+    kind: text('kind').notNull(),
+    mime: text('mime').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    sha256: text('sha256').notNull(),
+    /** Path of the stored original, relative to the application's data directory. */
+    storagePath: text('storage_path').notNull(),
+    title: text('title'),
+    author: text('author'),
+    /** JSON: DocumentMetadata plus parser warnings. */
+    meta: text('meta').notNull().default('{}'),
+    /** 'queued' | 'processing' | 'ready' | 'failed' | 'cancelled' */
+    status: text('status').notNull().default('queued'),
+    /** 'pending' | 'done' | 'failed' | 'ocr_unavailable' */
+    extractionStatus: text('extraction_status').notNull().default('pending'),
+    /** 'none' | 'text' (full-text only) | 'embedded' (full-text and vectors) */
+    indexStatus: text('index_status').notNull().default('none'),
+    parserVersion: text('parser_version'),
+    ocrUsed: integer('ocr_used', { mode: 'boolean' }).notNull().default(false),
+    error: text('error'),
+    /** Counts up when a document is replaced by a newer file. */
+    version: integer('version').notNull().default(1),
+    /** The first version's id; all versions of one document share it. */
+    lineageId: text('lineage_id'),
+    /** True for an older version kept as history: not searched, not cited. */
+    superseded: integer('superseded', { mode: 'boolean' }).notNull().default(false),
+    chunkCount: integer('chunk_count').notNull().default(0),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+    processedAt: integer('processed_at'),
+  },
+  (t) => ({
+    byCollection: index('documents_collection_idx').on(t.ownerId, t.collectionId, t.superseded),
+    byConversation: index('documents_conversation_idx').on(t.conversationId),
+    byHash: index('documents_hash_idx').on(t.ownerId, t.sha256),
+    byLineage: index('documents_lineage_idx').on(t.lineageId, t.version),
+    byStatus: index('documents_status_idx').on(t.status),
+  }),
+);
+
+/** A retrievable piece of a document with its exact source location. `id` is also the full-text index rowid. */
+export const documentChunks = sqliteTable(
+  'document_chunks',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    ownerId: text('owner_id').notNull().default(LOCAL_OWNER),
+    documentId: text('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    /** The section chunk this one belongs to (parent–child), when the document has sections. */
+    parentSeq: integer('parent_seq'),
+    /** 'text' | 'table' | 'code' | 'sheet' | 'slide' | 'data' | 'profile' (statistics computed by the application) | 'ocr' */
+    kind: text('kind').notNull().default('text'),
+    /** Headings above the chunk, joined with " › ". */
+    heading: text('heading').notNull().default(''),
+    text: text('text').notNull(),
+    tokens: integer('tokens').notNull(),
+    /** JSON: SourceLocator. */
+    locator: text('locator').notNull().default('{}'),
+    /** Float32 vector, when embedded. */
+    embedding: blob('embedding', { mode: 'buffer' }),
+    /** "provider:model" that produced the vector; vectors of different models are never compared. */
+    embeddingModel: text('embedding_model'),
+  },
+  (t) => ({
+    byDocument: uniqueIndex('document_chunks_doc_seq_idx').on(t.documentId, t.seq),
+    byEmbedding: index('document_chunks_embedding_idx').on(t.embeddingModel),
+  }),
+);
+
+/** Typed tables (sheets, CSV) kept for deterministic analysis. */
+export const documentTables = sqliteTable(
+  'document_tables',
+  {
+    id: text('id').primaryKey(),
+    documentId: text('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    name: text('name').notNull(),
+    /** JSON: DataTable (bounded number of rows). */
+    data: text('data').notNull(),
+    rowCount: integer('row_count').notNull(),
+  },
+  (t) => ({ byDocument: index('document_tables_doc_idx').on(t.documentId, t.seq) }),
+);
+
+/** Files derived from a document: thumbnail, downscaled image for a vision model. Deleted with it. */
+export const documentAssets = sqliteTable(
+  'document_assets',
+  {
+    id: text('id').primaryKey(),
+    documentId: text('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+    /** 'thumbnail' | 'model_image' */
+    kind: text('kind').notNull(),
+    storagePath: text('storage_path').notNull(),
+    mime: text('mime').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => ({ byDocument: index('document_assets_doc_idx').on(t.documentId, t.kind) }),
+);
+
+/** Which documents were attached to which message. */
+export const messageDocuments = sqliteTable(
+  'message_documents',
+  {
+    messageId: text('message_id')
+      .notNull()
+      .references(() => messages.id, { onDelete: 'cascade' }),
+    documentId: text('document_id')
+      .notNull()
+      .references(() => documents.id, { onDelete: 'cascade' }),
+  },
+  (t) => ({ pk: primaryKey({ columns: [t.messageId, t.documentId] }) }),
+);
+
+/**
+ * Evidence that was supplied to a reply under a citation marker, and
+ * whether the reply cited it. The snippet is a copy: it stays readable as
+ * long as the message exists, but is removed when its document is deleted.
+ */
+export const messageSources = sqliteTable(
+  'message_sources',
+  {
+    id: text('id').primaryKey(),
+    messageId: text('message_id')
+      .notNull()
+      .references(() => messages.id, { onDelete: 'cascade' }),
+    n: integer('n').notNull(),
+    /** 'document' | 'web' | 'memory' | 'message' | 'repository' | 'tool' */
+    kind: text('kind').notNull(),
+    refId: text('ref_id').notNull(),
+    documentId: text('document_id').references(() => documents.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    /** JSON: SourceLocator. */
+    locator: text('locator').notNull().default('{}'),
+    snippet: text('snippet').notNull(),
+    url: text('url'),
+    publishedAt: text('published_at'),
+    retrievedAt: text('retrieved_at'),
+    /** True when the reply's text contains this marker. */
+    cited: integer('cited', { mode: 'boolean' }).notNull().default(false),
+  },
+  (t) => ({ byMessage: uniqueIndex('message_sources_message_n_idx').on(t.messageId, t.n) }),
+);
+
+/** A file cortexchat generated: Word, Excel, PowerPoint, PDF, text formats, ZIP. */
+export const artifacts = sqliteTable(
+  'artifacts',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull().default(LOCAL_OWNER),
+    conversationId: text('conversation_id').references(() => conversations.id, { onDelete: 'cascade' }),
+    projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    taskId: text('task_id').references(() => agentTasks.id, { onDelete: 'set null' }),
+    temporary: integer('temporary', { mode: 'boolean' }).notNull().default(false),
+    filename: text('filename').notNull(),
+    /** 'docx' | 'xlsx' | 'pptx' | 'pdf' | 'md' | 'txt' | 'csv' | 'json' | 'html' | 'code' | 'zip' | 'svg' | 'png' */
+    kind: text('kind').notNull(),
+    mime: text('mime').notNull(),
+    sizeBytes: integer('size_bytes').notNull().default(0),
+    sha256: text('sha256'),
+    storagePath: text('storage_path'),
+    /** JSON: the specification the file was generated from; regenerating and editing start here. */
+    spec: text('spec').notNull(),
+    /** 'generating' | 'ready' | 'failed' */
+    status: text('status').notNull().default('generating'),
+    /** JSON: { ok, checks: [{ name, ok, detail }] } from reopening the generated file. */
+    validation: text('validation'),
+    error: text('error'),
+    version: integer('version').notNull().default(1),
+    /** The first version's id; all versions of one artifact share it. */
+    lineageId: text('lineage_id'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => ({
+    byConversation: index('artifacts_conversation_idx').on(t.conversationId),
+    byOwner: index('artifacts_owner_idx').on(t.ownerId, t.createdAt),
+    byLineage: index('artifacts_lineage_idx').on(t.lineageId, t.version),
+  }),
+);
+
+/** A web page or public file retrieved during a research task, with what the page says about its own dates. */
+export const researchSources = sqliteTable(
+  'research_sources',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull().default(LOCAL_OWNER),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => agentTasks.id, { onDelete: 'cascade' }),
+    n: integer('n').notNull(),
+    url: text('url').notNull(),
+    finalUrl: text('final_url').notNull(),
+    canonicalUrl: text('canonical_url'),
+    title: text('title').notNull().default(''),
+    author: text('author'),
+    publishedAt: text('published_at'),
+    modifiedAt: text('modified_at'),
+    retrievedAt: text('retrieved_at').notNull(),
+    contentHash: text('content_hash').notNull(),
+    /** Extracted main text, bounded. Untrusted. */
+    text: text('text').notNull().default(''),
+    /** JSON: { tier, reasons[] } — how the source was classified, by rules. */
+    reliability: text('reliability').notNull().default('{}'),
+    /** JSON string[]: instruction-like passages found in the page (a warning, not a filter). */
+    flags: text('flags').notNull().default('[]'),
+    /** The search query that led here, if any. */
+    query: text('query'),
+  },
+  (t) => ({ byTask: uniqueIndex('research_sources_task_n_idx').on(t.taskId, t.n) }),
+);

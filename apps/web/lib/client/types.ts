@@ -1,3 +1,4 @@
+import type { AttachmentInfo, SourceRow } from './knowledgeTypes';
 import type { UsedMemory } from './memoryTypes';
 
 export interface ClientMessage {
@@ -19,6 +20,16 @@ export interface ClientMessage {
   memoryCount?: number;
   /** The id the server stored this reply under (a live reply starts with a temporary one). */
   serverId?: string;
+  /** Files sent with this (user) message. */
+  attachments?: AttachmentInfo[];
+  /** Numbered evidence placed in this reply's prompt, when known from the live stream. */
+  sources?: SourceRow[];
+  /** How many sources were supplied (stored replies; the list is loaded on demand). */
+  sourceCount?: number;
+  /** Markers the model wrote that matched no supplied source; they were removed from the text. */
+  removedMarkers?: number[];
+  /** How attached pictures reached the model for this reply. */
+  images?: { count: number; seenByModel: boolean };
 }
 
 export interface ConversationSummary {

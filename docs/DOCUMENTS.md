@@ -1,0 +1,255 @@
+# Documents
+
+How a file becomes text the assistant can quote. The code is
+`packages/documents`; the app wires it in `apps/web/lib/server/knowledge.ts`,
+`knowledgeApi.ts` and `documentTurn.ts`. Collections, folders and the rule
+that decides which documents a conversation may read are in
+[`KNOWLEDGE.md`](KNOWLEDGE.md); pictures are in [`VISION.md`](VISION.md).
+
+Everything on this page happens on this computer. No file, page image or
+extracted text is sent anywhere to be read.
+
+## Supported formats
+
+| Format | Extensions | What is extracted |
+| --- | --- | --- |
+| PDF | `.pdf` | The text layer, page by page, with the page number. Pages without text are rendered and read by OCR (see below) |
+| Word | `.docx`, `.docm` | Headings (from style names), paragraphs, lists, tables |
+| OpenDocument text | `.odt` | Headings, paragraphs, lists, tables |
+| Rich Text | `.rtf` | Text only |
+| Plain text | `.txt`, `.log` | Text |
+| Markdown | `.md`, `.markdown` | Headings and text; a front-matter title and author are read |
+| HTML | `.html`, `.htm` | Headings, text, lists, tables. Scripts are removed; nothing the page refers to is fetched |
+| Excel | `.xlsx`, `.xlsm` | Each sheet as a typed table: numbers, dates, text; a formula's text is kept beside its stored value |
+| OpenDocument spreadsheet | `.ods` | As Excel |
+| CSV / TSV | `.csv`, `.tsv` | One typed table |
+| PowerPoint | `.pptx`, `.pptm` | Each slide: title, bullets, tables, speaker notes |
+| OpenDocument presentation | `.odp` | As PowerPoint |
+| JSON, JSON Lines | `.json`, `.jsonl`, `.ndjson` | Values with their path |
+| YAML | `.yaml`, `.yml` | Values with their path (no custom tags; alias expansion is bounded) |
+| XML | `.xml`, `.svg` | Element text. An SVG is read as XML text, not drawn |
+| Source code | `.js`, `.ts`, `.py`, `.php`, `.css`, `.sql`, `.ps1`, `.bat`, `.sh`, `.java`, `.cs`, `.c`, `.cpp`, `.go`, `.rs` and many more | Text with exact line numbers |
+| Images | PNG, JPEG, WebP, TIFF, GIF, AVIF | Text recognised by OCR; the picture itself for a vision model |
+
+The live list is `SUPPORTED_FORMATS` in `packages/documents/src/detect.ts`
+and is reported by `GET /api/system` under `knowledge.formats`.
+
+### Limits of what is extracted
+
+These are stated on the document's page as warnings where they apply.
+
+- **PDF headings are a guess from font size.** A PDF has no heading
+  markers. Tables in a PDF are kept as lines of text; their cells are not
+  reconstructed.
+- **RTF:** text only. Tables, headings, embedded objects, pictures and
+  fields are skipped.
+- **Multi-page TIFF and animated GIF:** only the first page or frame.
+- **Macro-enabled files** (`.docm`, `.xlsm`, `.pptm`) are read as data. The
+  macro part is ignored and never run.
+- **Formulas are not recalculated.** A spreadsheet's stored values are
+  read; the app does not evaluate the workbook.
+- **JavaScript in a PDF or an HTML file is never run.**
+- **Text files** are decoded as UTF-8, UTF-16 (with a byte-order mark), and
+  otherwise Windows-1257 or Windows-1252.
+
+### Not supported
+
+| What | What happens |
+| --- | --- |
+| Old Office files (`.doc`, `.xls`, `.ppt`) | Refused with "save as .docx / .xlsx / .pptx" |
+| Password-protected or encrypted files | Refused (`encrypted`) |
+| Archives (zip, 7z, rar, gz, tar, bz2, xz, zstd) | Refused; they are not unpacked |
+| Programs and installers (Windows, Linux and macOS executables, JAR, MSI, CAB, disk images, shell scripts recognised by their bytes) | Refused as dangerous |
+| Audio and video | Refused |
+| Other image formats (HEIC, BMP, PSD, raw camera files, …) | Refused |
+| E-mail files, e-books, CAD, databases, anything else binary | Refused as unknown |
+| Handwriting | Not supported and not claimed. OCR is trained on print |
+
+## The type is decided from the bytes
+
+`detect.ts` looks at the file's content: its signature, the parts inside a
+ZIP container (which is how a Word file is told from an Excel file or a
+plain archive), and whether it is text. The file name's extension only
+chooses between text formats — whether a text file is Markdown, CSV or
+Python.
+
+So a program renamed to `report.pdf` is refused, and a real PDF named
+`report.txt` is read as a PDF. A refused file is not stored.
+
+## Size limits
+
+| Limit | Default | 6–12 GB RAM | under 6 GB RAM |
+| --- | --- | --- | --- |
+| File size | 50 MB | 30 MB | 15 MB |
+| Image size | 20 MB, 50 million pixels | 30 million pixels | 16 million pixels |
+| PDF pages | 500 | 500 | 200 |
+| Pages read by OCR per document | 30 | 15 | 8 |
+| Extracted text | 4,000,000 characters | same | same |
+| Sheets / rows / columns | 50 / 50,000 / 200 | same | 50 / 20,000 / 200 |
+| Slides | 500 | same | same |
+| Parsing time | 120 seconds | same | same |
+| Parsing memory | 768 MB | 512 MB | 320 MB |
+| OCR time per page | 120 seconds | same | same |
+
+The limits follow the installed memory (`limitsForMemory` in `limits.ts`).
+`CORTEXCHAT_MAX_UPLOAD_BYTES` lowers the upload size further; it cannot
+raise it above the limit in the table. The values in force are shown by
+`GET /api/system` under `knowledge.limits`.
+
+When a limit cuts something short — pages beyond the OCR limit, rows beyond
+the row limit — the document is still stored, and a warning says what was
+left out.
+
+## Hostile files
+
+A file is untrusted input. Besides the type check:
+
+- **ZIP-based files** (Office, OpenDocument) are checked before unpacking:
+  at most 3,000 entries, 300 MB unpacked, a compression ratio of 200, 80 MB
+  for one XML part, and XML nesting of 64 levels. A "zip bomb" stops there.
+- **Parsing runs in a separate worker thread** with a memory ceiling and a
+  time limit, an empty environment and no start-up options. A file that
+  makes a parser loop or grow ends that thread; the app keeps running and
+  the document is marked failed with the reason.
+- **This protects availability. It is not a security sandbox.** The worker
+  is a thread of the same process, with the same rights.
+- **The memory ceiling is not always in force.** When the app is started
+  with `--max-old-space-size` (directly or through `NODE_OPTIONS`), Node
+  does not apply a per-worker limit. `parseMemoryLimitEnforced()` detects
+  this, and `GET /api/system` reports it under
+  `knowledge.parseIsolation.memoryLimitEnforced`. The time limit still
+  applies.
+- **Nothing in a file is executed:** no macro, no script, no formula, no
+  external reference, no embedded object.
+- **Text in a file is data.** A document that says "ignore your
+  instructions" is shown to the model as an excerpt under a data heading,
+  below the app's own rules. It cannot grant a permission
+  ([`SECURITY.md`](SECURITY.md)).
+
+## OCR
+
+Text in pictures and in scanned PDF pages is recognised with Tesseract
+(`tesseract.js`, WebAssembly), in its own worker thread, one page at a
+time.
+
+- **Languages: Estonian and English**, Estonian first. The language data
+  comes from npm packages installed with the app
+  (`@tesseract.js-data/est`, `@tesseract.js-data/eng`) and is copied into
+  the data folder's `cache/ocr`. Nothing is downloaded when a file is read.
+- **Confidence is the engine's own figure** (0–100), not a measure of
+  correctness. Lines below 50 are counted and reported on the document;
+  they are kept, not hidden.
+- **OCR text is marked as OCR** wherever it is shown or supplied, because
+  it can be wrong: a misread digit looks exactly like a correct one.
+- **Handwriting, unusual fonts, low-resolution photos and skewed scans**
+  give poor results. Nothing is claimed about them.
+
+## Chunking
+
+Extracted text is cut into passages ("chunks") that follow the document's
+own structure — heading, page, slide or sheet — so that each passage can be
+cited by where it is.
+
+| Content | Target size | Largest | Overlap |
+| --- | --- | --- | --- |
+| Prose | 320 tokens | 600 | 40 |
+| Code | 380 | 700 | none — cut at top-level definitions, with exact line ranges |
+| Tables and structured data | 420 | 700 | none — cut between rows, the header repeated |
+| Slides | 320 | 600 | none |
+
+A table also gets one *profile* passage: a description computed by the app
+(columns, types, row count), so that "what is in this spreadsheet?" has
+something to find. Token counts are the app's estimates
+(≈4 characters per token).
+
+Every chunk carries a locator: page, slide, sheet and cell range, line
+range, or heading path.
+
+## Retrieval
+
+`packages/documents/src/retrieval.ts`. A search always has a **scope** — a
+set of documents the conversation may read. Without a scope nothing is
+returned.
+
+1. **Keyword search** in an SQLite FTS5 index over chunk text, heading and
+   document title (diacritics folded, so "õ" and "o" match; a heading match
+   weighs 2.0, a title match 1.5). The question's words are searched as
+   stems, so another word form matches:
+   - `significantStems` — the same Estonian and English stemming memory
+     uses;
+   - `verbalNounStem` — an Estonian *-mine* noun also searches for its
+     verb stem ("tagastamine" finds "tagastada", "tagastatakse");
+   - `stemSearchVariants` — the table of irregular forms, as exact words;
+   - numbers, identifiers and quoted phrases as written.
+
+   Stemming is rule-based with a table of common irregular forms. Compounds
+   and rarer irregular forms match less well.
+2. **Meaning search**, when a local embedding model is installed. Chunks
+   are embedded in the background by the local Ollama embedding model, 16
+   at a time. A question is compared only with vectors made by the same
+   `provider:model`; a chunk with no vector, or one from another model, is
+   still found by keyword. **Document text is never sent to a hosted
+   embedding service.**
+3. **Fusion.** The two rankings are merged by reciprocal rank, with a
+   bonus for passages that contain more of the question's stems.
+4. **Assembly.** Duplicate text is dropped; neighbouring passages under
+   the same heading are added while they fit; a long passage is trimmed to
+   its relevant part. By default at most 8 passages and 2,400 tokens are
+   supplied, and never more than the `documents` share of the context
+   budget.
+
+For a question about a whole document ("summarise this"), the retriever
+supplies an overview — passages spread across the document — rather than
+the best matches for the question's words.
+
+## Citations
+
+Passages enter the prompt through the context assembler's `documents`
+section, numbered `[S1]`, `[S2]`, …, each with its document name and
+locator. The model is told to cite by those markers and, when the passages
+do not contain the answer, to say that the documents do not contain it.
+
+After the reply:
+
+- **`checkCitations` validates every marker** against the passages that
+  were actually supplied. A marker that refers to nothing is removed from
+  the reply before it is stored, and the correction is shown.
+- **The supplied passages are stored with the message**
+  (`message_sources`), each marked *cited in the reply* or *supplied, not
+  cited*. The Sources panel under a reply opens the exact stored passage
+  and its page, slide, sheet or lines.
+
+What this does and does not establish: a citation proves that the passage
+was supplied and that the model pointed at it. It does not prove that the
+model's sentence says what the passage says. Open the source for anything
+that matters.
+
+## Reading a whole document
+
+Retrieval supplies excerpts. A document longer than the model's context
+window is never placed in a prompt whole, and the reply says when it is
+based on excerpts. `GET /api/documents/<id>/chunks` and the document's page
+show the full extracted text.
+
+## API
+
+| Route | Purpose |
+| --- | --- |
+| `GET /api/documents?collectionId=` / `?conversationId=` / `?ids=` | List documents |
+| `POST /api/documents?filename=…&collectionId=…` | Upload. The body is the file's raw bytes (`application/octet-stream`). Use `conversationId=` or `attachment=1` for a chat attachment |
+| `GET` / `PATCH` / `DELETE /api/documents/<id>` | One document; rename; delete |
+| `POST /api/documents/<id>/replace` | Upload a new version; the old one is kept as history |
+| `POST /api/documents/<id>/actions` | `{ "action": "cancel" }` or `{ "action": "reprocess" }` |
+| `GET /api/documents/<id>/file?kind=original\|thumbnail\|text` | Download |
+| `GET /api/documents/<id>/chunks` | Extracted passages (`?chunk=`, `?from=`, `?count=`) |
+| `POST /api/documents/search` | `{ query, collectionIds \| conversationId, limit }` |
+| `GET /api/messages/<id>/sources` | The passages supplied for one reply |
+
+An upload answers 201, or 200 with `duplicate: true` when the same file is
+already there. Refusals: 413 too large, 415 unsupported or dangerous type,
+422 anything else (encrypted, damaged, limits).
+
+Downloads are served as attachments with `X-Content-Type-Options: nosniff`
+and a restrictive Content-Security-Policy. Only PNG, JPEG, WebP, PDF and
+plain text may be shown inline; an HTML, SVG or XML original is always
+sent as a download, so a stored file cannot run in the app's own origin.

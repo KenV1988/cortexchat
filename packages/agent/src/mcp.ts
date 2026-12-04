@@ -94,12 +94,26 @@ interface Connection {
   client: Client;
   toolIds: string[];
   discovery: McpDiscovery;
+  networkIsolated: boolean;
 }
 
 export class McpManager {
   private readonly connections = new Map<string, Connection>();
 
   constructor(private readonly registry: ToolRegistry) {}
+
+  /** Whether the server's process was started without network access. */
+  isNetworkIsolated(serverId: string): boolean {
+    return this.connections.get(serverId)?.networkIsolated === true;
+  }
+
+  /** Stops every server that was not started under network isolation (called when offline mode is switched on). */
+  async disconnectUnisolated(): Promise<string[]> {
+    const stopped: string[] = [];
+    for (const [id, connection] of this.connections) if (!connection.networkIsolated) stopped.push(id);
+    await Promise.all(stopped.map((id) => this.disconnect(id)));
+    return stopped;
+  }
 
   isConnected(serverId: string): boolean {
     return this.connections.has(serverId);
@@ -114,12 +128,15 @@ export class McpManager {
    * The caller is responsible for having the user's approval; this method
    * never installs anything and refuses commands that would.
    */
-  async connect(server: McpServerConfig): Promise<McpDiscovery> {
+  async connect(server: McpServerConfig, options: { isolate?: (program: string, args: readonly string[]) => Promise<{ program: string; args: string[] }> } = {}): Promise<McpDiscovery> {
     await this.disconnect(server.id);
     const refusal = refuseServerCommand(server.command, server.args);
     if (refusal) throw new ToolError(refusal, 'mcp_refused');
 
-    const transport = new StdioClientTransport({ command: server.command, args: server.args, env: filterEnvironment(), stderr: 'ignore' });
+    // With `isolate`, the server process is started inside the operating system's network isolation.
+    const start = options.isolate ? await options.isolate(server.command, server.args) : { program: server.command, args: server.args };
+    const networkIsolated = options.isolate !== undefined;
+    const transport = new StdioClientTransport({ command: start.program, args: start.args, env: filterEnvironment(), stderr: 'ignore' });
     const client = new Client({ name: 'cortexchat', version: '0.1.0' }, { capabilities: {} });
     try {
       await client.connect(transport, { timeout: CONNECT_TIMEOUT_MS });
@@ -139,7 +156,7 @@ export class McpManager {
         if (this.registry.get(id)) continue; // never replaces a builtin or another server's tool
         const description = neutralizeForPrompt(tool.description ?? '').slice(0, 300);
         const schema = (tool.inputSchema ?? { type: 'object' }) as Record<string, unknown>;
-        const spec: AnyTool & { jsonSchema: Record<string, unknown> } = {
+        const spec: AnyTool & { jsonSchema: Record<string, unknown>; networkIsolated: boolean } = {
           id,
           name: `${server.name}: ${tool.name}`.slice(0, 80),
           description: `External tool "${neutralizeForPrompt(tool.name).slice(0, 60)}" from the MCP server "${neutralizeForPrompt(server.name).slice(0, 40)}". Description supplied by the server (not verified): ${description || 'none'}`,
@@ -156,6 +173,8 @@ export class McpManager {
           needsWorkspace: false,
           onError: 'report',
           origin: 'mcp',
+          externalContent: true,
+          networkIsolated,
           unavailable: () => (this.connections.has(server.id) ? undefined : `the MCP server "${server.name}" is not running`),
           preview: (args) => ({ action: `Call the external tool "${tool.name}" of the MCP server "${server.name}"`, resource: server.name, command: [tool.name, JSON.stringify(args).slice(0, 2000)], sideEffects: 'Runs inside a separate program that cortexchat does not control. What it does with these arguments is up to that program.' }),
           run: async (args, ctx) => {
@@ -175,7 +194,7 @@ export class McpManager {
       }
       const version = client.getServerVersion();
       const discovery: McpDiscovery = { serverName: neutralizeForPrompt(version?.name ?? server.name).slice(0, 80), serverVersion: neutralizeForPrompt(version?.version ?? '').slice(0, 40), tools, resources };
-      this.connections.set(server.id, { client, toolIds, discovery });
+      this.connections.set(server.id, { client, toolIds, discovery, networkIsolated });
       transport.onclose = () => void this.forget(server.id);
       return discovery;
     } catch (error) {

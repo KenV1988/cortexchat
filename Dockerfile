@@ -21,7 +21,7 @@ WORKDIR /app
 FROM base AS builder
 COPY . .
 RUN pnpm install --frozen-lockfile
-RUN pnpm --filter @cortexchat/core --filter @cortexchat/providers --filter @cortexchat/db --filter @cortexchat/memory --filter @cortexchat/system --filter @cortexchat/agent run build
+RUN pnpm --filter @cortexchat/core --filter @cortexchat/providers --filter @cortexchat/db --filter @cortexchat/memory --filter @cortexchat/system --filter @cortexchat/agent --filter @cortexchat/documents --filter @cortexchat/research --filter @cortexchat/artifacts run build
 RUN pnpm --filter @cortexchat/web run build
 # Drop devDependencies (typescript, vitest, eslint, drizzle-kit, ...) now that
 # every package is already compiled to dist/ — they add nothing at runtime.

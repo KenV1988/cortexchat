@@ -26,6 +26,11 @@ export interface TaskUsage {
   activeMs: number;
   invalidToolCalls: number;
   deniedToolCalls: number;
+  /** Set once the task has read content from outside (web page, imported document, MCP result). Never cleared. */
+  tainted?: boolean;
+  /** Research: searches sent and sources retrieved so far. */
+  searches?: number;
+  sources?: number;
 }
 
 export const EMPTY_USAGE: TaskUsage = { modelCalls: 0, toolCalls: 0, iterations: 0, promptTokens: 0, outputTokens: 0, activeMs: 0, invalidToolCalls: 0, deniedToolCalls: 0 };
@@ -56,6 +61,19 @@ export interface TaskOutcome {
   usage: TaskUsage;
 }
 
+export type TaskKind = 'agent' | 'research' | 'deep_research';
+
+/** Switches only the user sets, when creating the task. Nothing a model writes can change them. */
+export interface TaskOptions {
+  /** Internet access (search and page retrieval) is allowed for this task. */
+  internet?: boolean;
+  /** Knowledge collections the task may search. */
+  collectionIds?: string[];
+  /** Research limits. */
+  maxSearches?: number;
+  maxSources?: number;
+}
+
 export interface AgentTask {
   id: string;
   conversationId?: string;
@@ -76,6 +94,8 @@ export interface AgentTask {
   temporary: boolean;
   allowCloud: boolean;
   model?: string;
+  kind: TaskKind;
+  options: TaskOptions;
   createdAt: number;
   updatedAt: number;
   startedAt?: number;
@@ -83,7 +103,11 @@ export interface AgentTask {
 }
 
 export type StepKind = 'state' | 'plan' | 'model' | 'tool' | 'approval' | 'verification' | 'note' | 'error';
-export type StepStatus = 'pending' | 'running' | 'ok' | 'error' | 'denied' | 'unknown';
+/**
+ * 'ok': the tool ran and reported success. 'failed': the tool ran and the program it started reported failure
+ * (non-zero exit code or timeout). 'error': the tool itself could not do its work. 'cancelled': stopped by the user.
+ */
+export type StepStatus = 'pending' | 'running' | 'ok' | 'failed' | 'error' | 'denied' | 'cancelled' | 'unknown';
 
 export interface AgentStep {
   id: string;
@@ -154,6 +178,8 @@ function toTask(row: TaskRow): AgentTask {
     ...(row.error ? { error: row.error } : {}),
     temporary: row.temporary,
     allowCloud: row.allowCloud,
+    kind: (row.kind as TaskKind) ?? 'agent',
+    options: parse<TaskOptions>(row.options, {}),
     ...(row.model ? { model: row.model } : {}),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -213,6 +239,8 @@ export interface NewTask {
   priority?: number;
   temporary?: boolean;
   allowCloud?: boolean;
+  kind?: TaskKind;
+  options?: TaskOptions;
 }
 
 /** Durable state of agent tasks, their steps, approvals, grants and workspaces. Every method is synchronous SQLite. */
@@ -277,6 +305,8 @@ export class AgentStore {
         priority: input.priority ?? 0,
         temporary: input.temporary ?? false,
         allowCloud: input.allowCloud ?? false,
+        kind: input.kind ?? 'agent',
+        options: JSON.stringify(input.options ?? {}),
         createdAt: t,
         updatedAt: t,
       })

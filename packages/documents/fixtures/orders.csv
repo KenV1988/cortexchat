@@ -1,0 +1,5 @@
+order_id,customer,amount,paid
+1001,Kivi Kodu AS,250.00,true
+1002,Põhja Puit OÜ,1240.50,false
+1003,Kivi Kodu AS,89.90,true
+1004,Saare Kala,410.25,true

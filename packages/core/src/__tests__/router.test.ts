@@ -157,3 +157,29 @@ describe('Router', () => {
     expect(decision.model.id).toBe('medium-local');
   });
 });
+
+describe('Router: a requirement of the request (an attached image)', () => {
+  const vision: ModelInfo = { ...MODELS[1]!, id: 'vision-local', features: ['vision'], capabilities: ['simple_question'] };
+  const acceptsImages = { label: 'image input', test: (m: ModelInfo) => m.features?.includes('vision') === true };
+
+  it('considers only models that meet it, whatever the message was classified as', () => {
+    const router = new Router([...MODELS, vision], { isAvailable: () => true });
+    const decision = router.route(userMsg('hello!'), { requirement: acceptsImages });
+    expect(decision.model.id).toBe('vision-local');
+    expect(decision.reasoning.join(' ')).toContain('image input');
+  });
+
+  it('continues without it and says so when no usable model meets it', () => {
+    const router = new Router(MODELS, { isAvailable: () => true });
+    const decision = router.route(userMsg('hello!'), { requirement: acceptsImages });
+    expect(decision.model.id).toBe('tiny-local');
+    expect(decision.reasoning.join(' ')).toContain('no usable model has image input');
+  });
+
+  it('never lifts local-only: a hosted model that meets it is not considered', () => {
+    const hostedVision: ModelInfo = { ...MODELS[2]!, id: 'hosted-vision', features: ['vision'] };
+    const router = new Router([...MODELS, hostedVision], { isAvailable: () => true });
+    const decision = router.route(userMsg('hello!'), { requirement: acceptsImages, localOnly: true });
+    expect(decision.model.local).toBe(true);
+  });
+});

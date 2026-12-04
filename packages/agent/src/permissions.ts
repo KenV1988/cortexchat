@@ -68,8 +68,19 @@ export function decide(input: DecisionInput): Decision {
   if (unavailable) return { decision: 'deny', code: 'unavailable', reason: unavailable };
 
   const needsNetwork = typeof tool.network === 'function' ? tool.network(args) : tool.network;
-  if (needsNetwork && ctx.offline) {
+  if ((needsNetwork || tool.internet) && ctx.offline) {
     return { decision: 'deny', code: 'offline', reason: 'this needs the network, and cortexchat is in local-only / offline mode' };
+  }
+  if (tool.internet && !ctx.internet) {
+    return { decision: 'deny', code: 'internet_not_enabled', reason: 'internet access is not switched on for this task; only the user can switch it on' };
+  }
+  // Offline is not enforced by reading command names: any program can open a connection.
+  // A program the model chose runs offline only where the operating system can cut its network.
+  if (ctx.offline && tool.execution === 'process' && !ctx.exec.networkIsolationAvailable) {
+    return { decision: 'deny', code: 'offline_no_isolation', reason: `offline mode is on and this computer cannot start a program without network access (${ctx.exec.unavailableReason}); running programs is switched off in offline mode` };
+  }
+  if (ctx.offline && tool.origin === 'mcp' && !(tool as { networkIsolated?: boolean }).networkIsolated) {
+    return { decision: 'deny', code: 'offline_mcp', reason: 'offline mode is on and this MCP server was not started without network access' };
   }
   if (tool.needsWorkspace && !ctx.workspace) {
     return { decision: 'deny', code: 'no_workspace', reason: 'no workspace is approved for this task; the user has to approve a folder first' };
@@ -89,6 +100,12 @@ export function decide(input: DecisionInput): Decision {
   // High impact: nothing but an approval of the exact operation is ever enough.
   if (category === 'high_impact') {
     return { decision: 'ask', category, reason: 'high-impact action: needs approval of this exact operation' };
+  }
+
+  // Content from outside must never be able to spend a permission the user gave earlier:
+  // after the task has read any, only approval of the exact operation counts.
+  if (ctx.tainted) {
+    return { decision: 'ask', category, reason: `${category === 'workspace_write' ? 'changes files in the workspace' : 'runs a program'} — and this task has read content from outside (a web page, a document or an external tool), so earlier permissions do not apply` };
   }
 
   const command = tool.commandOf?.(args);
