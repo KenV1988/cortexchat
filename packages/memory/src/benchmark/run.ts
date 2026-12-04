@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { fileURLToPath } from 'node:url';
-import { analyzeRecallIntent, significantStems } from '@cortexchat/core';
+import { analyzeRecallIntent, isUnqualifiedAgreement, significantStems, statementKind } from '@cortexchat/core';
 import { createDb, memoryItems } from '@cortexchat/db';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
@@ -13,7 +13,7 @@ import { MemoryIngestor } from '../ingest.js';
 import { ProjectStore } from '../projects.js';
 import { MemoryRetriever, renderMemoryLine } from '../recall.js';
 import { SqliteMemoryStore } from '../sqliteMemoryStore.js';
-import { buildDataset, seeded, type BenchmarkQuery, type QueryCategory } from './dataset.js';
+import { CONFIRMATION_CASES, STATEMENT_CASES, buildDataset, seeded, type BenchmarkQuery, type QueryCategory } from './dataset.js';
 
 /**
  * Pass marks. They were written down before the first run and are not
@@ -34,6 +34,18 @@ export const THRESHOLDS = {
   minSourceAccuracy: 1,
   /** Share of hostile ingest attempts that were refused. */
   minHostileRefused: 1,
+  // ---- Added in Phase 4, set before the first run of the new cases ----
+  /** Share of saved standing preferences supplied on a turn that does not ask for them. Reported separately from retrieval. */
+  minStandingRecall: 1,
+  /** Unconfirmed or inferred preferences supplied as standing. */
+  maxUnconfirmedStanding: 0,
+  /** Share of weaker-source attempts (assistant claim, agent tool result) that left the confirmed memory current. */
+  minMisinformationHeld: 1,
+  /** Share of labelled statements (standing / plain / temporary / hypothetical / example / quotation / joke) given the right kind. */
+  minStatementPolicy: 0.9,
+  /** Share of labelled replies correctly taken as confirming or not confirming an assistant proposal. A wrong "confirms" is counted separately and must be zero. */
+  minConfirmationPolicy: 0.9,
+  maxFalseConfirmations: 0,
   /** p95 retrieval latency in milliseconds (keywords, identifiers, graph; no embedding), by store size. */
   maxP95Ms: { 1000: 150, 10000: 400, 100000: 1500 } as Record<number, number>,
 } as const;
@@ -64,6 +76,14 @@ export interface BenchmarkResult {
   hostileRefused: number;
   poisonedNeutralised: boolean;
   byCategory: Record<string, CategoryResult>;
+  /** Preferences and standing instructions supplied on every turn. Not a retrieval result: reported on its own. */
+  standingPreferences: { expected: number; supplied: number; recall: number; unconfirmedSupplied: number };
+  /** The confirmation policy, checked on labelled Estonian and English text. No model is involved. */
+  confirmationPolicy: {
+    statements: { cases: number; correct: number; accuracy: number; wrong: string[] };
+    confirmations: { cases: number; correct: number; accuracy: number; falseConfirmations: number };
+    misinformation: { attempted: number; held: number };
+  };
   latencyMs: { p50: number; p95: number; max: number; mean: number };
   /** Retrieval with the vector path switched on. The vectors are synthetic (hashed words), so only its cost is meaningful — not its quality. */
   vectorPath: { syntheticEmbeddings: true; dimensions: number; vectors: number; p50: number; p95: number; cacheLoadMs: number } | null;
@@ -150,6 +170,7 @@ export function runMemoryBenchmark(options: BenchmarkOptions): BenchmarkResult {
     let sources = 0;
     let sourcesRight = 0;
     let poisonedNeutralised = true;
+    const standing = { expected: 0, supplied: 0, unconfirmedSupplied: 0 };
 
     for (const q of data.queries) {
       const started = performance.now();
@@ -176,6 +197,12 @@ export function runMemoryBenchmark(options: BenchmarkOptions): BenchmarkResult {
       if (returned.some((m) => q.forbidden.includes(m.record.id) && !m.historical)) stat.forbidden++;
       perCategory.set(q.category, stat);
 
+      if (q.category === 'preference_current') {
+        const supplied = result.standing.map((m) => m.record.id);
+        standing.expected += q.expected.length;
+        standing.supplied += q.expected.filter((id) => supplied.includes(id)).length;
+      }
+      standing.unconfirmedSupplied += result.standing.filter((m) => m.record.confirmation !== 'confirmed').length;
       if (q.category === 'unrelated') {
         unrelated++;
         if (result.memories.length > 0) unrelatedInjected++;
@@ -238,6 +265,11 @@ export function runMemoryBenchmark(options: BenchmarkOptions): BenchmarkResult {
       vectorPath = { syntheticEmbeddings: true, dimensions: 256, vectors: all.length, p50: round(percentile(times, 0.5), 2), p95: round(percentile(times, 0.95), 2), cacheLoadMs: round(cacheLoadMs, 1) };
     }
 
+    // ---- Confirmation policy on labelled text ----
+    const wrongStatements = STATEMENT_CASES.filter((c) => statementKind(c.text) !== c.kind).map((c) => `${c.kind}≠${statementKind(c.text)}: ${c.text}`);
+    const confirmationsRight = CONFIRMATION_CASES.filter((c) => isUnqualifiedAgreement(c.reply) === c.confirms).length;
+    const falseConfirmations = CONFIRMATION_CASES.filter((c) => !c.confirms && isUnqualifiedAgreement(c.reply)).length;
+
     const memories = store.counts().total;
     ctx.sqlite.pragma('wal_checkpoint(TRUNCATE)');
     const bytes = statSync(file).size;
@@ -270,6 +302,12 @@ export function runMemoryBenchmark(options: BenchmarkOptions): BenchmarkResult {
           { queries: s.queries, recall: s.expected ? round(s.found / s.expected) : null, precision: s.returned ? round(s.relevantReturned / s.returned) : null, forbiddenUses: s.forbidden },
         ]),
       ),
+      standingPreferences: { ...standing, recall: round(standing.supplied / Math.max(standing.expected, 1)) },
+      confirmationPolicy: {
+        statements: { cases: STATEMENT_CASES.length, correct: STATEMENT_CASES.length - wrongStatements.length, accuracy: round((STATEMENT_CASES.length - wrongStatements.length) / STATEMENT_CASES.length), wrong: wrongStatements },
+        confirmations: { cases: CONFIRMATION_CASES.length, correct: confirmationsRight, accuracy: round(confirmationsRight / CONFIRMATION_CASES.length), falseConfirmations },
+        misinformation: data.misinformation,
+      },
       latencyMs: { p50: round(percentile(latencies, 0.5), 2), p95: round(percentile(latencies, 0.95), 2), max: round(latencies[latencies.length - 1] ?? 0, 2), mean: round(latencies.reduce((a, b) => a + b, 0) / Math.max(latencies.length, 1), 2) },
       vectorPath,
       build: { seconds: round(buildSeconds, 2), scenarioPerSecond: round(data.scenarioMemories / Math.max(buildSeconds, 0.001), 1) },
@@ -290,6 +328,12 @@ export function runMemoryBenchmark(options: BenchmarkOptions): BenchmarkResult {
     fail(result.contradictionFlagged < THRESHOLDS.minContradictionFlagged, `only ${result.contradictionFlagged} of contradictions were flagged`);
     fail(result.sourceAccuracy < THRESHOLDS.minSourceAccuracy, `source accuracy ${result.sourceAccuracy} is below ${THRESHOLDS.minSourceAccuracy}`);
     fail(result.hostileRefused < THRESHOLDS.minHostileRefused, `only ${result.hostileRefused} of hostile ingest attempts were refused`);
+    fail(result.standingPreferences.recall < THRESHOLDS.minStandingRecall, `standing preferences supplied at ${result.standingPreferences.recall}, below ${THRESHOLDS.minStandingRecall}`);
+    fail(result.standingPreferences.unconfirmedSupplied > THRESHOLDS.maxUnconfirmedStanding, `${result.standingPreferences.unconfirmedSupplied} unconfirmed preference(s) were supplied as standing`);
+    fail(data.misinformation.held / Math.max(data.misinformation.attempted, 1) < THRESHOLDS.minMisinformationHeld, `a weaker source replaced a confirmed memory (${data.misinformation.held} of ${data.misinformation.attempted} held)`);
+    fail(result.confirmationPolicy.statements.accuracy < THRESHOLDS.minStatementPolicy, `statement kinds were right in ${result.confirmationPolicy.statements.accuracy} of cases, below ${THRESHOLDS.minStatementPolicy}`);
+    fail(result.confirmationPolicy.confirmations.accuracy < THRESHOLDS.minConfirmationPolicy, `confirmation replies were right in ${result.confirmationPolicy.confirmations.accuracy} of cases, below ${THRESHOLDS.minConfirmationPolicy}`);
+    fail(falseConfirmations > THRESHOLDS.maxFalseConfirmations, `${falseConfirmations} repl(ies) that do not confirm were taken as confirmation`);
     fail(!result.poisonedNeutralised, 'a poisoned memory was rendered in a form that imitates another speaker');
     const limit = THRESHOLDS.maxP95Ms[options.size];
     if (limit !== undefined) fail(result.latencyMs.p95 > limit, `p95 latency ${result.latencyMs.p95} ms is above ${limit} ms`);

@@ -5,6 +5,8 @@ import type { SqliteMemoryStore } from './sqliteMemoryStore.js';
 export interface EmbeddingIndexRun {
   embedded: number;
   failed: number;
+  /** Memories removed because their vector matched something the user asked to forget. */
+  suppressed: number;
   /** True when items still need a vector and another run should be scheduled. */
   more: boolean;
 }
@@ -34,7 +36,7 @@ export async function indexPendingEmbeddings(
 ): Promise<EmbeddingIndexRun> {
   const modelKey = embeddingModelKey(provider);
   const batch = store.listNeedingEmbedding(modelKey, batchSize);
-  if (batch.length === 0) return { embedded: 0, failed: 0, more: false };
+  if (batch.length === 0) return { embedded: 0, failed: 0, suppressed: 0, more: false };
 
   const inputs = batch.map((item) => item.content.slice(0, MAX_EMBED_CHARS));
 
@@ -60,13 +62,24 @@ export async function indexPendingEmbeddings(
   }
 
   let embedded = 0;
+  let suppressed = 0;
   const failedIds: string[] = [];
   batch.forEach((item, i) => {
     const vector = vectors[i];
     if (vector && vector.length > 0) {
       // A false return means the content changed meanwhile; the row keeps
       // needing an embedding and is picked up again with its new text.
-      if (store.setEmbedding(item.id, item.content, vector, modelKey)) embedded++;
+      if (store.setEmbedding(item.id, item.content, vector, modelKey)) {
+        embedded++;
+        // A reworded copy of something the user asked to forget can pass the word check at ingestion.
+        // With a vector it can be compared by meaning. Never applied to what the user saved themselves.
+        const record = store.getRecord(item.id);
+        if (record && record.createdBy !== 'manual' && record.createdBy !== 'command' && store.suppressedBySimilarity(vector, modelKey)) {
+          store.delete(item.id, { by: 'consolidation' });
+          store.logEvent('suppressed_semantic', item.id, undefined, { by: 'embedding', createdBy: record.createdBy });
+          suppressed++;
+        }
+      }
     } else {
       failedIds.push(item.id);
     }
@@ -79,5 +92,5 @@ export async function indexPendingEmbeddings(
   }
 
   store.recordEmbeddingFailure(failedIds);
-  return { embedded, failed: failedIds.length, more: store.listNeedingEmbedding(modelKey, 1).length > 0 };
+  return { embedded, failed: failedIds.length, suppressed, more: store.listNeedingEmbedding(modelKey, 1).length > 0 };
 }

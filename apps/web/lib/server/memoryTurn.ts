@@ -104,6 +104,27 @@ export function conversationMemoryState(db: Db, conversationId: string, settings
   };
 }
 
+/**
+ * The privacy state of an agent task. A task that belongs to a conversation
+ * follows that conversation exactly; a task without one follows the app
+ * setting. A temporary task neither reads nor writes long-term memory.
+ */
+export function taskMemoryState(db: Db, task: { conversationId?: string; temporary: boolean; projectId?: string }, settings: MemorySettings): Pick<ConversationMemoryState, 'mode' | 'temporary' | 'isolated' | 'canRecall' | 'canStore' | 'projectId'> {
+  if (task.conversationId) {
+    const state = conversationMemoryState(db, task.conversationId, settings);
+    const temporary = state.temporary || task.temporary;
+    return { mode: state.mode, temporary, isolated: state.isolated, canRecall: state.canRecall && !temporary, canStore: state.canStore && !temporary && !state.noMemory, ...(state.projectId ? { projectId: state.projectId } : {}) };
+  }
+  return {
+    mode: settings.mode,
+    temporary: task.temporary,
+    isolated: false,
+    canRecall: settings.mode !== 'disabled' && !task.temporary,
+    canStore: settings.mode === 'normal' && !task.temporary,
+    ...(task.projectId ? { projectId: task.projectId } : {}),
+  };
+}
+
 export class TurnMemory {
   constructor(private readonly deps: TurnMemoryDeps) {}
 

@@ -305,8 +305,21 @@ export type MemoryKind = (typeof MEMORY_KINDS)[number];
 export const MEMORY_LAYERS = ['episodic', 'semantic', 'procedural', 'project', 'personal'] as const;
 export type MemoryLayer = (typeof MEMORY_LAYERS)[number];
 
-/** Who a memory's content comes from. Only the first two count as something the user said. */
-export const MEMORY_PROVENANCES = ['user_explicit', 'user_confirmed', 'inferred', 'assistant', 'external', 'system'] as const;
+/**
+ * Who a memory's content comes from.
+ *
+ *  - `user_explicit`  the user asked for it to be remembered (a command, the Memory Center) or stated a standing rule in their own words;
+ *  - `user_confirmed` the user confirmed it (in the Memory Center, or by agreeing to a question the assistant asked);
+ *  - `user_stated`    the words are in a message the user wrote, but nobody asked for them to be kept — observed, not confirmed;
+ *  - `tool_verified`  established by the application from the result of a tool it ran (a file hash, an exit code, a commit);
+ *  - `inferred`       a conclusion a model drew from what the user said;
+ *  - `assistant`      something only the assistant said;
+ *  - `external`       from a file, an import or another program;
+ *  - `system`         compiled by the application from other memories.
+ *
+ * Only the first two are confirmed. See docs/MEMORY.md, "Confirmation policy".
+ */
+export const MEMORY_PROVENANCES = ['user_explicit', 'user_confirmed', 'user_stated', 'tool_verified', 'inferred', 'assistant', 'external', 'system'] as const;
 export type MemoryProvenance = (typeof MEMORY_PROVENANCES)[number];
 
 export type MemoryCreatedBy = 'manual' | 'command' | 'extraction' | 'import' | 'system';

@@ -41,6 +41,35 @@ This page says what it protects against, how, and what it does not cover.
 | **Someone on the network using your Ollama** | The Docker setup no longer publishes port 11434. On Windows, Ollama listens on localhost by default — leave `OLLAMA_HOST` unset. | `docker-compose.yml` |
 | **Known-vulnerable dependencies** | `pnpm audit --prod` reported no known vulnerabilities when this was written; re-run it after dependency changes. | — |
 
+## Agent tasks and tools (Phase 4)
+
+An agent task lets a model ask the application to read files, change them
+and start programs. The model is treated as untrusted: it may be wrong, and
+it may be steered by text it reads.
+
+| Threat | Defence | Limit |
+| --- | --- | --- |
+| A model reads or writes outside the project (by guessing a path, `..`, an absolute or UNC path, a drive letter, a link) | Every path is resolved against the approved workspace as text and on the real filesystem, links included; anything outside is refused before the tool runs | Windows forms are unit tested from Linux, not on Windows |
+| Secrets in the project are read or committed | `.env`, keys, certificates and credential folders are unreadable to tools; a commit whose staged diff looks like it contains a secret is refused; child processes get no secret-looking environment variables | Pattern-based: a secret in an ordinary source file with an unusual shape is not recognised |
+| The model does something the user did not want | Writing, running and anything high-impact need approval, decided outside the model and bound to the exact operation; high impact cannot be pre-approved | The user can still approve something harmful |
+| **Prompt injection** through a file, command output, web-like text, a memory, a project note or an MCP server | Not solved by detection. The structure limits it: such text enters the prompt as marked data below the application's rules; it cannot grant a permission; whatever the model then asks for goes through the same validation, workspace guard and approval. A text scan adds a warning label, nothing more | A model that obeys injected text can still *ask* for a harmful action, and can misreport in its summary. The user sees the real request; the facts shown are from tool results |
+| Malformed or invented tool calls | Unknown tools and arguments that do not match the schema are rejected, never "repaired" | — |
+| Runaway loops | Limits on model calls, tool calls, rounds and time; repeated identical failures stop the task | — |
+| Replay of a dangerous step after a crash | Unfinished non-read steps are marked unknown and never re-run automatically | The step may have half-completed; the user must look |
+| Shell injection through arguments | `run_command` passes an argument array with no shell; shell scripts are a separate high-impact tool | — |
+| A malicious MCP server | Local stdio only; never installed or started without approval; its descriptions and results are untrusted data; every tool call needs permission | The server process itself is unconfined and runs as the user |
+| The task claims work it did not do | The result page and stored memory are built from tool results; the model's summary is labelled unverified | — |
+
+**Isolation: there is none.** A program started by an agent task is an
+ordinary process under your account. It is not in a container, a Windows
+Job Object, AppContainer or a restricted token, and it is not cut off from
+the network or from files outside the workspace. cortexchat controls which
+program starts, with which arguments, and that you saw it first. Do not
+approve a program you would not run yourself. A real sandbox is planned
+with the desktop application (Phase 6).
+
+Measurements of these controls: [`AGENT-BENCHMARKS.md`](AGENT-BENCHMARKS.md).
+
 ## Local-only and Private offline
 
 There are two switches with the same effect on models:
@@ -62,6 +91,12 @@ Models run with whatever permissions the app gives them. There are no
 tools yet, so a model can only produce text; when tools arrive
 (roadmap Phase 4) they must be granted by the permission system, never by
 model output, a stored memory or a mode.
+
+For agent tasks, local-only mode also means: a task cannot be given a
+hosted model; a tool that needs the network (`git_push`, a network program,
+a package install) is refused before it starts, without an approval being
+offered. A program that *is* allowed to start is not network-isolated by
+cortexchat. Remote MCP servers cannot be connected in any mode.
 
 ## Turning on network access (phone, second PC)
 

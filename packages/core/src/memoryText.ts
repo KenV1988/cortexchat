@@ -60,6 +60,48 @@ const IRREGULAR: Record<string, string> = {
   spent: 'spend', taught: 'teach', thought: 'think', brought: 'bring', hosted: 'host', hosting: 'host',
 };
 
+/**
+ * Common Estonian words whose inflected forms do not begin with the dictionary
+ * form (vend → venna, tuba → toas, vesi → vett, tegema → teeb), so cutting an
+ * ending cannot connect them. Keys are folded (no diacritics). This is a small
+ * table of frequent words, not a morphological analyser: a word that is not
+ * here and changes its stem is still missed. Forms that are also ordinary
+ * English words ("last", "toad", "load") are left out on purpose.
+ */
+const IRREGULAR_ET_FORMS: Record<string, string[]> = {
+  vend: ['venna', 'vennale', 'vennal', 'vennaga', 'vennalt', 'vennad', 'vendade'],
+  ode: ['oe', 'oele', 'oega', 'oed'],
+  poeg: ['poja', 'poega', 'pojad', 'pojale', 'pojaga'],
+  tutar: ['tutre', 'tutart', 'tutred', 'tutrele', 'tutrega'],
+  sober: ['sobra', 'sopra', 'sobrad', 'sobrale', 'sobraga', 'soprade'],
+  laps: ['lapse', 'lapsed', 'laste', 'lapsi', 'lapsele', 'lastele', 'lastega', 'lapsega'],
+  mees: ['mehe', 'meest', 'mehed', 'meeste', 'mehele', 'mehega', 'mehi'],
+  kasi: ['kae', 'katt', 'kaed', 'kaega', 'kaes', 'katte', 'kate'],
+  tuba: ['toa', 'toas', 'tuppa', 'toast', 'tubade', 'tube', 'tubades'],
+  vesi: ['vee', 'vett', 'vees', 'veega', 'veest', 'vette'],
+  ladu: ['lao', 'laos', 'laost', 'lattu', 'laod', 'ladude'],
+  pood: ['poe', 'poes', 'poest', 'poodi', 'poed', 'poodide', 'poega'],
+  uus: ['uue', 'uut', 'uued', 'uues', 'uude', 'uute', 'uusi', 'uuest', 'uuele'],
+  aeg: ['aja', 'aega', 'ajad', 'aegade'],
+  koht: ['koha', 'kohas', 'kohad', 'kohale', 'kohast'],
+  luba: ['loa', 'loaga', 'loata', 'lubade'],
+  viga: ['vea', 'vead', 'veaga', 'vigade', 'vigu', 'veast'],
+  hind: ['hinna', 'hinda', 'hinnad', 'hindade', 'hinnaga', 'hinnast'],
+  leht: ['lehe', 'lehte', 'lehed', 'lehel', 'lehele', 'lehelt', 'lehtede'],
+  kiri: ['kirja', 'kirjad', 'kirjas', 'kirjale', 'kirjade'],
+  pilt: ['pildi', 'pilti', 'pildid', 'pildil', 'piltide'],
+  pank: ['panga', 'panka', 'pangas', 'pangad', 'pangast', 'pangale'],
+  mote: ['motte', 'motted', 'motet', 'motete'],
+  minema: ['laheb', 'lahen', 'lahme', 'lahevad', 'laks', 'laksin', 'laksid', 'lainud', 'minna', 'mindud'],
+  tegema: ['teeb', 'teen', 'teeme', 'teevad', 'tegi', 'tegin', 'tegid', 'tehtud', 'teha', 'teinud'],
+  tulema: ['tuleb', 'tulen', 'tuleme', 'tulevad', 'tulin', 'tulid', 'tulnud', 'tulla'],
+  nagema: ['naeb', 'naen', 'naeme', 'naevad', 'nagi', 'nagin', 'nainud', 'naha'],
+};
+for (const [lemma, forms] of Object.entries(IRREGULAR_ET_FORMS)) for (const form of forms) IRREGULAR[form] ??= lemma;
+// "poega" is both "son" (partitive) and a rare form of "shop"; the family word wins.
+IRREGULAR.poega = 'poeg';
+delete IRREGULAR.naha; // also "of the skin / leather"
+
 export function stem(word: string): string {
   let w = foldText(word);
   w = IRREGULAR[w] ?? w;
@@ -101,7 +143,8 @@ const MAX_ENDING = 6;
 export function stemMatches(queryStem: string, word: string): boolean {
   const w = foldText(word);
   // An ending, not a second word: "raamat" finds raamatut and raamatutega, not raamatupidaja.
-  return (w.startsWith(queryStem) && w.length - queryStem.length <= MAX_ENDING) || (queryStem.length > MIN_STEM && stem(w) === queryStem);
+  // An irregular form is matched through its dictionary form whatever its length ("toas" for the stem of "tuba").
+  return (w.startsWith(queryStem) && w.length - queryStem.length <= MAX_ENDING) || (queryStem.length > MIN_STEM && stem(w) === queryStem) || (w in IRREGULAR && stem(w) === queryStem);
 }
 
 /** Share of the smaller stem set found in the larger: 1 for the same statement, near 0 for unrelated ones. */

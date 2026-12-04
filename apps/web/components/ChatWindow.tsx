@@ -213,6 +213,21 @@ export function ChatWindow({ conversationId, initialMessages = [], initialMemory
     abortRef.current?.abort();
   }
 
+  /** Starts the typed text as an agent task. The request is assessed first (no model involved): a simple question is better answered by a normal reply. */
+  async function startAgentTask(text: string) {
+    try {
+      const verdict = await api<{ suggestAgent: boolean; suggestedProfile: string }>('/api/agent/assess', { method: 'POST', body: { text } });
+      if (!verdict.suggestAgent && !confirm('This looks like something a normal reply can answer. Start an agent task anyway?')) return;
+      const { task } = await api<{ task: { id: string } }>('/api/agent/tasks', {
+        method: 'POST',
+        body: { objective: text, profile: verdict.suggestedProfile, ...(convIdRef.current ? { conversationId: convIdRef.current } : {}), ...(memoryInfo.temporary ? { temporary: true } : {}) },
+      });
+      router.push(`/agents/${task.id}`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'The agent task could not be started.');
+    }
+  }
+
   return (
     <div className="flex h-full flex-col">
       <ConversationMemoryBar
@@ -295,6 +310,7 @@ export function ChatWindow({ conversationId, initialMessages = [], initialMemory
         onModeChange={(mode) => void changeMode(mode)}
         localOnly={config?.localOnly}
         localOnlyLocked={config?.localOnlyByEnvironment}
+        onAgentTask={(text) => void startAgentTask(text)}
       />
     </div>
   );

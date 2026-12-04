@@ -150,6 +150,17 @@ escalation; omit them and it runs entirely offline against Ollama.
   simple questions, code, math, writing, and planning. It degrades
   transparently (not silently) when a request needs a capability that
   isn't configured.
+- **Agent tasks with tools** — a task works in steps inside a folder you
+  approved: it reads and searches files, proposes edits as diffs, runs
+  checks, uses Git and a calculator, and asks before anything that changes
+  a file or starts a program. Permissions are decided by the application,
+  not the model; every step and its real result is recorded; completion is
+  checked from tool results. Local MCP servers (stdio) can add tools after
+  you approve them. Built and tested against a scripted stand-in — **not
+  yet run with a real model**. Programs run as ordinary processes under
+  your account; this is not a sandbox.
+  ([docs/AGENTS.md](docs/AGENTS.md), [docs/TOOLS.md](docs/TOOLS.md),
+  [docs/PERMISSIONS.md](docs/PERMISSIONS.md))
 - **Dark/light theme, markdown, code highlighting, conversation
   history/folders/pinning** — the baseline ChatGPT-like UX.
 - **Installable on desktop, Android, and iOS** — a PWA manifest, icons,
@@ -178,6 +189,17 @@ honest list of what's next and in what order.
   Run the two commands in
   [installers/windows/README.md](installers/windows/README.md) to verify
   your installation.
+- **Agent tasks have not been driven by a real model.** The controls
+  (workspace guard, permissions, limits, verification, recovery) are
+  tested and benchmarked with a scripted model; whether your local model
+  picks sensible tools and writes correct patches is unknown until you run
+  `pnpm verify:runtime --app http://127.0.0.1:3000 --agent`. Windows
+  behaviour of the path guard and process handling is unit tested from
+  Linux, not run on Windows. See
+  [docs/AGENT-BENCHMARKS.md](docs/AGENT-BENCHMARKS.md).
+- **Commands an agent runs are not sandboxed.** A program you approve runs
+  under your account and can do what you can do.
+- **No internet research, document ingestion or image input yet** (Phase 5).
 - **Model sizes in the catalog are not first-hand** and memory needs are
   estimates until a model has run once. See [docs/MODELS.md](docs/MODELS.md).
 - **Limits are checks before loading, not a hard cap.** Windows does not
@@ -211,6 +233,10 @@ honest list of what's next and in what order.
 - [Always-on: 24/7 server + phone access from anywhere](docs/ALWAYS-ON.md)
 - [Security model and network access](docs/SECURITY.md)
 - [Local models: catalog, sources, what is verified](docs/MODELS.md)
+- [Long-term memory](docs/MEMORY.md)
+- [Agent tasks](docs/AGENTS.md) · [Tools](docs/TOOLS.md) ·
+  [Permissions and MCP](docs/PERMISSIONS.md) ·
+  [Agent benchmarks](docs/AGENT-BENCHMARKS.md)
 - [Development roadmap](DEVELOPMENT-ROADMAP.md)
 - [Windows one-click installer](installers/windows/README.md) — a
   double-click `.bat` that installs Node, downloads cortexchat, builds it,
@@ -251,7 +277,9 @@ pnpm lint
 pnpm --filter @cortexchat/web dev
 pnpm eval --model <installed model>     # needs a real Ollama
 pnpm verify:runtime                     # needs a real Ollama
+pnpm verify:runtime --app http://127.0.0.1:3000 --agent   # plus one small real agent task
 pnpm bench:memory --all                 # memory retrieval benchmark, no model needed
+pnpm bench:agent                        # agent control benchmark, scripted model, no model needed
 ```
 
 Generating a new DB migration after changing `packages/db/src/schema.ts`:
@@ -270,8 +298,10 @@ Rough order, each phase assumed to land with the same bar (real, tested,
 running — not stubbed):
 
 (Superseded by the nine-phase list in DEVELOPMENT-ROADMAP.md. Phase 3,
-intelligent persistent memory, is implemented; Phase 4 is advanced
-reasoning and autonomous agents.)
+intelligent persistent memory, and Phase 4, advanced reasoning and
+autonomous agents with tools, are implemented and awaiting verification
+with a real model on Windows; Phase 5 is documents, vision and internet
+research. Items 3 and 4 below are what Phase 4 built, without a sandbox.)
 
 1. **Multimodal**: image upload, a vision-capable adapter, OCR, audio
    transcription — closing the gap noted above.

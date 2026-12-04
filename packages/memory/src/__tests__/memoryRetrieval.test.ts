@@ -99,7 +99,7 @@ describe('embedding indexer', () => {
     const embedder = fakeEmbedder();
 
     const first = await indexPendingEmbeddings(store, embedder, 2);
-    expect(first).toEqual({ embedded: 2, failed: 0, more: true });
+    expect(first).toEqual({ embedded: 2, failed: 0, suppressed: 0, more: true });
     let more = first.more;
     while (more) more = (await indexPendingEmbeddings(store, embedder, 2)).more;
 
@@ -122,7 +122,7 @@ describe('embedding indexer', () => {
     expect(store.embeddingStatus('fake:fake-embed')).toEqual({ total: 2, indexed: 0, pending: 2, failed: 0 });
 
     // Backend returns: the same items are embedded on the next run.
-    expect(await indexPendingEmbeddings(store, fakeEmbedder())).toEqual({ embedded: 2, failed: 0, more: false });
+    expect(await indexPendingEmbeddings(store, fakeEmbedder())).toEqual({ embedded: 2, failed: 0, suppressed: 0, more: false });
   });
 
   it('isolates one item the backend rejects and gives up on it only after repeated attempts', async () => {
@@ -132,7 +132,7 @@ describe('embedding indexer', () => {
     const embedder = fakeEmbedder('fake-embed', (t) => t.includes('POISON'));
 
     const run = await indexPendingEmbeddings(store, embedder);
-    expect(run).toEqual({ embedded: 2, failed: 1, more: true });
+    expect(run).toEqual({ embedded: 2, failed: 1, suppressed: 0, more: true });
 
     for (let i = 1; i < MAX_EMBEDDING_ATTEMPTS; i++) {
       // Only the poisoned item is left, so each further run fails "for every item".
@@ -159,8 +159,8 @@ describe('embedding indexer', () => {
     // Before reindexing, items remain discoverable by keyword.
     expect(await store.retrieve({ text: 'python', embedding: [0.01, 0.01, 1, 0.01], embeddingModel: 'fake:new-embed', limit: 10 })).toHaveLength(4);
 
-    expect(await indexPendingEmbeddings(store, newModel, 3)).toEqual({ embedded: 3, failed: 0, more: true });
-    expect(await indexPendingEmbeddings(store, newModel, 3)).toEqual({ embedded: 1, failed: 0, more: false });
+    expect(await indexPendingEmbeddings(store, newModel, 3)).toEqual({ embedded: 3, failed: 0, suppressed: 0, more: true });
+    expect(await indexPendingEmbeddings(store, newModel, 3)).toEqual({ embedded: 1, failed: 0, suppressed: 0, more: false });
     expect((await store.all()).every((m) => m.embeddingModel === 'fake:new-embed')).toBe(true);
   });
 

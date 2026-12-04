@@ -8,6 +8,8 @@ import { KINDS, KIND_LABEL, TRUST_HINT, formatDate, type Kind, type MemoryDetail
 const PROVENANCE: Record<string, string> = {
   user_explicit: 'You said this',
   user_confirmed: 'You confirmed this',
+  user_stated: 'You said this in a conversation (not confirmed as a lasting fact)',
+  tool_verified: 'Recorded from the results of an agent task (not confirmed by you)',
   inferred: 'Worked out from a conversation (not stated by you)',
   assistant: 'Said by the assistant (unverified)',
   external: 'From outside content (unverified)',

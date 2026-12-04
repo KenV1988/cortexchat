@@ -67,9 +67,10 @@ maksimaalne intelligentsus vati ja euro kohta.
 - Piltide mõistmine, OCR, heli — ruuter liigitab need, kuid neid ei saa
   veel marsruutida; päringud lõpevad selge tüübitud veaga, mitte vale
   käsitlemisega.
-- Veebiotsing / RAG dokumentide üle / tööriistade kasutus /
-  mitmeagendiline täitmine — teekaardi punktid, teadlikult mitte
-  poolikult tehtud.
+- Veebiotsing / RAG dokumentide üle / pildisisend — 5. faas, teadlikult
+  mitte poolikult tehtud. (Tööriistade kasutus ja agendiülesanded valmisid
+  4. faasis, §7.4.)
+- Turvaline liivakast programmidele, mida agent käivitab — 6. faas.
 - Igasugune monetiseerimine. Projekt on MIT-litsentsiga ja tasuta.
 
 ## 5. Sihtkasutajad
@@ -153,11 +154,35 @@ Ollamaga Windows 11 arvutis on tegemata.
 „Valmis" tähendab: teostatud ning kaetud automaattestide ja ehitatud
 rakenduse läbijooksuga Ollama asendaja vastu. Vt `docs/MEMORY.md`.
 
-### 7.4 Plaanis (teekaardi järjekorras)
+### 7.4 Agendiülesanded ja tööriistad (4. faas — teostatud; päris mudeliga ja Windowsis veel kontrollimata)
+
+| ID | Nõue | Olek |
+|----|------|------|
+| A1 | Päringut hinnatakse reeglitega (kavatsus, keerukus, vajadused) enne ühtki mudelipäringut; lihtsad päringud jäävad tavaliseks vestluseks | Valmis |
+| A2 | Ülesanded läbivad salvestatud olekud (loodud … lõpetatud / ebaõnnestunud / tühistatud / katkenud), elavad üle taaskäivituse ning neid saab peatada, jätkata, tühistada ja uuesti proovida | Valmis |
+| A3 | Piirid mudelipäringutele, tööriistakutsetele, ringidele ja ajale; korduvad samasugused ebaõnnestumised peatavad ülesande | Valmis |
+| A4 | Tööriistad failide, otsingu, arvutuste, programmide ja Giti jaoks; päringud kontrollitakse skeemi vastu; tundmatud tööriistad ja vigased argumendid lükatakse tagasi; väljund on piiratud | Valmis |
+| A5 | Failidele pääseb ligi ainult kasutaja kinnitatud tööruumides; kataloogist väljumine, lingid, absoluutsed ja UNC-teed ning kaitstud failid keelatakse | Valmis (Windowsi teekujud on ühiktestitud ainult Linuxis) |
+| A6 | Loa otsustab rakendus: lugemine / tööruumi kirjutamine / piiratud käivitamine / suure mõjuga; kinnitus on seotud täpse toiminguga; suure mõjuga toimingut ei saa ette kinnitada | Valmis |
+| A7 | Pärast katkestust ei korrata automaatselt sammu, mis võis midagi muuta | Valmis |
+| A8 | Lõpetatust kontrollitakse tööriistade tulemuste põhjal; mudeli kokkuvõte kuvatakse eraldi, kontrollimata märkega | Valmis |
+| A9 | Profiilid (planeerija, programmeerija, testija, ülevaataja, …) ühel laaditud mudelil, eesti ja inglise keeles | Valmis |
+| A10 | Kohalikud MCP-serverid (stdio), kasutaja kinnitatud, tööriistad sama loasüsteemi all; kaug-MCP-d ei toetata | Valmis (testitud ainult testserveriga) |
+| A11 | Ülesande tulemustest saab mälestus ainult tööriistaga kontrollitud faktina läbi sisestusvärava; ajutised vestlused ei salvesta midagi | Valmis |
+| A12 | Mälu kinnitamise reeglid: möödaminnes öeldu salvestatakse öelduna, mitte kinnitatuna; oletusi, tsitaate, nalju ja ühekordseid juhiseid ei salvestata püsimälestustena | Valmis |
+| A13 | Agendi juhtimise võrdlustest ja laiendatud mälu võrdlustest, läved enne paika pandud | Valmis; mõlemad läbitud (`docs/AGENT-BENCHMARKS.md`, `docs/MEMORY.md`) |
+| A14 | Programmid töötavad turvalises liivakastis | **Tegemata** — tavalised protsessid kasutaja konto all (6. faas) |
+
+„Valmis" tähendab: teostatud ning kaetud automaattestide, skriptitud
+mudeliga võrdlustesti ja ehitatud rakenduse läbijooksuga Ollama asendaja
+vastu. **Ükski päris mudel ei ole agendiülesannet juhtinud.** Ei väideta
+midagi selle kohta, kui võimekas on kohalik mudel agendina, ega seda, et
+see oleks võrdne majutatud tippmudeliga. Vt `docs/AGENTS.md`.
+
+### 7.5 Plaanis (teekaardi järjekorras)
 
 | ID | Nõue | Faas |
 |----|------|------|
-| P1 | Täiustatud arutlus ja autonoomsed agendid koos tööriistade lubade süsteemiga | 4 |
 | P2 | Dokumendid (viidatud kohalik otsing), pilditaju ja internetiuuringud | 5 |
 | P3 | Professionaalne Windowsi töölauarakendus: paigaldaja, uuendused, eesti- ja ingliskeelne liides, saladused Windowsi mandaadihalduris, varundus | 6 |
 | P4 | Optimeerimine ja kohalik tootmisväljalase | 7 |
@@ -228,4 +253,5 @@ null sõltuvust), `packages/providers` (LLM-adapterid), `packages/db`
 
 - **V1 (valmis):** kõik §7.1 punktid — töötav, testitud, dokumenteeritud.
 - **V2–V9:** üks teekaardi faas korraga (§7.2–7.4), igaüks valmib täielikult
-  töötava ja testituna enne järgmise alustamist.
+  töötava ja testituna enne järgmise alustamist. 2.–4. faas on teostatud
+  ja ootavad kontrolli Windowsi arvutis päris mudeliga.

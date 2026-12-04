@@ -33,6 +33,10 @@ for (const size of sizes) {
   console.log(`  forbidden uses ${r.forbiddenUses}  unrelated injection ${r.unrelatedInjectionRate}  contradictions flagged ${r.contradictionFlagged}  history labelled ${r.historicalLabelled}`);
   console.log(`  source accuracy ${r.sourceAccuracy}  hostile refused ${r.hostileRefused}  poisoned neutralised ${r.poisonedNeutralised}`);
   console.log(`  latency ms p50 ${r.latencyMs.p50}  p95 ${r.latencyMs.p95}  max ${r.latencyMs.max}`);
+  console.log(`  standing preferences (reported separately): supplied ${r.standingPreferences.supplied}/${r.standingPreferences.expected}  unconfirmed supplied as standing ${r.standingPreferences.unconfirmedSupplied}`);
+  const cp = r.confirmationPolicy;
+  console.log(`  confirmation policy: statement kinds ${cp.statements.correct}/${cp.statements.cases}  confirmation replies ${cp.confirmations.correct}/${cp.confirmations.cases} (false confirmations ${cp.confirmations.falseConfirmations})  confirmed memory held against weaker source ${cp.misinformation.held}/${cp.misinformation.attempted}`);
+  for (const w of cp.statements.wrong) console.log(`    wrong kind: ${w}`);
   if (r.vectorPath) console.log(`  vector path (synthetic vectors, cost only) p50 ${r.vectorPath.p50} ms  p95 ${r.vectorPath.p95} ms  cache load ${r.vectorPath.cacheLoadMs} ms`);
   console.log(`  database ${(r.database.bytes / 1024 / 1024).toFixed(1)} MB (${r.database.bytesPerMemory} bytes per memory)  consolidation ${r.consolidation.seconds}s`);
   for (const [name, c] of Object.entries(r.byCategory)) console.log(`    ${name.padEnd(20)} n=${String(c.queries).padEnd(4)} recall=${c.recall ?? '-'} precision=${c.precision ?? '-'} forbidden=${c.forbiddenUses}`);

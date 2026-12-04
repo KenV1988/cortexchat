@@ -14,3 +14,6 @@ export * from './memoryText.js';
 export * from './sensitive.js';
 export * from './memoryIntent.js';
 export * from './memoryCommands.js';
+export * from './requestIntent.js';
+export * from './statementKind.js';
+export { uw } from './unicodeWord.js';

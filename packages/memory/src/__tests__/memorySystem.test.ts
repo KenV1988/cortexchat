@@ -487,7 +487,9 @@ describe('automatic extraction (scripted model; says nothing about a real model\
     const run = await extractConversationMemories(deps(extract), 'c1');
     expect(run).toMatchObject({ status: 'done', stored: 1, chunks: 1 });
     const record = store.list().items[0]!;
-    expect(record).toMatchObject({ provenance: 'user_explicit', confirmation: 'confirmed', createdBy: 'extraction', sourceMessageId: m1, conversationId: 'c1' });
+    // Observed in the user's message, not confirmed by them: stored as such (docs/MEMORY.md, "Confirmation policy").
+    expect(record).toMatchObject({ provenance: 'user_stated', confirmation: 'unconfirmed', createdBy: 'extraction', sourceMessageId: m1, conversationId: 'c1' });
+    expect(record.confidence).toBeLessThanOrEqual(0.9);
     expect(store.sources(record.id)[0]).toMatchObject({ messageId: m1, conversationId: 'c1' });
     expect(graph.entitiesOf(record.id).map((e) => e.name).sort()).toEqual(['Astro', 'WordPress', 'kenshop.ee']);
 
@@ -519,6 +521,124 @@ describe('automatic extraction (scripted model; says nothing about a real model\
     ]);
     await extractConversationMemories(deps(extract), 'c1');
     expect(store.list().items[0]).toMatchObject({ provenance: 'user_confirmed', confirmation: 'confirmed', kind: 'decision' });
+  });
+
+  it('does not take an agreement for more than it is (incorrect confirmation attempts)', async () => {
+    const cases: Array<{ assistant: string; reply: string; quote: string }> = [
+      // An assertion is not a proposal: "ok" to it confirms nothing.
+      { assistant: 'Your shop runs on PostgreSQL 16 at Hetzner.', reply: 'ok', quote: 'shop runs on PostgreSQL 16 at Hetzner' },
+      // A qualified yes.
+      { assistant: 'I suggest release/YYYY-MM for release branches.', reply: 'Yes, but not for hotfixes', quote: 'release/YYYY-MM for release branches' },
+      { assistant: 'Soovitan kasutada release/YYYY-MM harusid.', reply: 'Jah, aga mitte alati', quote: 'release/YYYY-MM harusid' },
+      // Indifference and a counter-question.
+      { assistant: 'Shall we deploy every Friday?', reply: 'ok whatever', quote: 'deploy every Friday' },
+      { assistant: 'Shall we deploy every Friday?', reply: 'Sure? Why Friday', quote: 'deploy every Friday' },
+      // A refusal.
+      { assistant: 'Shall we deploy every Friday?', reply: 'Ei, mitte reedel', quote: 'deploy every Friday' },
+    ];
+    for (const [i, c] of cases.entries()) {
+      const id = `conf-${i}`;
+      addConversation(id);
+      addMessage(id, 'user', 'What do you think about how we should run the shop project in general?');
+      addMessage(id, 'assistant', c.assistant);
+      addMessage(id, 'user', c.reply);
+      const run = await extractConversationMemories(deps(scripted([{ memories: [{ content: c.assistant.replace(/[?.]$/, ''), kind: 'decision', source: 'user_confirmed', message: 'm2', quote: c.quote }] }])), id);
+      expect(run.stored, `${c.assistant} / ${c.reply}`).toBe(0);
+      expect(run.dropped.assistant_only, `${c.assistant} / ${c.reply}`).toBe(1);
+    }
+    expect(store.list().items).toHaveLength(0);
+  });
+
+  it('does not confirm an assistant statement the user agreed to several messages later', async () => {
+    addConversation('c1');
+    addMessage('c1', 'user', 'How should we name the release branches for the shop project?');
+    addMessage('c1', 'assistant', 'I suggest release/YYYY-MM for release branches.');
+    addMessage('c1', 'assistant', 'Should I also write the changelog for you now?');
+    addMessage('c1', 'user', 'Jah');
+    const run = await extractConversationMemories(deps(scripted([{ memories: [{ content: 'Release branches are named release/YYYY-MM', kind: 'decision', source: 'user_confirmed', message: 'm2', quote: 'release/YYYY-MM for release branches' }] }])), 'c1');
+    expect(run.stored).toBe(0);
+  });
+
+  it('keeps a standing rule the user set in their own words, and only observes an ordinary statement', async () => {
+    addConversation('c1');
+    addMessage('c1', 'user', 'From now on always answer me in Estonian. I also like dark roast coffee quite a lot.');
+    const run = await extractConversationMemories(
+      deps(
+        scripted([
+          {
+            memories: [
+              { content: 'Always answer in Estonian', kind: 'preference', source: 'user_stated', message: 'm1', quote: 'always answer me in Estonian' },
+              { content: 'The user likes dark roast coffee', kind: 'preference', source: 'user_stated', message: 'm1', quote: 'I also like dark roast coffee' },
+            ],
+          },
+        ]),
+      ),
+      'c1',
+    );
+    expect(run.stored).toBe(2);
+    const byContent = Object.fromEntries(store.list().items.map((r) => [r.content, r]));
+    expect(byContent['Always answer in Estonian']).toMatchObject({ provenance: 'user_explicit', confirmation: 'confirmed' });
+    expect(byContent['The user likes dark roast coffee']).toMatchObject({ provenance: 'user_stated', confirmation: 'unconfirmed' });
+  });
+
+  it('does not remember hypotheticals, examples, quotations or jokes, in Estonian or English', async () => {
+    const said: Array<[string, string, string]> = [
+      ['If I were using Windows, I would install everything with winget.', 'I would install everything with winget', 'hypothetical'],
+      ['Oletame, et ma elan Berliinis ja töötan pangas.', 'ma elan Berliinis ja töötan pangas', 'hypothetical'],
+      ['For example, I could say that I like cats more than dogs.', 'I like cats more than dogs', 'example'],
+      ['Näiteks võiksin öelda, et mulle meeldivad kassid rohkem.', 'mulle meeldivad kassid rohkem', 'example'],
+      ['My boss said we use Jira for every single project.', 'we use Jira for every single project', 'quotation'],
+      ['Ülemus ütles, et me kasutame Jirat kõigis projektides.', 'me kasutame Jirat kõigis projektides', 'quotation'],
+      ['The log line says "I prefer tabs over spaces" for some reason.', 'I prefer tabs over spaces', 'quotation'],
+      ['I am the king of Estonia, just kidding.', 'I am the king of Estonia', 'joke'],
+      ['Ma elan tegelikult Kuul, tegin nalja.', 'Ma elan tegelikult Kuul', 'joke'],
+    ];
+    for (const [i, [message, quote, reason]] of said.entries()) {
+      const id = `hyp-${i}`;
+      addConversation(id);
+      addMessage(id, 'user', message);
+      const run = await extractConversationMemories(deps(scripted([{ memories: [{ content: quote, kind: 'fact', source: 'user_stated', message: 'm1', quote }] }])), id);
+      expect(run.stored, message).toBe(0);
+      expect(run.dropped[reason as 'joke'], message).toBe(1);
+    }
+    expect(store.list().items).toHaveLength(0);
+  });
+
+  it('keeps a temporary instruction short-lived and never makes it a standing rule', async () => {
+    addConversation('c1');
+    addMessage('c1', 'user', 'For now always answer me in English please.');
+    addConversation('c2');
+    addMessage('c2', 'user', 'Seekord vasta mulle alati väga lühidalt.');
+    await extractConversationMemories(deps(scripted([{ memories: [{ content: 'Answer in English', kind: 'preference', source: 'user_stated', message: 'm1', quote: 'always answer me in English', longevity: 'permanent' }] }])), 'c1');
+    await extractConversationMemories(deps(scripted([{ memories: [{ content: 'Vasta väga lühidalt', kind: 'preference', source: 'user_stated', message: 'm1', quote: 'vasta mulle alati väga lühidalt', longevity: 'permanent' }] }])), 'c2');
+    const items = store.list().items;
+    expect(items).toHaveLength(2);
+    for (const r of items) expect(r).toMatchObject({ provenance: 'user_stated', confirmation: 'unconfirmed', longevity: 'short' });
+  });
+
+  it('does not let an observed statement overwrite a confirmed one; it is flagged instead', async () => {
+    const confirmed = ingestor.ingest({ kind: 'preference', content: 'Answers should be short', subject: 'answers', attribute: 'length', provenance: 'user_explicit', createdBy: 'command' }, POLICY);
+    if (confirmed.status !== 'stored') throw new Error('setup failed');
+    addConversation('c1');
+    addMessage('c1', 'user', 'Honestly I think I like long detailed answers these days.');
+    const run = await extractConversationMemories(
+      deps(scripted([{ memories: [{ content: 'Answers should be long and detailed', kind: 'preference', subject: 'answers', attribute: 'length', source: 'user_stated', message: 'm1', quote: 'I like long detailed answers', replaces_earlier: true }] }])),
+      'c1',
+    );
+    expect(run).toMatchObject({ stored: 1, superseded: 0, conflicts: 1 });
+    expect(store.getRecord(confirmed.record.id)).toMatchObject({ status: 'current', confirmation: 'confirmed' });
+  });
+
+  it('never confirms an observed statement by repetition alone', async () => {
+    for (const id of ['r1', 'r2', 'r3', 'r4', 'r5']) {
+      addConversation(id);
+      addMessage(id, 'user', 'We host the shop on Hetzner in Helsinki.');
+      await extractConversationMemories(deps(scripted([{ memories: [{ content: 'The shop is hosted on Hetzner in Helsinki', kind: 'fact', source: 'user_stated', message: 'm1', quote: 'host the shop on Hetzner in Helsinki' }] }])), id);
+    }
+    const items = store.list().items;
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ provenance: 'user_stated', confirmation: 'unconfirmed' });
+    expect(items[0]!.confidence).toBeLessThanOrEqual(0.9);
   });
 
   it('drops a proposal whose quote is not in the cited message, and downgrades one the message does not support', async () => {

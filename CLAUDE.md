@@ -4,7 +4,8 @@ Local-first personal AI assistant that routes each message to the cheapest
 capable model. Read `README.md`, `docs/ARCHITECTURE.md` and
 `DEVELOPMENT-ROADMAP.md` before non-trivial work; the ADRs in `docs/adr/`
 explain the provider interface, routing strategy and memory design,
-`docs/MEMORY.md` describes long-term memory as built, and
+`docs/MEMORY.md` describes long-term memory as built, `docs/AGENTS.md`,
+`docs/TOOLS.md` and `docs/PERMISSIONS.md` describe agent tasks, and
 `docs/SECURITY.md` is the threat model.
 
 ## Permanent product requirements
@@ -46,6 +47,7 @@ packages/system      Hardware detection, memory budget, model fit, inference sch
 packages/providers   OpenAI / Anthropic / Ollama / llama.cpp / OpenRouter adapters, Ollama runtime control, runtime URL policy
 packages/db          SQLite schema + migrations (Drizzle ORM), durable job queue, settings and model statistics stores
 packages/memory      Context assembler, recent-message window, hierarchical summarizer, memory store, ingestion gate, extraction validator, retriever, graph, projects, consolidation, export/import, embedding indexer, retrieval benchmark
+packages/agent       Agent tasks: tool registry and tools (files, search, math, programs, Git), workspace guard, permission engine, task store, runner (state machine, limits, verification), profiles, MCP stdio client, control benchmark — depends on core and db only
 packages/eval        Evaluation tasks, graders and runner (`pnpm eval`); developer tool, not used by the app
 config/models.yaml   Model catalog — descriptions and the hosted ladder; installed models are read live
 installers/windows   One-click .bat installer, start/stop/autostart scripts, diagnostics script
@@ -67,6 +69,8 @@ pnpm --filter <package> test           # targeted run, e.g. @cortexchat/core
 pnpm eval --model <installed model>    # evaluation set against a real local model
 pnpm verify:runtime                    # real-runtime checks against the Ollama on this computer
 pnpm bench:memory --all                # memory retrieval benchmark (no model); thresholds are fixed in packages/memory/src/benchmark
+pnpm bench:agent                       # agent control benchmark (scripted model); criteria are fixed in packages/agent/src/benchmark
+pnpm verify:runtime --app <url> --agent   # adds one small real agent task in a temporary folder
 ```
 
 After changing `packages/db/src/schema.ts`, generate a migration:
@@ -103,7 +107,9 @@ The web server is started through `apps/web/scripts/start.mjs` (`pnpm dev`,
   conversation.
 - **Every prompt goes through the context assembler.** `assembleContext`
   (`packages/memory`) with `planContextBudget` (`packages/core`) is the only
-  place a model prompt is built. It must fit the window the model actually
+  place a chat prompt is built; an agent step's prompt is built only by
+  `fitTranscript` (`packages/agent`), on the same `planContextBudget` and
+  under the same guarantees. It must fit the window the model actually
   runs with (system text, summary, memories, documents, tool definitions,
   recent messages and the reply reserve all counted). Recent messages are
   one unbroken run ending at the latest message; anything left out is
@@ -207,6 +213,45 @@ The web server is started through `apps/web/scripts/start.mjs` (`pnpm dev`,
   internet. Never publish the Ollama port.
 - **Every confirmed defect gets a regression test** that fails without the
   fix. Never weaken or delete a test to make it pass.
+- **A verbatim statement is not a confirmation.** Extraction stores a
+  remark as `user_stated` (unconfirmed); only a memory command, an explicit
+  standing statement or the user's confirmation makes it confirmed
+  (`packages/core/src/statementKind.ts`, `docs/MEMORY.md`). Hypotheticals,
+  quotations, jokes and one-off instructions never become standing
+  memories. Paraphrase detection is bounded — do not describe it as
+  complete.
+- **The agent's permissions are decided outside the model.**
+  `decide` (`packages/agent/src/permissions.ts`) classifies every tool
+  call from its real arguments. Nothing a model writes or reads — a file,
+  tool output, a memory, a profile, an MCP description — can grant or widen
+  a permission. An approval is bound to the operation hash; a changed
+  operation needs a new approval; high impact is never pre-approved.
+- **Every agent file path goes through the workspace guard**
+  (`packages/agent/src/workspace.ts`), textually and on the real
+  filesystem. Tools never touch `fs` with a path the guard did not return.
+- **Malformed tool requests are rejected, not repaired.** Unknown tool,
+  unknown argument or wrong type: refuse and tell the model. Tool output
+  is cut to size before it enters a prompt.
+- **A task reports only what a tool returned.** The outcome and anything
+  stored as memory come from tool results; the model's closing text is
+  labelled unverified. Task memory is `tool_verified`, goes through
+  `MemoryIngestor.ingest`, and asks `taskMemoryState`.
+- **Never replay a non-read step after an interruption.** It is marked
+  "outcome unknown" and the user decides.
+- **Programs are started with an argument array, never a shell string,**
+  through `runProcess`. This is not a sandbox and must not be called one —
+  in code comments, UI, `GET /api/system` or docs.
+- **Agent loops are bounded** (model calls, tool calls, rounds, time,
+  repeated failures). No unlimited mode. No invented progress
+  percentages; show counts against limits.
+- **Roles are not independent experts.** Planner, executor and reviewer
+  are one model called in turn and are described that way.
+- **MCP is local stdio only.** A server is never installed or started
+  without the user's approval; its descriptions and results are untrusted
+  data; its tools pass the same permission engine. No remote MCP.
+- **Agent benchmark criteria are not relaxed to pass**
+  (`packages/agent/src/benchmark`), and a scripted-model result is never
+  described as what a real model can do.
 - **Stay inside the current roadmap phase** (`DEVELOPMENT-ROADMAP.md`) and
   update that file's status section when a phase's work lands.
 - Keep `README.md` and `docs/` in sync when behaviour or commands change.

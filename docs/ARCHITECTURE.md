@@ -18,6 +18,9 @@ apps/web
   ├─ packages/memory
   │    ├─ packages/core
   │    └─ packages/db
+  ├─ packages/agent       (tools, workspace guard, permission engine, task store, runner, MCP client)
+  │    ├─ packages/core
+  │    └─ packages/db
   ├─ packages/providers
   │    └─ packages/core
   ├─ packages/system      (Node built-ins only)
@@ -218,6 +221,68 @@ a preference or goal starts above a summary. The app does not forget by
 decay: `prune()` still exists on the store but nothing calls it. Stale
 memories are archived only if the user sets a period, never when pinned
 or confirmed, and archiving can be undone.
+
+## Agent layer (Phase 4)
+
+`packages/agent` holds everything that decides and records what an agent
+task does. It depends on `core` (types, `assessRequest`, the context
+budget) and `db` (tables), on zod and on the official MCP SDK. It does not
+import a provider: the model is handed to it as a function.
+
+```
+apps/web/lib/server/agents.ts        wiring: model choice, scheduler, memory, queue of tasks
+        │
+        ▼
+AgentRunner (runner.ts)              one task through its state machine
+  ├─ assessRequest (core)            intent, complexity, needs — rules, no model
+  ├─ fitTranscript (transcript.ts)   prompt for the model's real window, via planContextBudget
+  ├─ ToolRegistry (registry.ts)      validate name + arguments (zod, strict)
+  ├─ decide (permissions.ts)         read / workspace write / restricted execution / high impact
+  ├─ tools/*                         fs, search, math, terminal, git — through workspace.ts and process.ts
+  ├─ McpManager (mcp.ts)             local stdio servers; their tools enter the same registry
+  └─ AgentStore (taskStore.ts)       tasks, steps, approvals, grants, workspaces, MCP servers (SQLite)
+```
+
+Design decisions:
+
+- **The model proposes; the application disposes.** A model reply is
+  parsed into requests. Each is validated, classified by the permission
+  engine from its real arguments, and either run, refused or turned into an
+  approval request for the user. No text a model produces or reads can
+  change that decision.
+- **The record is the state.** Every step is written before and after it
+  runs. `run()` continues from the stored record, so a pause, an approval
+  that arrives an hour later and a restart are the same code path. On
+  start-up, anything left "running" becomes `INTERRUPTED` and unfinished
+  non-read steps become "outcome unknown" — never replayed.
+- **Facts and claims are kept apart.** The outcome of a task is built from
+  tool results (files written with their hashes, commands with exit codes,
+  commits). The model's closing text is stored beside it and labelled.
+  Verification uses only the facts.
+- **One model, called in turn.** Planner, executor and reviewer are roles;
+  the reviewer's verdict is shown as the same model's opinion.
+- **Agent prompts do not go through `assembleContext`.** That assembler
+  builds a chat turn (summary, recent window, recalled memories). An agent
+  step has a different shape — objective, rules, a transcript of calls and
+  results — so it has its own fitter, `fitTranscript`, built on the same
+  `planContextBudget`, with the same guarantees: fits the real window,
+  newest steps unbroken, omissions marked.
+- **Not a sandbox.** `process.ts` starts a program with an argument array,
+  no shell, a filtered environment, bounded output and a kill of the whole
+  process tree. It does not confine the program. This is stated in the UI,
+  in `GET /api/system` and in the docs.
+
+Full behaviour: [`AGENTS.md`](AGENTS.md), [`TOOLS.md`](TOOLS.md),
+[`PERMISSIONS.md`](PERMISSIONS.md).
+
+### Boundaries kept for later phases
+
+Nothing cloud-related was built. What keeps a later move possible: every
+agent table carries `owner_id` and `AgentStore` filters by it; the runner
+takes its model, store and registry as arguments (a remote worker could
+supply others); tools are data (`ToolSpec`) behind one registry; task
+execution is behind `pumpAgents()` in one file. SQLite, single user and no
+network dependency remain as they are.
 
 ## Known gaps / explicit non-goals of this milestone
 

@@ -48,12 +48,15 @@ export function Sidebar() {
       >
         + New chat
       </Link>
-      <div className="mb-2 grid grid-cols-3 gap-1 text-center text-xs">
+      <div className="mb-2 grid grid-cols-2 gap-1 text-center text-xs">
         <Link href="/projects" className={`rounded-md border border-[var(--border)] px-1 py-1.5 hover:bg-[var(--bg)] ${pathname.startsWith('/projects') ? 'bg-[var(--bg)] font-medium' : ''}`}>
           Projects
         </Link>
         <Link href="/memory" className={`rounded-md border border-[var(--border)] px-1 py-1.5 hover:bg-[var(--bg)] ${pathname === '/memory' ? 'bg-[var(--bg)] font-medium' : ''}`}>
           Memory
+        </Link>
+        <Link href="/agents" className={`rounded-md border border-[var(--border)] px-1 py-1.5 hover:bg-[var(--bg)] ${pathname.startsWith('/agents') ? 'bg-[var(--bg)] font-medium' : ''}`} title="Tasks that work in steps with tools, inside folders you approved">
+          Agents
         </Link>
         <Link href="/?temporary=1" className="rounded-md border border-[var(--border)] px-1 py-1.5 hover:bg-[var(--bg)]" title="A chat that uses no memory, remembers nothing and is deleted afterwards">
           Temporary

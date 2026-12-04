@@ -38,7 +38,7 @@ jobs:
       - name: Build packages and web app
         shell: bash
         run: |
-          pnpm --filter @cortexchat/core --filter @cortexchat/providers --filter @cortexchat/db --filter @cortexchat/memory --filter @cortexchat/system run build
+          pnpm --filter @cortexchat/core --filter @cortexchat/providers --filter @cortexchat/db --filter @cortexchat/memory --filter @cortexchat/system --filter @cortexchat/agent run build
           pnpm --filter @cortexchat/web exec next build
 
       - name: Deploy web app to a symlink-free bundle

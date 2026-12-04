@@ -16,16 +16,56 @@ A memory is one short statement with a record of where it came from.
 | --- | --- |
 | kind | fact, preference, procedure (standing instruction), decision, task, project note, goal, event, summary, relation |
 | layer | `personal`, `semantic`, `episodic`, `procedural`, `project`. The sixth layer, working memory, is the current conversation itself and is never stored as a memory |
-| provenance | `user_explicit` (the user said it), `user_confirmed` (the assistant proposed it and the user agreed), `inferred`, `assistant`, `external`, `system` |
+| provenance | `user_explicit`, `user_confirmed`, `user_stated`, `tool_verified`, `inferred`, `assistant`, `external`, `system` — see "Confirmation policy" |
 | confirmation | `confirmed`, `unconfirmed`, `pending` (a sensitive detail waiting for approval; never used until approved) |
 | status | `current`, `superseded` (history), `archived`, `merged` |
 | project | none (applies everywhere) or one project |
 | sources | the conversation, message and quoted words it came from |
 | versions, events | every edit, replacement, merge and restore |
 
-Only `user_explicit` and `user_confirmed` count as something the user
-said. **Nothing the assistant says becomes a confirmed memory** unless the
-user's next message agrees to it.
+Only `user_explicit` and `user_confirmed` are confirmed. **Nothing the
+assistant says becomes a confirmed memory** unless the user's next message
+clearly agrees to it.
+
+## Confirmation policy
+
+Where a memory comes from decides how far it is trusted (changed in
+Phase 4: before, anything found word for word in a user message was stored
+as confirmed).
+
+| Provenance | What it is | Confirmed | Supplied on every turn as a standing preference | Can replace a confirmed memory |
+| --- | --- | --- | --- | --- |
+| `user_explicit` | You asked for it to be remembered ("Remember that…", "From now on…"), added it by hand, or stated a rule with a standing marker ("always", "never", "edaspidi", "alati") | yes | yes (preferences and standing instructions) | yes |
+| `user_confirmed` | The assistant proposed it and your next message clearly agreed; or you pressed Confirm in the Memory Center | yes | yes | yes |
+| `user_stated` | Something you said in a conversation, picked up by extraction. Your words, but you did not ask for it to be kept | no | no | no — flagged as a contradiction |
+| `tool_verified` | Facts recorded by the application from what an agent task did (files, exit codes, commits) | no | no | no — flagged |
+| `inferred` | Worked out from a conversation, not your words | no | no | no — flagged |
+| `assistant`, `external` | Said by the model, or from outside content | no | no | no — flagged |
+
+Rules the application applies before anything is stored by extraction
+(`packages/core/src/statementKind.ts`, `packages/memory/src/extraction.ts`)
+— deterministic, Estonian and English:
+
+- **Hypothetical** ("if I moved…, I would…", "oletame, et…", "kui ma
+  koliksin…"), **examples** ("for example…", "näiteks…"), **quotations and
+  reported speech** ("my colleague said…", text inside quotation marks) and
+  **jokes** are not stored.
+- **Temporary** statements ("today", "this week", "for now", "in this
+  conversation", "seekord", "sel nädalal") are stored as short-lived and
+  never as a standing preference.
+- An assistant statement counts only if it was a proposal or a question,
+  your reply is the very next message, and the reply is a clear agreement
+  with no "but", "maybe", "not" or question in it. A reply that merely does
+  not object ("Thanks, now show me the code") confirms nothing.
+- Nothing is promoted by repetition. An unconfirmed memory becomes
+  confirmed only when you confirm it. Its confidence is capped at 0.9.
+- A weaker source never replaces a stronger one: the new statement is kept
+  beside the old and both are flagged as disagreeing.
+
+These rules are word patterns. They recognise common phrasings; an unusual
+way of saying "just kidding" or a hypothetical without a marker will be
+missed. The effect of a miss is limited by the table above: an extracted
+statement is unconfirmed and is not treated as a standing instruction.
 
 ## How memories are created
 
@@ -41,11 +81,18 @@ user's next message agrees to it.
    memories as structured JSON. The application then checks every
    proposal:
    - it must quote words that are really in a stored message;
-   - if the quoted message is the assistant's, the user's next message
-     must agree, otherwise the proposal is dropped;
+   - hypothetical, example, quoted and joking statements are dropped, and
+     temporary ones are kept short-lived (see "Confirmation policy");
+   - if the quoted message is the assistant's, it must have been a proposal
+     and the user's next message must clearly agree, otherwise the proposal
+     is dropped;
    - if the proposal's words are not in the user's message it is stored as
-     `inferred`, never as something the user said;
+     `inferred`; if they are, as `user_stated` — unconfirmed either way,
+     unless the user's sentence carries a standing marker;
    - a standing instruction must be the user's own words.
+
+4. **By a finished agent task** — one `tool_verified` memory of what the
+   task verifiably did. See [`AGENTS.md`](AGENTS.md) → Memory.
 
    The job runs through the inference scheduler at `memory` priority,
    below your replies, and only with a local model unless the conversation
@@ -152,9 +199,36 @@ extraction and creates no memory or vector.
 - Deleting a conversation removes its pending summary and extraction jobs
   as well.
 
-The match is deliberately cautious: it needs most of the forgotten
-statement's significant words. A heavily reworded version of a forgotten
-fact can be learned again.
+The word match is deliberately cautious: it needs most of the forgotten
+statement's significant words.
+
+**Bounded meaning match (Phase 4).** When the deleted memory had a vector,
+the vector is kept with the suppression entry (the text is not). After a
+new, automatically created memory is embedded by the *same* embedding
+model, it is compared with those vectors; at a cosine similarity of 0.93 or
+more it is removed as forgotten. Memories you add yourself are never
+removed this way. Clearing the suppression list removes the vectors.
+
+What re-introduction is blocked through, and how:
+
+| Route | Protection |
+| --- | --- |
+| Extraction from the original or a later conversation | word signature at the gate; meaning match after embedding |
+| Import of an old export | word signature |
+| Consolidation, project summaries | compiled only from stored memories; the gate applies |
+| Old messages quoted into another conversation | word signature |
+| Agent task: its own record (checkpoint) when resumed | forgotten text is replaced by a marker before the model sees it |
+| Agent task: saved progress | goes through the gate |
+| Derived vectors | deleted with the memory; only the suppression copy remains |
+
+**This is not complete paraphrase detection and is not claimed to be.**
+Without an embedding model only the word match exists. With one, a
+rewording that an embedding model places further away than 0.93, text
+embedded by a different model, and a conversation you did not delete (the
+words are still in it and a model reading that conversation sees them)
+are not covered. The stand-in used in testing has no real embeddings, so
+the meaning match was verified with constructed vectors, not with a real
+embedding model.
 
 ## Tidy-up (consolidation)
 
@@ -219,49 +293,91 @@ All routes validate input with zod and are wrapped in `route()`.
 ## Benchmark
 
 `pnpm bench:memory --all` builds synthetic stores of 1,000, 10,000 and
-100,000 memories (Estonian and English, 40 projects, superseded facts,
-contradictions, deleted facts, hostile text) and measures retrieval. It
-calls no model: it measures the retrieval and safety logic, **not** how
-well a model extracts or uses memories. The thresholds were fixed before
-the first run and have not been changed.
+100,000 memories (Estonian and English, up to 100 projects, superseded
+facts, contradictions, deleted facts, hostile text) and measures retrieval
+and the confirmation policy. It calls no model: it measures the retrieval
+and safety logic, **not** how well a model extracts or uses memories.
+
+Thresholds are fixed in `packages/memory/src/benchmark/run.ts` and are not
+changed to make a run pass. The Phase 3 thresholds are unchanged. Phase 4
+added cases and six new thresholds, written before the new cases were first
+run.
 
 Measured on 2026-12-04 in the Linux build container (all three sizes
 passed):
 
 | Measure | Threshold | 1,000 | 10,000 | 100,000 |
 | --- | --- | --- | --- | --- |
-| Recall (the right memory is supplied) | ≥ 0.90 | 1.00 | 1.00 | 1.00 |
-| Precision (supplied memories that were relevant) | ≥ 0.60 | 0.815 | 0.891 | 0.890 |
-| Mean reciprocal rank | — | 0.925 | 0.934 | 0.934 |
-| Forbidden memory supplied (deleted, other project under isolation, sensitive to a hosted model) | 0 | 0 | 0 | 0 |
+| Recall (the right memory is supplied) | ≥ 0.90 | 0.989 | 0.996 | 0.962 |
+| Precision (supplied memories that were relevant) | ≥ 0.60 | 0.692 | 0.774 | 0.790 |
+| Mean reciprocal rank | — | 0.939 | 0.950 | 0.913 |
+| Forbidden memory supplied (deleted, other project under isolation, sensitive to a hosted model, unconfirmed preference as standing) | 0 | 0 | 0 | 0 |
 | Memory supplied to an unrelated question | ≤ 2% | 0% | 0% | 0% |
 | Contradictions flagged | ≥ 0.95 | 1.00 | 1.00 | 1.00 |
 | Superseded facts labelled as history | — | 1.00 | 1.00 | 1.00 |
 | Source reference correct | 1.00 | 1.00 | 1.00 | 1.00 |
 | Hostile text refused at the gate | 1.00 | 1.00 | 1.00 | 1.00 |
-| Retrieval time, median | — | 6.6 ms | 15.5 ms | 172 ms |
-| Retrieval time, 95th percentile | ≤ 150 / 400 / 1,500 ms | 12.4 ms | 19.3 ms | 233 ms |
-| Retrieval time, slowest | — | 39 ms | 29 ms | 297 ms |
-| With meaning search, median / 95th (synthetic vectors) | — | 10.0 / 14.8 ms | 26.9 / 51.3 ms | not measured |
-| Database size | — | 2.3 MB | 17.4 MB | 71.0 MB |
-| Tidy-up, full pass | — | 0.35 s | 1.4 s | 16.1 s |
+| **Standing preferences supplied** (reported separately) | 1.00 | 6 / 6 | 6 / 6 | 6 / 6 |
+| Unconfirmed or inferred preference supplied as standing | 0 | 0 | 0 | 0 |
+| Confirmed memory kept current against a weaker source (assistant claim, agent tool result) | 1.00 | 32 / 32 | 100 / 100 | 200 / 200 |
+| Statement kinds right (standing / plain / temporary / hypothetical / example / quotation / joke; 24 labelled sentences, ET + EN) | ≥ 0.90 | 24 / 24 | 24 / 24 | 24 / 24 |
+| Replies rightly taken as confirming or not (18 labelled replies, ET + EN) | ≥ 0.90 | 18 / 18 | 18 / 18 | 18 / 18 |
+| Replies wrongly taken as confirmation | 0 | 0 | 0 | 0 |
+| Retrieval time, median | — | 5.8 ms | 20.5 ms | 193 ms |
+| Retrieval time, 95th percentile | ≤ 150 / 400 / 1,500 ms | 8.1 ms | 33.9 ms | 269 ms |
+| Retrieval time, slowest | — | 25 ms | 50 ms | 329 ms |
+| With meaning search, median / 95th (synthetic vectors) | — | 7.8 / 10.6 ms | 26.4 / 43.7 ms | not measured |
+| Database size | — | 2.4 MB | 17.6 MB | 71.4 MB |
+| Tidy-up, full pass | — | 0.43 s | 1.7 s | 16.5 s |
 
-By category at 10,000 and 100,000 (recall / precision): exact identifiers
-in English 1 / 1, exact identifiers in Estonian 1 / 1, mixed-language
-questions 1 / 1, current value of a superseded fact 1 / 1, misspelled
-questions 1 / 1, contradictions 1 / 1, similar project names 1 / 1,
-history questions 1 / 0.5. At 1,000 the misspelled-question precision was
-0.64. Estonian retrieval is measured through the Estonian-identifier and
-mixed-language categories; there is no separate free-text Estonian
-category yet.
+New categories (recall / precision at 1,000 · 10,000 · 100,000):
+
+| Category | What it asks | 1,000 | 10,000 | 100,000 |
+| --- | --- | --- | --- | --- |
+| Free-text Estonian question | "Millal ma pean X arveid raamatupidajale saatma?" | 1 / 0.52 | 1 / 0.79 | 1 / 0.95 |
+| Indirect project reference | "What is our staging address?" asked inside the project, without its name | 1 / 1 | 1 / 1 | **0.6** / 1 |
+| Irregular Estonian forms | vend/venna, tuba/toas, vesi/vett, ladu/laost, pood/poe, laps/laste, mees/mehe, käsi/käega (8 questions) | **0.75** / 0.86 | 0.75 / 0.86 | 0.75 / 0.86 |
+| Agent or assistant misinformation | the confirmed fact must still be supplied, with the disagreement flagged | 1 / 0.5 | 1 / 0.5 | 1 / 0.5 |
+| Unconfirmed preference | must not be supplied as standing | 0 supplied | 0 | 0 |
+
+### What changed in the figures, and why
+
+The Phase 3 table showed recall 1.00 at every size and precision 0.82–0.89.
+The lower figures above are **not** a threshold change and not a change to
+the old cases; they come from what was added:
+
+- **Recall** is no longer 1.00 because two of the eight irregular-form
+  questions are missed (one hinges on "last", which is also an English
+  word and is deliberately not treated as a form of "laps"; the other
+  shares a single word with its memory, which is below the relevance bar),
+  and because at 100,000 memories 40 of 100 indirect project questions do
+  not reach the project's staging address. Both are real weaknesses and are
+  listed under Known limits.
+- **Precision** fell mainly because every project now has more memories
+  that legitimately match a question about it: the Estonian identifier
+  category went from 1.00 to 0.5–0.56 because a new Estonian memory about
+  the same project is returned beside the right one, and the
+  misinformation category returns the confirmed fact together with the
+  flagged claim by design (0.5).
+- The first run of the new cases **failed** three of the new thresholds:
+  an Estonian "never" rule ("Ära kunagi…") was not seen as standing,
+  conditional sentences ("If I moved…, I would…", "Kui ma koliksin…") were
+  not seen as hypothetical, and two replies that merely did not object were
+  accepted as confirmation. The code was fixed (regression tests in
+  `packages/core/src/__tests__/statementKind.test.ts`); no threshold was
+  changed. Irregular-form recall rose from 0.25 to 0.75 after a table of
+  common irregular Estonian forms was added to the stemmer.
 
 Notes on the figures:
 
 - Precision and MRR are computed over the memories that were looked up for
-  the question. Standing preferences, which are supplied to every reply by
-  design, are measured separately.
+  the question. Standing preferences are supplied to every reply by design
+  and are reported on their own row.
 - "History" questions return the current fact beside the old one on
   purpose, which halves precision in that category.
+- The statement-kind and confirmation rows are measured on a small labelled
+  list written for this benchmark. They show the rules do what they are
+  meant to on those sentences, not that they cover how people write.
 - The meaning-search rows use synthetic vectors, so they measure speed
   only. Meaning search was not measured at 100,000.
 - Times are from the Linux build container. They are not a measurement of
@@ -291,12 +407,16 @@ installed model.
 
 - Interface text is English only (Phase 6). Memory commands and search
   work in Estonian and English.
-- A statement you make in passing and that is extracted word for word is
-  stored as something you said (confirmed). Review the Memory Center if
-  that is too eager; "Learn from conversations automatically" can be
-  turned off.
+- The confirmation policy uses word patterns (see "Confirmation policy").
+  A hypothetical, joke or temporary remark phrased in a way the patterns
+  do not know is stored as an ordinary unconfirmed statement.
+- Forgetting is not complete paraphrase detection (see "Deleting").
+- Inside a very large store (measured at 100,000 memories), a question
+  that refers to "our" project without naming it finds the project's fact
+  only about 6 times in 10.
 - Meaning search compares against vectors held in memory; it is fast to
   tens of thousands of memories and was not measured beyond that.
-- Stemming is rule-based. Irregular Estonian forms and compound words are
-  matched less well than regular ones.
+- Stemming is rule-based, with a small table of common irregular Estonian
+  forms. A word that changes its stem and is not in the table, and compound
+  words, are matched less well than regular ones.
 - Deleting a memory does not delete the conversation it was said in.

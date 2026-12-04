@@ -33,8 +33,16 @@ Summary of what it requires:
   must not return through jobs, summaries, import or recalled messages;
   consolidation calls no model; report memories as "supplied", not
   "used"; never lower a benchmark threshold to pass.
-- Follow `DEVELOPMENT-ROADMAP.md` (nine phases; Phase 3 is implemented,
-  Phase 4 is next) and stay inside the current phase. The real-hardware
+- Agent tasks and tools (`docs/AGENTS.md`, `docs/TOOLS.md`,
+  `docs/PERMISSIONS.md`): the permission engine decides, never the model
+  or anything it read; every path goes through the workspace guard; an
+  approval covers one exact operation; a step that may have changed
+  something is never replayed after an interruption; a result is reported
+  only from the tool's actual output; process execution is not called a
+  sandbox; MCP is local stdio only and untrusted; a scripted-model result
+  is never evidence about a real model.
+- Follow `DEVELOPMENT-ROADMAP.md` (nine phases; Phase 4 is implemented,
+  Phase 5 is next) and stay inside the current phase. The real-hardware
   verification backlog does not block later phases.
 - Make the smallest correct change, do not weaken tests, and report only
   verification that was actually run.

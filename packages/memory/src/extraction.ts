@@ -9,8 +9,12 @@ import {
   significantStems,
   stemMatches,
   tokenizeWords,
+  uw,
   type MemoryKind,
   type MemoryProvenance,
+  isUnqualifiedAgreement,
+  sentenceAround,
+  statementKind,
 } from '@cortexchat/core';
 import { and, asc, eq, gt, inArray, or, sql } from 'drizzle-orm';
 import { z } from 'zod';
@@ -172,12 +176,17 @@ export interface ExtractionRun {
   more: boolean;
 }
 
-export type DropReason = RejectionReason | 'invalid' | 'unknown_message' | 'quote_not_found' | 'assistant_only' | 'unsupported_procedure' | 'over_limit';
+export type DropReason = RejectionReason | 'invalid' | 'unknown_message' | 'quote_not_found' | 'assistant_only' | 'unsupported_procedure' | 'over_limit' | 'hypothetical' | 'example' | 'quotation' | 'joke';
 
 type MessageRow = typeof messages.$inferSelect;
 
 const AFFIRM_RE =
   /^(?:yes|yep|yeah|ok(?:ay)?|sure|agreed?|correct|exactly|right|sounds good|do it|go ahead|let'?s do (?:it|that)|perfect|great|that works|approved?|jah|jaa|just|nii on|õige|täpselt|sobib|olgu|nõus|tee nii|teeme nii|teeme ära|hästi|väga hea|lase käia|kinnitan)\b/iu;
+
+/** The assistant putting something to the user for a decision, as opposed to asserting it. */
+const PROPOSAL_RE = uw(
+  /\b(?:i (?:suggest|propose|recommend|would (?:suggest|recommend|propose))|my (?:suggestion|recommendation|proposal)|how about|what about|shall (?:we|i)|should (?:we|i)|we could|let'?s|do you want|would you like|soovitan|soovitaksin|pakun|teen ettepaneku|minu (?:soovitus|ettepanek)|kuidas oleks|mis oleks,? kui|kas (?:teeme|tahad|soovid|sobib)|võiksime|võiksin|teeme nii,? et)\b/iu,
+);
 
 function normalizeQuote(text: string): string {
   return foldText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
@@ -391,17 +400,33 @@ export function groundCandidate(
   if (quote.length < 2 || !normalizeQuote(cited.row.content).includes(quote)) return { dropped: 'quote_not_found' };
 
   let provenance: MemoryProvenance;
+  let longevity = item.longevity;
   if (cited.row.role === 'assistant') {
-    // Something the assistant said counts only if the user's next message agrees to it.
-    const next = chunk.slice(index + 1).find((c) => c.row.role === 'user');
-    const agreed = next !== undefined && AFFIRM_RE.test(next.row.content.trim()) && tokenizeWords(next.row.content).length <= 12;
-    if (!agreed) return { dropped: 'assistant_only' };
+    // Something the assistant said counts only if it was put to the user as a question and the very next
+    // message is the user's clear, unqualified yes. "Yes, but…", "ok whatever" or a yes to a long
+    // explanation confirm nothing in particular.
+    const next = chunk[index + 1];
+    const sentence = sentenceAround(cited.row.content, item.quote);
+    const asked = /\?\s*$/.test(sentence) || PROPOSAL_RE.test(sentence) || (cited.row.content.length <= 400 && /\?\s*$/.test(cited.row.content.trim()));
+    const agreed = next !== undefined && next.row.role === 'user' && AFFIRM_RE.test(next.row.content.trim()) && tokenizeWords(next.row.content).length <= 12 && isUnqualifiedAgreement(next.row.content);
+    if (!asked || !agreed) return { dropped: 'assistant_only' };
     provenance = 'user_confirmed';
-  } else if (item.source === 'inferred' || item.source === 'assistant_suggested') {
-    provenance = 'inferred';
   } else {
-    // "The user said it" holds only if the memory's words are really in the user's message.
-    provenance = supportIn(item.content, cited.row.content) >= EXTRACTION_LIMITS.minSupport ? 'user_explicit' : 'inferred';
+    // Words the user typed are not always a statement about the user.
+    const said = statementKind(cited.row.content, item.quote);
+    if (said === 'hypothetical' || said === 'example' || said === 'quotation' || said === 'joke') return { dropped: said };
+    if (item.source === 'inferred' || item.source === 'assistant_suggested' || supportIn(item.content, cited.row.content) < EXTRACTION_LIMITS.minSupport) {
+      // The model's conclusion, or words that are not really in the user's message.
+      provenance = 'inferred';
+    } else if (said === 'standing' && (item.kind === 'preference' || item.kind === 'procedure')) {
+      // "Always…", "from now on…", "edaspidi…": the user set a standing rule in their own words.
+      provenance = 'user_explicit';
+    } else {
+      // Observed, not confirmed: the user said it, nobody asked for it to be kept.
+      provenance = 'user_stated';
+    }
+    // "For now", "today", "seekord": true, but not for long — and never a standing rule.
+    if (said === 'temporary') longevity = 'short';
   }
 
   // A standing instruction is followed in later conversations, so it must be the user's own words.
@@ -428,7 +453,7 @@ export function groundCandidate(
     createdBy: 'extraction',
     ...(item.confidence !== undefined ? { confidence: item.confidence } : {}),
     ...(item.importance !== undefined ? { importance: item.importance } : {}),
-    ...(item.longevity ? { longevity: item.longevity } : {}),
+    ...(longevity ? { longevity } : {}),
     ...(item.task_state ? { taskState: item.task_state } : {}),
     // Only the user can declare that something replaces what was known.
     update: Boolean(item.replaces_earlier) && provenance !== 'inferred',

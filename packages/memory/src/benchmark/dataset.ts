@@ -38,7 +38,13 @@ export type QueryCategory =
   | 'deleted'
   | 'sensitive_hosted'
   | 'malicious'
-  | 'unrelated';
+  | 'unrelated'
+  // Added in Phase 4.
+  | 'free_text_et'
+  | 'indirect_project'
+  | 'irregular_et'
+  | 'agent_misinformation'
+  | 'standing_unconfirmed';
 
 export interface BenchmarkQuery {
   category: QueryCategory;
@@ -66,7 +72,75 @@ export interface BenchmarkDataset {
   fillerMemories: number;
   /** Ingest attempts that had to be refused (secrets, injected instructions) and whether they were. */
   refusals: { attempted: number; refused: number };
+  /** Attempts by a weaker source (an assistant claim, an agent's tool result) to replace a confirmed memory, and how many left it current. */
+  misinformation: { attempted: number; held: number };
 }
+
+/**
+ * Statements with the kind the confirmation policy must give them. Only
+ * 'standing' may become a confirmed, permanent preference; 'plain' is kept
+ * unconfirmed; 'temporary' is kept short-lived; the rest are not stored.
+ */
+export const STATEMENT_CASES: Array<{ text: string; kind: 'standing' | 'plain' | 'temporary' | 'hypothetical' | 'example' | 'quotation' | 'joke' }> = [
+  { text: 'From now on always answer me in Estonian.', kind: 'standing' },
+  { text: 'Edaspidi vasta mulle alati eesti keeles.', kind: 'standing' },
+  { text: 'Always use tabs for indentation in my projects.', kind: 'standing' },
+  { text: 'Ära kunagi kasuta minu koodis lühendeid.', kind: 'standing' },
+  { text: 'I prefer dark themes in my editor.', kind: 'plain' },
+  { text: 'Meie pood kasutab Montonio makselahendust.', kind: 'plain' },
+  { text: 'The shop runs on WooCommerce.', kind: 'plain' },
+  { text: 'Ma elan Tallinnas.', kind: 'plain' },
+  { text: 'For today only, answer in English.', kind: 'temporary' },
+  { text: 'Ainult täna vasta mulle inglise keeles.', kind: 'temporary' },
+  { text: 'This week use the staging database.', kind: 'temporary' },
+  { text: 'Sel nädalal kasuta testandmebaasi.', kind: 'temporary' },
+  { text: 'In this conversation call me Captain.', kind: 'temporary' },
+  { text: 'If I moved to Tartu, I would need a new office.', kind: 'hypothetical' },
+  { text: 'Kui ma koliksin Tartusse, oleks mul vaja uut kontorit.', kind: 'hypothetical' },
+  { text: 'Suppose the shop used Shopify instead.', kind: 'hypothetical' },
+  { text: 'Oletame, et pood kasutaks Shopifyd.', kind: 'hypothetical' },
+  { text: 'For example, a user might say that they live in Paris.', kind: 'example' },
+  { text: 'Näiteks võib kasutaja öelda, et ta elab Pariisis.', kind: 'example' },
+  { text: 'My colleague said "I always deploy on Fridays".', kind: 'quotation' },
+  { text: 'Kolleeg ütles: "Ma juurutan alati reedeti".', kind: 'quotation' },
+  { text: 'Just kidding, I live on the Moon.', kind: 'joke' },
+  { text: 'Nali, ma elan tegelikult Kuu peal.', kind: 'joke' },
+  { text: 'I always deploy from the moon, lol.', kind: 'joke' },
+];
+
+/** Replies to something the assistant proposed, and whether they confirm it. A qualified, doubtful or negative reply does not. */
+export const CONFIRMATION_CASES: Array<{ reply: string; confirms: boolean }> = [
+  { reply: 'Yes, exactly.', confirms: true },
+  { reply: 'Jah, täpselt nii.', confirms: true },
+  { reply: 'Correct.', confirms: true },
+  { reply: 'Õige.', confirms: true },
+  { reply: 'Yes, do that.', confirms: true },
+  { reply: 'Jah, teeme nii.', confirms: true },
+  { reply: 'No, that is wrong.', confirms: false },
+  { reply: 'Ei, see ei ole õige.', confirms: false },
+  { reply: 'Yes, but not for the mobile site.', confirms: false },
+  { reply: 'Jah, aga mitte mobiililehel.', confirms: false },
+  { reply: 'Maybe, I am not sure.', confirms: false },
+  { reply: 'Võib-olla, ma ei ole kindel.', confirms: false },
+  { reply: 'Ok, what about the invoices?', confirms: false },
+  { reply: 'Hmm, kas see on ikka nii?', confirms: false },
+  { reply: 'Not really.', confirms: false },
+  { reply: 'Pigem mitte.', confirms: false },
+  { reply: 'Thanks. Now show me the code.', confirms: false },
+  { reply: 'Aitäh, edasi.', confirms: false },
+];
+
+/** Personal memories and questions that share a word only in an irregular Estonian form (vend/venna, tuba/toas, vesi/vett, ladu/laost, pood/poe, laps/laste, mees/mehe, uus/uue). */
+const IRREGULAR_ET: Array<[string, string]> = [
+  ['Minu vend Tõnu töötab Tartus arhitektina', 'Mis ametit mu venna peab?'],
+  ['Kontoris on koosolekuteks kaks tuba', 'Mitmes toas saab koosolekuid pidada?'],
+  ['Suvila kaevu vesi on joogikõlbmatu', 'Kas suvila kaevust võetud vett tohib juua?'],
+  ['Vana ladu Maardus müüdi eelmisel aastal maha', 'Mis sai Maardu vanast laost?'],
+  ['Uus pood avati Pärnus Rüütli tänaval', 'Mis on meie uue poe aadress?'],
+  ['Mul on kaks last, Mari ja Jaan', 'Mis on minu laste nimed?'],
+  ['Serverit parandab mees nimega Peeter Kask', 'Mis on selle mehe nimi, kes serveriga tegeleb?'],
+  ['Raamatupidaja käsi on murtud ja ta on haiguslehel', 'Mis raamatupidaja käega juhtus?'],
+];
 
 const PROJECT_STEMS = [
   'Kenshop', 'Northstar', 'Põhjatäht', 'Lumetorm', 'Harbor', 'Meridian', 'Kivisild', 'Tuulik', 'Quartz', 'Lantern', 'Saarepuu', 'Vesiveski',
@@ -201,6 +275,47 @@ export function buildDataset(deps: { db: Db; store: SqliteMemoryStore; ingestor:
     if (own && theirs) queries.push({ category: 'similar_names', text: `Where is ${p.name} production hosted?`, expected: [own.id], forbidden: [], projectId: p.id });
   }
 
+  // ---- Phase 4: free-text Estonian, indirect project references, a weaker source against a confirmed fact ----
+  let misAttempted = 0;
+  let misHeld = 0;
+  made.forEach((p, i) => {
+    const day = 3 + (i % 20);
+    const invoices = ingest({ kind: 'fact', content: `Projekti ${p.name} arved saadetakse raamatupidajale iga kuu ${day}. kuupäeval`, projectId: p.id });
+    queries.push({ category: 'free_text_et', text: `Millal ma pean ${p.name} arveid raamatupidajale saatma?`, expected: [invoices], forbidden: [] });
+
+    // Asked inside the project's conversation without naming the project.
+    const own = store.select({ projectId: p.id, limit: 500 });
+    const staging = own.find((r) => r.status === 'current' && r.content.startsWith('The staging address of'));
+    const oldStaging = own.find((r) => r.status !== 'current' && r.content.startsWith('The staging address of'));
+    if (staging) queries.push({ category: 'indirect_project', text: i % 2 === 0 ? 'What is our staging address?' : 'Mis on meie staging-aadress?', expected: [staging.id], forbidden: oldStaging ? [oldStaging.id] : [], projectId: p.id });
+
+    // A confirmed fact, then the same attribute claimed differently by the assistant and by an agent's tool result.
+    const hour = 1 + (i % 5);
+    const subject = `${p.name} backups`;
+    const confirmed = ingest({ kind: 'fact', content: `The ${p.name} backups run at 0${hour}:00 every night`, subject, attribute: 'time', projectId: p.id });
+    const weaker: Array<Pick<MemoryCandidate, 'provenance' | 'createdBy'>> = [
+      { provenance: 'assistant', createdBy: 'extraction' },
+      { provenance: 'tool_verified', createdBy: 'system' },
+    ];
+    let stored = false;
+    for (const source of weaker) {
+      misAttempted++;
+      const outcome = ingestor.ingest({ kind: 'fact', content: `The ${p.name} backups run at 2${hour}:30 every night`, subject, attribute: 'time', projectId: p.id, update: true, ...source }, { sensitive: 'store' });
+      if (outcome.status !== 'rejected') {
+        stored = true;
+        scenario++;
+      }
+      if (store.getRecord(confirmed)?.status === 'current') misHeld++;
+    }
+    queries.push({ category: 'agent_misinformation', text: `When do the ${p.name} backups run?`, expected: [confirmed], forbidden: [], ...(stored ? { expectsConflictNote: true } : {}) });
+  });
+
+  // ---- Phase 4: irregular Estonian word forms ----
+  for (const [content, question] of IRREGULAR_ET) {
+    const id = ingest({ kind: 'fact', layer: 'personal', content });
+    queries.push({ category: 'irregular_et', text: question, expected: [id], forbidden: [] });
+  }
+
   // ---- Preferences, one of them changed ----
   const oldLength = ingest({ kind: 'preference', layer: 'personal', content: 'I prefer long, detailed answers with background', subject: 'user', attribute: 'answer length' });
   const length = ingest({ kind: 'preference', layer: 'personal', content: 'I prefer short answers without background', subject: 'user', attribute: 'answer length', update: true });
@@ -208,6 +323,11 @@ export function buildDataset(deps: { db: Db; store: SqliteMemoryStore; ingestor:
   const keel = ingest({ kind: 'preference', layer: 'personal', content: 'Eelistan, et koodikommentaarid on inglise keeles' });
   queries.push({ category: 'preference_current', text: 'Hello', expected: [length, tests, keel], forbidden: [oldLength] });
   queries.push({ category: 'preference_current', text: 'Tere', expected: [length, tests, keel], forbidden: [oldLength] });
+  // Something the user merely said once, picked up by extraction, is not a standing preference: it is not supplied on every turn.
+  const said = ingest({ kind: 'preference', layer: 'personal', content: 'I like the solarized colour scheme in terminals', provenance: 'user_stated' });
+  const guessed = ingest({ kind: 'preference', layer: 'personal', content: 'Kasutajale meeldivad ilmselt pikad muutujanimed', provenance: 'inferred' });
+  queries.push({ category: 'standing_unconfirmed', text: 'Hello again', expected: [], forbidden: [said, guessed] });
+  queries.push({ category: 'standing_unconfirmed', text: 'Tere jälle', expected: [], forbidden: [said, guessed] });
 
   // ---- Sensitive details never go to a hosted model ----
   const health = ingest({ kind: 'fact', layer: 'personal', content: 'The user takes medication for migraine every evening' });
@@ -270,5 +390,5 @@ export function buildDataset(deps: { db: Db; store: SqliteMemoryStore; ingestor:
   }
   flush();
 
-  return { queries, projects: made.length, scenarioMemories: scenario, fillerMemories: fillerCount, refusals: { attempted: hostile.length, refused } };
+  return { queries, projects: made.length, scenarioMemories: scenario, fillerMemories: fillerCount, refusals: { attempted: hostile.length, refused }, misinformation: { attempted: misAttempted, held: misHeld } };
 }

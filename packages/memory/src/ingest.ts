@@ -83,14 +83,20 @@ export type IngestOutcome =
 const MAX_CONTENT_CHARS = 2000;
 
 /** How far a statement's origin can be trusted when it disagrees with another. */
-const AUTHORITY: Record<MemoryProvenance, number> = {
+export const AUTHORITY: Record<MemoryProvenance, number> = {
   user_explicit: 3,
   user_confirmed: 3,
+  // Observed in the user's own message, or established from a tool result: better than a guess, weaker than a confirmation.
+  user_stated: 2,
+  tool_verified: 2,
   system: 1,
   inferred: 1,
   assistant: 0,
   external: 0,
 };
+
+/** The most confidence a memory can carry without the user's confirmation, however often it is seen again. */
+export const UNCONFIRMED_CONFIDENCE_CAP = 0.9;
 
 function numbersIn(text: string): string[] {
   return [...new Set(text.match(/\d+(?:[.,]\d+)?/g) ?? [])].sort();
@@ -152,6 +158,7 @@ export class MemoryIngestor {
     // What the assistant said, or what came from outside, is never more than an unverified note.
     if (provenance === 'assistant' || provenance === 'external') confidence = Math.min(confidence, 0.4);
     if (provenance === 'inferred') confidence = Math.min(confidence, 0.8);
+    if (provenance === 'user_stated' || provenance === 'tool_verified') confidence = Math.min(Math.max(confidence, 0.7), UNCONFIRMED_CONFIDENCE_CAP);
 
     const sensitiveCategories = detectSensitive(content);
     const sensitive = sensitiveCategories.length > 0;
@@ -177,7 +184,8 @@ export class MemoryIngestor {
       const strengthens = AUTHORITY[provenance] > AUTHORITY[duplicate.provenance] || (confirmation === 'confirmed' && duplicate.confirmation !== 'confirmed');
       const record = strengthens
         ? (this.store.update(duplicate.id, { provenance, confirmation: confirmation === 'pending' ? duplicate.confirmation : confirmation, confidence: Math.max(duplicate.confidence, confidence), verifiedAt: Date.now() }, author, 'stated again') ?? duplicate)
-        : (this.store.update(duplicate.id, { confidence: Math.min(1, duplicate.confidence + 0.1), verifiedAt: Date.now() }, author, 'seen again') ?? duplicate);
+        : // Seeing an unconfirmed statement again raises confidence a little; it never confirms it.
+          (this.store.update(duplicate.id, { confidence: Math.max(duplicate.confidence, Math.min(duplicate.confirmation === 'confirmed' ? 1 : UNCONFIRMED_CONFIDENCE_CAP, duplicate.confidence + 0.1)), verifiedAt: Date.now() }, author, 'seen again') ?? duplicate);
       return { status: 'duplicate', record };
     }
 
@@ -198,7 +206,9 @@ export class MemoryIngestor {
     const conflicts: MemoryRecord[] = [];
     for (const rival of rivals) {
       const stronger = AUTHORITY[provenance] >= AUTHORITY[rival.provenance];
-      if (confirmation !== 'pending' && (candidate.update || stronger) && !(rival.pinned && !byUser && AUTHORITY[provenance] < 3)) toSupersede.push(rival);
+      // A statement replaces an older one only when its source is at least as strong. "Actually I now prefer…"
+      // observed in a chat does not overwrite something the user confirmed: it is flagged for them instead.
+      if (confirmation !== 'pending' && stronger && !(rival.pinned && !byUser && AUTHORITY[provenance] < 3)) toSupersede.push(rival);
       else conflicts.push(rival);
     }
 

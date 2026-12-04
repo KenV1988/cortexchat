@@ -15,9 +15,11 @@ interface Props {
   localOnly?: boolean | undefined;
   /** True when the environment forces local-only, so leaving Private mode would not re-enable hosted models. */
   localOnlyLocked?: boolean | undefined;
+  /** Starts the typed text as an agent task instead of sending it as a message. */
+  onAgentTask?: (text: string) => void;
 }
 
-export function Composer({ onSend, onStop, streaming, mode, onModeChange, localOnly, localOnlyLocked }: Props) {
+export function Composer({ onSend, onStop, streaming, mode, onModeChange, localOnly, localOnlyLocked, onAgentTask }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
 
   function submit() {
@@ -72,6 +74,25 @@ export function Composer({ onSend, onStop, streaming, mode, onModeChange, localO
             ))}
           </select>
         </label>
+        {onAgentTask && (
+          <button
+            type="button"
+            disabled={streaming}
+            data-testid="composer-agent"
+            title="Work on this in steps with tools (read files, propose changes, run checks) inside a folder you approved. Asks before changing anything."
+            className="rounded-md border border-[var(--border)] px-1.5 py-0.5 text-[var(--text)] hover:bg-[var(--bg-subtle)] disabled:opacity-50"
+            onClick={() => {
+              const text = ref.current?.value.trim();
+              if (!text) {
+                ref.current?.focus();
+                return;
+              }
+              onAgentTask(text);
+            }}
+          >
+            Run as agent task
+          </button>
+        )}
         {localOnly ? (
           <span className="text-[var(--accent)]" title="Hosted models are switched off. Nothing in this chat is sent to a model outside this computer.">
             ● Offline restrictions active — local models only{localOnlyLocked ? ' (set in .env)' : ''}

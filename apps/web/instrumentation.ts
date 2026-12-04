@@ -11,6 +11,9 @@ export async function register(): Promise<void> {
     try {
       const { startJobs } = await import('./lib/server/jobs');
       startJobs();
+      // Agent tasks that were running when the server last stopped are marked interrupted; nothing is resumed by itself.
+      const { startAgents } = await import('./lib/server/agents');
+      startAgents();
     } catch (error) {
       // Never block startup on background work; /api/health reports the cause.
       console.error('[startup] could not start background jobs:', error);

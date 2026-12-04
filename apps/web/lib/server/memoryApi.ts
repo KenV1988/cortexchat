@@ -72,6 +72,8 @@ export function presentMemory(record: MemoryRecord, projectNames: Map<string, st
                 ? 'confirmed'
                 : record.provenance === 'assistant' || record.provenance === 'external'
                   ? 'unverified'
+                  : record.provenance === 'tool_verified'
+                    ? 'tool result'
                   : record.createdBy === 'extraction' && record.provenance === 'inferred'
                     ? 'inferred'
                     : 'extracted',

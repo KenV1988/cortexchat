@@ -227,6 +227,10 @@ export const memorySuppressions = sqliteTable('memory_suppressions', {
   /** JSON string[] of word hashes. A candidate containing most of them is not stored. */
   signature: text('signature').notNull(),
   conversationId: text('conversation_id').references(() => conversations.id, { onDelete: 'cascade' }),
+  /** Embedding of the forgotten statement, copied from the deleted memory when it had one; used for a bounded meaning check. */
+  vector: blob('vector', { mode: 'buffer' }),
+  /** `provider:model` that produced `vector`; vectors are never compared across models. */
+  vectorModel: text('vector_model'),
   createdAt: integer('created_at').notNull(),
 });
 
@@ -410,5 +414,183 @@ export const modelStats = sqliteTable('model_stats', {
   memoryMb: real('memory_mb'),
   vramMb: real('vram_mb'),
   memoryContextTokens: integer('memory_context_tokens'),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+// ---------------------------------------------------------------------------
+// Phase 4: workspaces, agent tasks, tool calls, approvals, grants, MCP servers
+// ---------------------------------------------------------------------------
+
+/** A local directory the user approved for agent tools. Nothing outside an approved workspace is reachable. */
+export const workspaces = sqliteTable(
+  'workspaces',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull().default(LOCAL_OWNER),
+    projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    name: text('name').notNull(),
+    /** Canonical absolute path (symbolic links resolved) at the time of approval. */
+    rootPath: text('root_path').notNull(),
+    /** JSON string[]: executables the user allowed agents to run here without asking each time (exact program names). */
+    allowedCommands: text('allowed_commands').notNull().default('[]'),
+    readOnly: integer('read_only', { mode: 'boolean' }).notNull().default(false),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => ({
+    byOwner: index('workspaces_owner_idx').on(t.ownerId),
+    byProject: index('workspaces_project_idx').on(t.projectId),
+  }),
+);
+
+/** One agent task: an objective carried out in bounded steps, with durable state. */
+export const agentTasks = sqliteTable(
+  'agent_tasks',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull().default(LOCAL_OWNER),
+    conversationId: text('conversation_id').references(() => conversations.id, { onDelete: 'cascade' }),
+    projectId: text('project_id').references(() => projects.id, { onDelete: 'set null' }),
+    workspaceId: text('workspace_id').references(() => workspaces.id, { onDelete: 'set null' }),
+    profile: text('profile').notNull().default('auto'),
+    objective: text('objective').notNull(),
+    /** CREATED | CLASSIFYING | PLANNING | WAITING_FOR_PERMISSION | RUNNING | VERIFYING | PAUSED | COMPLETED | FAILED | CANCELLED | INTERRUPTED */
+    state: text('state').notNull().default('CREATED'),
+    /** State to return to after PAUSED / WAITING_FOR_PERMISSION / INTERRUPTED. */
+    resumeState: text('resume_state'),
+    priority: integer('priority').notNull().default(0),
+    /** JSON: the plan (steps with status). */
+    plan: text('plan').notNull().default('[]'),
+    /** JSON: limits for this task (model calls, tool calls, tokens, duration). */
+    budget: text('budget').notNull().default('{}'),
+    /** JSON: what has been spent so far. */
+    usage: text('usage').notNull().default('{}'),
+    /** JSON: the model-facing transcript checkpoint (messages), bounded. */
+    checkpoint: text('checkpoint').notNull().default('[]'),
+    /** JSON: verification results (deterministic checks and their evidence). */
+    verification: text('verification').notNull().default('[]'),
+    /** JSON: the final factual report, set when the task ends. */
+    outcome: text('outcome'),
+    error: text('error'),
+    /** True for a task started in a temporary conversation: deleted with it, never written to memory. */
+    temporary: integer('temporary', { mode: 'boolean' }).notNull().default(false),
+    /** Hosted models may be used only when the user allowed it for this task. */
+    allowCloud: integer('allow_cloud', { mode: 'boolean' }).notNull().default(false),
+    model: text('model'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+    startedAt: integer('started_at'),
+    finishedAt: integer('finished_at'),
+  },
+  (t) => ({
+    byState: index('agent_tasks_state_idx').on(t.ownerId, t.state, t.updatedAt),
+    byConversation: index('agent_tasks_conversation_idx').on(t.conversationId),
+    byProject: index('agent_tasks_project_idx').on(t.projectId),
+  }),
+);
+
+/** Everything that happened in a task, in order: model turns, tool calls, approvals, state changes, notes. */
+export const agentSteps = sqliteTable(
+  'agent_steps',
+  {
+    id: text('id').primaryKey(),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => agentTasks.id, { onDelete: 'cascade' }),
+    seq: integer('seq').notNull(),
+    /** 'state' | 'plan' | 'model' | 'tool' | 'approval' | 'verification' | 'note' | 'error' */
+    kind: text('kind').notNull(),
+    /** Planner, executor, reviewer or verifier, when the step belongs to a role. */
+    role: text('role'),
+    toolId: text('tool_id'),
+    /** JSON: validated tool arguments. */
+    args: text('args'),
+    /** sha256 of tool id + canonical arguments; an approval is bound to it. */
+    argsHash: text('args_hash'),
+    /** 'pending' | 'running' | 'ok' | 'error' | 'denied' | 'unknown' (started, outcome not recorded — never replayed automatically) */
+    status: text('status').notNull().default('ok'),
+    /** 'none' | 'read' | 'write' | 'execute' | 'external' | 'destructive' */
+    sideEffect: text('side_effect'),
+    /** Short human-readable description of the step. */
+    summary: text('summary').notNull().default(''),
+    /** JSON or text: bounded result or detail. */
+    result: text('result'),
+    durationMs: integer('duration_ms'),
+    createdAt: integer('created_at').notNull(),
+    finishedAt: integer('finished_at'),
+  },
+  (t) => ({
+    byTask: uniqueIndex('agent_steps_task_seq_idx').on(t.taskId, t.seq),
+  }),
+);
+
+/** A request for the user's permission for one exact operation. */
+export const agentApprovals = sqliteTable(
+  'agent_approvals',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull().default(LOCAL_OWNER),
+    taskId: text('task_id')
+      .notNull()
+      .references(() => agentTasks.id, { onDelete: 'cascade' }),
+    stepId: text('step_id'),
+    toolId: text('tool_id').notNull(),
+    /** JSON: the exact arguments that would be executed. */
+    args: text('args').notNull(),
+    argsHash: text('args_hash').notNull(),
+    category: text('category').notNull(),
+    /** JSON: what is shown to the user (action, resource, command or diff, side effects). */
+    preview: text('preview').notNull(),
+    /** 'pending' | 'approved' | 'denied' | 'expired' | 'used' */
+    status: text('status').notNull().default('pending'),
+    /** 'once' | 'task' | 'workspace' — what the user chose when approving. */
+    scope: text('scope'),
+    createdAt: integer('created_at').notNull(),
+    decidedAt: integer('decided_at'),
+  },
+  (t) => ({
+    byTask: index('agent_approvals_task_idx').on(t.taskId, t.status),
+  }),
+);
+
+/** A standing permission the user gave: for one task, or for safe actions in one workspace. Revocable. */
+export const permissionGrants = sqliteTable(
+  'permission_grants',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull().default(LOCAL_OWNER),
+    /** 'task' | 'workspace' */
+    scope: text('scope').notNull(),
+    taskId: text('task_id').references(() => agentTasks.id, { onDelete: 'cascade' }),
+    workspaceId: text('workspace_id').references(() => workspaces.id, { onDelete: 'cascade' }),
+    toolId: text('tool_id').notNull(),
+    /** For command tools: the exact program the grant covers. Null covers the tool as a whole (never for high-impact tools). */
+    command: text('command'),
+    category: text('category').notNull(),
+    createdAt: integer('created_at').notNull(),
+    revokedAt: integer('revoked_at'),
+  },
+  (t) => ({
+    byScope: index('permission_grants_scope_idx').on(t.ownerId, t.scope, t.taskId, t.workspaceId),
+  }),
+);
+
+/** A Model Context Protocol server the user registered. Its tools are untrusted and go through the same permission engine. */
+export const mcpServers = sqliteTable('mcp_servers', {
+  id: text('id').primaryKey(),
+  ownerId: text('owner_id').notNull().default(LOCAL_OWNER),
+  name: text('name').notNull(),
+  /** 'stdio' (a local program). Remote transports are not implemented. */
+  transport: text('transport').notNull().default('stdio'),
+  command: text('command').notNull(),
+  /** JSON string[] */
+  args: text('args').notNull().default('[]'),
+  /** The user must approve a server before it is ever started. */
+  approved: integer('approved', { mode: 'boolean' }).notNull().default(false),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull().default(true),
+  /** JSON: tools and resources seen at the last successful connection (untrusted text). */
+  discovered: text('discovered'),
+  lastError: text('last_error'),
+  createdAt: integer('created_at').notNull(),
   updatedAt: integer('updated_at').notNull(),
 });

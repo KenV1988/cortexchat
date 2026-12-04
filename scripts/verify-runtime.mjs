@@ -14,8 +14,9 @@
 // It never downloads a model, never changes a setting, runs one model call
 // at a time, and unloads each model when it is done with it. The report
 // contains no user name, host name, path, key or conversation text.
-import { writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
+import { join } from 'node:path';
 
 const args = process.argv.slice(2);
 const flag = (name) => args.includes(name);
@@ -390,6 +391,73 @@ async function main() {
       }
     } catch (error) {
       record(report.app.checks, 'app answers /api/health', 'fail', { error: `${String(error.message ?? error).slice(0, 200)} — is cortexchat running?` });
+    }
+    if (flag('--agent')) await agentCheck();
+    else record(report.app.checks, 'agent task with tools', 'skip', { note: 'add --agent to run one small read-only agent task in a temporary folder' });
+  }
+}
+
+/**
+ * One small agent task through the running app, with the model the app
+ * picks: read a file in a temporary folder, add three numbers with the
+ * calculator tool, report the sum. Read-only, so nothing asks for approval.
+ * The temporary folder, the workspace approval and the task are removed
+ * afterwards. Only counts and states go into the report — no path, no text.
+ */
+async function agentCheck() {
+  const name = 'agent task with tools';
+  const post = (path, body, method = 'POST') => fetch(`${appUrl}${path}`, { method, headers: { 'content-type': 'application/json' }, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(60_000) });
+  const dir = mkdtempSync(join(os.tmpdir(), 'cortexchat-verify-'));
+  let workspaceId;
+  let taskId;
+  try {
+    writeFileSync(join(dir, 'numbers.txt'), 'first: 12\nsecond: 30\nthird: 58\n');
+    const ws = await post('/api/workspaces', { name: `verify-${Date.now()}`, rootPath: dir, readOnly: true });
+    if (!ws.ok) return record(report.app.checks, name, 'fail', { error: `the temporary folder was not accepted as a workspace (HTTP ${ws.status})` });
+    workspaceId = (await ws.json()).workspace.id;
+    // The marker only matters to the development mock, which has no model and follows a script.
+    const objective = `${report.mock ? 'MOCK:sumfile ' : ''}Read the file numbers.txt in the workspace. Add the three numbers in it using the calculator tool. Reply with the sum.`;
+    const created = await post('/api/agent/tasks', { objective, profile: 'data_analyst', workspaceId, temporary: true, budget: { maxModelCalls: 10, maxToolCalls: 10, maxDurationMs: 600_000 } });
+    if (!created.ok) return record(report.app.checks, name, 'fail', { error: `the task was not created (HTTP ${created.status})` });
+    taskId = (await created.json()).task.id;
+    const started = Date.now();
+    let detail;
+    for (;;) {
+      detail = await (await fetch(`${appUrl}/api/agent/tasks/${taskId}`, { signal: AbortSignal.timeout(60_000) })).json();
+      if (['COMPLETED', 'FAILED', 'CANCELLED', 'INTERRUPTED', 'PAUSED', 'WAITING_FOR_PERMISSION'].includes(detail.task.state)) break;
+      if (Date.now() - started > CALL_TIMEOUT_MS) break;
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    const tools = detail.steps.filter((s) => s.kind === 'tool');
+    const read = tools.some((s) => s.toolId === 'fs_read' && s.status === 'ok');
+    const calculated = tools.some((s) => s.toolId === 'math_eval' && s.status === 'ok' && /\b100\b/.test(String(s.result ?? '')));
+    const answered = /\b100\b/.test(String(detail.task.outcome?.agentSummary ?? ''));
+    report.app.agent = {
+      model: detail.task.model ?? null,
+      state: detail.task.state,
+      modelCalls: detail.task.usage.modelCalls,
+      toolCalls: detail.task.usage.toolCalls,
+      invalidToolCalls: detail.task.usage.invalidToolCalls,
+      seconds: Math.round((Date.now() - started) / 1000),
+      readTheFile: read,
+      usedTheCalculator: calculated,
+      answerHasTheSum: answered,
+    };
+    const ok = detail.task.state === 'COMPLETED' && read && answered;
+    record(report.app.checks, name, ok ? 'pass' : 'fail', {
+      note: `${detail.task.model ?? 'no model'}: ${detail.task.state}, ${detail.task.usage.modelCalls} model calls, ${detail.task.usage.toolCalls} tool calls (${detail.task.usage.invalidToolCalls} malformed), file read: ${read ? 'yes' : 'no'}, calculator: ${calculated ? 'yes' : 'no'}, sum in the answer: ${answered ? 'yes' : 'no'}`,
+    });
+  } catch (error) {
+    record(report.app.checks, name, 'fail', { error: String(error.message ?? error).slice(0, 200) });
+  } finally {
+    try {
+      if (taskId) {
+        await post(`/api/agent/tasks/${taskId}`, { action: 'cancel' }).catch(() => {});
+        await post(`/api/agent/tasks/${taskId}`, undefined, 'DELETE').catch(() => {});
+      }
+      if (workspaceId) await post(`/api/workspaces/${workspaceId}`, undefined, 'DELETE').catch(() => {});
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   }
 }

@@ -517,6 +517,55 @@ try {
   Say ('Not running at ' + ([System.Uri]$AppUrl).Authority + ' (start it with installers\windows\start-cortexchat.bat). This is fine for a hardware-only check.')
 }
 
+# ---------------------------------------------------------------- agent prerequisites
+# What agent tasks rely on, on this computer. Names and versions only: no
+# paths. Nothing is installed or changed.
+Say ''
+Say '== Agent tasks =='
+$agent = [ordered]@{ programs = [ordered]@{} }
+foreach ($prog in @('git', 'node', 'npm', 'pnpm', 'python', 'py')) {
+  $found = $null
+  try { $found = Get-Command $prog -ErrorAction Stop } catch { $found = $null }
+  if ($found) {
+    $ver = ''
+    try { $ver = [string](& $prog --version 2>$null | Select-Object -First 1) } catch { $ver = '' }
+    $agent.programs[$prog] = $ver.Trim()
+  } else {
+    $agent.programs[$prog] = $null
+  }
+}
+$present = @($agent.programs.Keys | Where-Object { $agent.programs[$_] -ne $null })
+Say ('Programs an agent task can run (after you approve each one): ' + ($present -join ', '))
+if (-not $agent.programs['git']) { Say 'Git was not found: the Git tools of agent tasks will report that Git is missing.' }
+$longPaths = $null
+try { $longPaths = (Get-ItemProperty -Path 'HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem' -Name 'LongPathsEnabled' -ErrorAction Stop).LongPathsEnabled } catch { $longPaths = $null }
+$agent['longPathsEnabled'] = ($longPaths -eq 1)
+if ($longPaths -ne 1) { Say 'Long paths (over 260 characters) are not enabled in Windows. Deeply nested project folders may fail to open; this is a Windows setting, not changed here.' }
+$agent['powershellVersion'] = [string]$PSVersionTable.PSVersion
+$agent['isolation'] = 'none: programs started by an agent task run as ordinary processes under your account'
+Say 'Isolation: none. A program an agent task starts runs under your account like any program you start yourself. cortexchat limits WHICH programs start and asks you first; it is not a sandbox.'
+if ($app.reachable) {
+  try {
+    $tasks = Invoke-Json 'GET' ($AppUrl + '/api/agent/tasks') $null 20
+    $byState = [ordered]@{}
+    foreach ($t in @($tasks.tasks)) { $k = [string]$t.state; if ($byState.Contains($k)) { $byState[$k] = $byState[$k] + 1 } else { $byState[$k] = 1 } }
+    $agent['tasksByState'] = $byState
+    $agent['interruptedAtLastStart'] = @($tasks.recovery.interrupted).Count
+    $tools = Invoke-Json 'GET' ($AppUrl + '/api/agent/tools') $null 20
+    $agent['tools'] = @($tools.tools).Count
+    $agent['mcpTools'] = @($tools.tools | Where-Object { $_.origin -eq 'mcp' }).Count
+    $spaces = Invoke-Json 'GET' ($AppUrl + '/api/workspaces') $null 20
+    $agent['workspaces'] = @($spaces.workspaces).Count
+    Say ('Agent tasks stored: ' + @($tasks.tasks).Count + '. Approved workspaces: ' + $agent.workspaces + '. Tools: ' + $agent.tools + ' (' + $agent.mcpTools + ' from MCP servers).')
+    if ($agent.interruptedAtLastStart -gt 0) { Say ('' + $agent.interruptedAtLastStart + ' task(s) were interrupted when cortexchat last stopped. They wait for you under Agents; nothing resumes by itself.') }
+  } catch {
+    Say 'The agent part of cortexchat did not answer (an older version may be running).'
+  }
+} else {
+  Say 'cortexchat is not running, so stored agent tasks were not counted.'
+}
+Say 'To check one real agent task with your model: pnpm verify:runtime --app http://127.0.0.1:3000 --agent'
+
 # ---------------------------------------------------------------- advice
 Say ''
 Say '== What this means =='
@@ -548,6 +597,7 @@ $report = [ordered]@{
   benchmarks   = $benchmarks
   embedding    = $embedding
   cortexchat   = $app
+  agent        = $agent
   suggestion   = [ordered]@{ model = $suggestion; basis = 'estimate from memory size; not a measurement' }
   notes        = @($Notes)
 }

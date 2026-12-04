@@ -146,6 +146,8 @@ export function contentHash(text: string): string {
 }
 
 const SUPPRESSION_SALT = 'cortexchat-suppression-v1:';
+/** Cosine similarity at or above which a new memory counts as a rewording of a forgotten one. */
+export const SUPPRESSION_SIMILARITY = 0.93;
 function wordHash(stemmed: string): string {
   return createHash('sha256').update(SUPPRESSION_SALT + stemmed).digest('hex').slice(0, 16);
 }
@@ -644,8 +646,18 @@ export class SqliteMemoryStore implements MemoryStore {
     const now = this.now();
     this.db.transaction((tx) => {
       if (options.suppress) {
+        // The forgotten text itself is not kept: word hashes for the deterministic check, and — when the memory
+        // had one — its vector, so that a reworded version can be recognised later (see suppressedBySimilarity).
+        const vector = rowVector(row);
         tx.insert(memorySuppressions)
-          .values({ id: randomUUID(), ownerId: this.ownerId, signature: JSON.stringify(suppressionSignature(row.content)), conversationId: null, createdAt: now })
+          .values({
+            id: randomUUID(),
+            ownerId: this.ownerId,
+            signature: JSON.stringify(suppressionSignature(row.content)),
+            conversationId: null,
+            createdAt: now,
+            ...(vector && row.embeddingModel ? { vector: Buffer.from(vector.buffer, vector.byteOffset, vector.byteLength), vectorModel: row.embeddingModel } : {}),
+          })
           .run();
       }
       // Memories that pointed at this one as their replacement lose the pointer, not their content.
@@ -694,6 +706,29 @@ export class SqliteMemoryStore implements MemoryStore {
       const hits = signature.filter((h) => hashes.has(h)).length;
       // Most of the forgotten statement's words are present: it is the same information, perhaps rephrased.
       if (hits / signature.length >= 0.7 && hits >= Math.min(2, signature.length)) return true;
+    }
+    return false;
+  }
+
+  /**
+   * Whether a vector is close enough to the vector of something the user
+   * asked to forget to count as the same information in other words.
+   *
+   * Bounded on purpose: only vectors from the same embedding model are
+   * compared, only forgotten memories that had a vector take part, and the
+   * threshold is high. It catches close rewordings; it does not and cannot
+   * recognise every paraphrase.
+   */
+  suppressedBySimilarity(vector: ArrayLike<number>, modelKey: string, threshold = SUPPRESSION_SIMILARITY): boolean {
+    const rows = this.db
+      .select({ vector: memorySuppressions.vector })
+      .from(memorySuppressions)
+      .where(and(eq(memorySuppressions.ownerId, this.ownerId), eq(memorySuppressions.vectorModel, modelKey)))
+      .all();
+    for (const row of rows) {
+      if (!row.vector) continue;
+      const stored = bufferToVector(row.vector as Buffer);
+      if (stored.length === vector.length && cosineSimilarity(vector, stored) >= threshold) return true;
     }
     return false;
   }

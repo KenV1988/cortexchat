@@ -43,6 +43,18 @@ export const GET = route('api/system', async (req: Request): Promise<Response> =
       ...(state.freeVramMb !== undefined ? { freeVramMb: state.freeVramMb } : {}),
     },
     scheduler: getScheduler().snapshot(),
+    /** Agent tasks: what is and is not enforced. Kept truthful — nothing here is a sandbox. */
+    agents: {
+      isolation: 'none',
+      enforcement: {
+        workspace: 'Enforced by the app: file tools resolve every path, including through links, and refuse anything outside the approved folder and any password, key or .env file.',
+        permissions: 'Enforced by the app, outside the model: changing a file or starting a program needs your approval, bound to the exact operation shown.',
+        commands: 'Programs are started directly with an argument list, without a shell, with secret environment variables removed and a time limit. They run under your account as ordinary processes: this is not a sandbox, and a program you approve can do what you can do.',
+        limits: 'Enforced by the app: each task stops at its number of model calls, tool calls, rounds and working time.',
+        concurrency: 'One task works at a time; its model calls wait in the same queue as chat, below a message you send.',
+        offline: 'In local-only mode a tool that needs the network is refused before it starts. A program that is allowed to start is not network-isolated by the app.',
+      },
+    },
     runtimes: {
       ollama: {
         reachable: snapshot.ollama.reachable,

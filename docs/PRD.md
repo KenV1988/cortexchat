@@ -61,8 +61,9 @@ per dollar.
 - Multi-user accounts and authentication — single-user, self-hosted.
 - Image understanding, OCR, audio — classified by the router but not yet
   routable; requests fail with a typed error rather than mishandling.
-- Web search / RAG over documents / tool use / multi-agent execution —
-  roadmap items, deliberately not stubbed.
+- Web search / RAG over documents / image input — Phase 5, deliberately
+  not stubbed. (Tool use and agent tasks were built in Phase 4, §7.4.)
+- A security sandbox for programs an agent starts — Phase 6.
 - Monetization of any kind. The project is MIT-licensed and free.
 
 ## 5. Target users
@@ -144,11 +145,35 @@ with a real Ollama on Windows 11 is outstanding.
 "Done" means implemented and covered by automated tests and a run of the
 built application against a stand-in for Ollama. See `docs/MEMORY.md`.
 
-### 7.4 Planned (in roadmap order)
+### 7.4 Agent tasks and tools (Phase 4 — implemented; not yet verified with a real model or on Windows)
+
+| ID | Requirement | Status |
+|----|-------------|--------|
+| A1 | A request is assessed by rules (intent, complexity, needs) before any model call; simple requests stay ordinary chat | Done |
+| A2 | Tasks run through recorded states (created … completed / failed / cancelled / interrupted), survive a restart, and can be paused, resumed, cancelled and retried | Done |
+| A3 | Limits on model calls, tool calls, rounds and time; repeated identical failures stop the task | Done |
+| A4 | Tools for files, search, calculation, programs and Git; requests validated against a schema; unknown tools and bad arguments rejected; output bounded | Done |
+| A5 | File access only inside workspaces the user approved; traversal, links, absolute and UNC paths and protected files refused | Done (Windows path forms unit tested from Linux only) |
+| A6 | Permission decided by the application: read / workspace write / restricted execution / high impact; approval bound to the exact operation; high impact never pre-approved | Done |
+| A7 | No automatic replay of a step that may have changed something after an interruption | Done |
+| A8 | Completion checked from tool results; the model's summary shown separately as unverified | Done |
+| A9 | Profiles (planner, programmer, tester, reviewer, …) on one loaded model, in Estonian and English | Done |
+| A10 | Local MCP servers over stdio, approved by the user, tools under the same permission engine; remote MCP not supported | Done (tested with a test server only) |
+| A11 | Task results become memory only as tool-verified facts through the ingestion gate; temporary conversations store nothing | Done |
+| A12 | Memory confirmation policy: a remark made in passing is stored as stated, not confirmed; hypotheticals, quotations, jokes and one-off instructions are not stored as standing memories | Done |
+| A13 | Agent control benchmark and extended memory benchmark with thresholds set beforehand | Done; both pass (`docs/AGENT-BENCHMARKS.md`, `docs/MEMORY.md`) |
+| A14 | Programs run in a security sandbox | **Not done** — ordinary processes under the user's account (Phase 6) |
+
+"Done" means implemented and covered by automated tests, a benchmark with
+a scripted model and a run of the built application against a stand-in
+for Ollama. **No real model has driven an agent task.** No claim is made
+about how capable a local model is as an agent, or that it matches a
+hosted frontier model. See `docs/AGENTS.md`.
+
+### 7.5 Planned (in roadmap order)
 
 | ID | Requirement | Phase |
 |----|-------------|-------|
-| P1 | Advanced reasoning and autonomous agents, with a tool permission system | 4 |
 | P2 | Documents (cited local retrieval), vision and internet research | 5 |
 | P3 | Professional Windows desktop application: installer, updates, Estonian and English interface, secrets in Windows Credential Manager, backup | 6 |
 | P4 | Optimization and local production release | 7 |
@@ -218,4 +243,5 @@ memory), `apps/web` (Next.js UI + API). Full detail in
 
 - **M1 (shipped):** everything in §7.1 — working, tested, documented.
 - **M2–M9:** one roadmap phase each (§7.2–7.4), each landing fully working
-  with tests before the next begins.
+  with tests before the next begins. Phases 2–4 are implemented and await
+  verification on the Windows PC with a real model.

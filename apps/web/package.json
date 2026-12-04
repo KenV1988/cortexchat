@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "predev": "pnpm --filter @cortexchat/core --filter @cortexchat/providers --filter @cortexchat/db --filter @cortexchat/memory --filter @cortexchat/system run build",
+    "predev": "pnpm --filter @cortexchat/core --filter @cortexchat/providers --filter @cortexchat/db --filter @cortexchat/memory --filter @cortexchat/system --filter @cortexchat/agent run build",
     "dev": "node scripts/start.mjs dev",
-    "prebuild": "pnpm --filter @cortexchat/core --filter @cortexchat/providers --filter @cortexchat/db --filter @cortexchat/memory --filter @cortexchat/system run build",
+    "prebuild": "pnpm --filter @cortexchat/core --filter @cortexchat/providers --filter @cortexchat/db --filter @cortexchat/memory --filter @cortexchat/system --filter @cortexchat/agent run build",
     "build": "next build",
     "start": "node scripts/start.mjs",
     "clean": "rm -rf .next",
@@ -15,6 +15,7 @@
     "lint": "eslint ."
   },
   "dependencies": {
+    "@cortexchat/agent": "workspace:*",
     "@cortexchat/core": "workspace:*",
     "@cortexchat/db": "workspace:*",
     "@cortexchat/memory": "workspace:*",

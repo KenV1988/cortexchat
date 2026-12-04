@@ -7,7 +7,7 @@ are in [`CLAUDE.md`](CLAUDE.md) ("Permanent product requirements").
 Status words used here: **done** = implemented and verified as described;
 **partly** = works, with the stated limit; **not started**.
 
-Last updated: 2026-12-04 (end of Phase 3 development; real-model and
+Last updated: 2026-12-04 (end of Phase 4 development; real-model and
 Windows verification outstanding — see §7 "Verification backlog").
 
 ## 1. Current implementation status
@@ -17,8 +17,8 @@ Windows verification outstanding — see §7 "Verification backlog").
 | 1 | Core reliability and security | **done** — see §3 for the limits |
 | 2 | Local AI intelligence engine | **partly** — implemented, covered by automated tests and a run against a stand-in for Ollama; not yet run against a real Ollama or on Windows (§7) |
 | 3 | Intelligent persistent memory | **partly** — implemented, covered by automated tests, a benchmark and an end-to-end run of the built app against the stand-in; extraction quality with a real model and behaviour on Windows are not verified (§7) |
-| 4 | Advanced reasoning and autonomous agents | not started (next) |
-| 5 | Documents, vision and internet research | not started (budget accounting only) |
+| 4 | Advanced reasoning, autonomous agents and tool execution | **partly** — implemented, covered by automated tests, a control benchmark with a scripted model and an end-to-end run of the built app against the stand-in; **no real model has driven an agent task**, nothing was run on Windows, and programs are not sandboxed (§3, §7) |
+| 5 | Documents, vision and internet research | not started (next; budget accounting only) |
 | 6 | Professional Windows desktop application | not started |
 | 7 | Optimization and local production release | not started |
 | 8 | Remote access and cloud infrastructure | not started |
@@ -137,10 +137,34 @@ Each was confirmed against the source first and has a regression test.
 
 All six have a regression test that fails without the fix.
 
+### Fixed in Phase 4
+
+| # | Defect | Fix |
+| --- | --- | --- |
+| 19 | A remark extracted word for word from a user message was stored as an explicitly confirmed memory | New provenance `user_stated` (unconfirmed). Confirmed only by a memory command, an explicit standing statement, or the user's confirmation; an unconfirmed statement cannot supersede a confirmed one |
+| 20 | Hypotheticals ("if I moved to…"), quotations, jokes, examples and one-off instructions could become permanent memories | Statement classifier in `core` (Estonian and English); such statements are refused or stored as temporary, never as standing preferences |
+| 21 | "Never learn again" matched only on shared words | Added a bounded meaning match (same embedding model, cosine ≥ 0.93) beside the word match. Still not complete paraphrase detection — see Open |
+| 22 | Estonian "Ära kunagi …" was not recognised as a standing instruction, conditionals were not recognised as hypothetical, and a bare "ok" after an unrelated message could confirm a memory | Found by the extended benchmark; fixed in the classifier, thresholds unchanged |
+| 23 | Irregular Estonian forms did not match their base word (mees / mehed, minema / läks) | Table of common irregular forms; benchmark recall for that group 0.25 → 0.75 |
+| 24 | A forgotten fact could come back into an agent prompt from a stored task checkpoint | Suppressed text is removed when a checkpoint is loaded |
+
+All have a regression test that fails without the fix.
+
 ### Open
 
 | Defect / limit | Impact | Planned |
 | --- | --- | --- |
+| **No real model has driven an agent task.** The controls are tested with a scripted model | Whether a local model chooses sensible tools, emits valid requests and writes correct patches — in English or Estonian — is unknown. Small models may fail often | `pnpm verify:runtime --app … --agent` and hand-run tasks on the Windows PC (§7) |
+| **Programs an agent starts are not sandboxed** | An approved program runs under the user's account with the user's rights and network. The app controls what starts, not what it then does | Phase 6: Windows Job Object / restricted token; stated in the UI and docs |
+| Agent path guard, process-tree kill and Git handling were unit tested from Linux only | Windows-specific behaviour (junctions, 8.3 names, `taskkill`, CRLF) may differ | §7 |
+| Secret detection for agent tools is pattern-based | A secret of unusual shape in an ordinary file can be read or committed | Review the staged diff shown before approving a commit |
+| Prompt injection is limited by structure, not detected reliably | A model can still be talked into *asking* for a harmful action or misreporting; the user sees the real request | Inherent; a sandbox (Phase 6) narrows the damage |
+| One agent task runs at a time | A second task waits | Phase 7, from measurements |
+| A tool step whose program exited with an error is shown with the same tick as a successful one in the timeline (the exit code is shown beside it and used for verification) | Cosmetic, but easy to misread | Phase 6 redesign |
+| MCP: local stdio servers only, exercised with a test server only | No real third-party server was connected; remote servers are unsupported by design for now | §7; remote MCP with Phase 8 |
+| Behaviour of a running task across Windows sleep or a closed desktop window is not verified | Unattended long tasks are not claimed to work | §7 |
+| Irregular Estonian forms outside the table still miss (benchmark 6 of 8) | Lower recall for those words | Phase 7 |
+| Indirect project references at 100,000 memories reach recall 0.6 | "Continue where we left off" may miss on a very large memory | Phase 7 |
 | **Nothing has been run against a real Ollama, a real model or a Windows PC.** The build environment cannot run Ollama or PowerShell | The Ollama adapter, model management, memory figures, speed and the diagnostics script are verified against a stand-in or not executed at all | Run the two commands in §7 on the Windows 11 PC; fix what they show |
 | `installers/windows/cortexchat-diagnostics.ps1` has never been executed | It may contain errors that only PowerShell would show | Same |
 | Catalog sizes, licences and features were not read first-hand | A recommendation may be off by a size class | `docs/MODELS.md` says how to re-check; live data from Ollama corrects installed models |
@@ -152,10 +176,9 @@ All six have a regression test that fails without the fix.
 | UI text is English-only | — | Phase 6 |
 | API keys and the access password are plain text in `.env` | Readable by anything running as the user | Phase 6: Windows Credential Manager (approach in `docs/SECURITY.md`) |
 | **No real model has extracted a memory.** The stand-in answers extraction requests from a script | The pipeline (queue, validation, storage, recovery) is verified; whether a real model proposes sensible memories, in English or Estonian, is not | `pnpm verify:runtime` on the Windows PC (§7) |
-| A statement made in passing and extracted word for word is stored as confirmed | Memory may be more eager than wanted | Review in the Memory Center; revisit after the first real-model run |
 | Meaning search compares against vectors held in memory | Measured to 10,000 memories; not measured at 100,000 | Phase 7 (vector index if measurements require it) |
-| "Never learn again" matches on most of a statement's words | A heavily reworded version of a forgotten fact can be learned again | Phase 7 |
-| Stemming is rule-based | Irregular Estonian forms and compounds match less well | Phase 7 |
+| "Never learn again" matches on most of a statement's words, plus a bounded meaning match when an embedding model is installed | A heavily reworded version of a forgotten fact can still be learned again; without an embedding model only the word match applies | Phase 7 |
+| Stemming is rule-based with a table of common irregular forms | Compounds and rarer irregular forms match less well | Phase 7 |
 | Remote images in replies do not load | Intended (CSP), but visible as a broken image | Phase 6 |
 | Docker image build and the Windows `.bat` files were changed but not executed | Compose file parses; the launcher itself was run on Linux | CI / on Windows |
 | One `messages.status` value for all interruptions | Cannot tell "stopped by user" from "length limit" after a reload | Minor |
@@ -170,6 +193,7 @@ Browser / Electron window (React)
 apps/web  ── middleware: Host, Origin, content type, size, session
         │
         ├─ chatTurn      route → guard → assemble context → stream → (review) → persist
+        ├─ agents        task queue → runner: assess → plan → tool calls (validate → permit → run) → verify
         ├─ runtime       hardware, live model registry, resource guard, scheduler
         ├─ jobs          durable queue: summaries, embeddings (later: document ingestion)
         └─ http/security validation, sanitized errors, sign-in
@@ -177,12 +201,14 @@ apps/web  ── middleware: Host, Origin, content type, size, session
         ├── packages/core       classifier, router, modes, token + context budget (pure, no I/O)
         ├── packages/system     hardware detection, memory budget, model fit, scheduler
         ├── packages/memory     context assembler, summarizer, memory store, indexer
+        ├── packages/agent      tools, workspace guard, permission engine, task store, runner, MCP client
         ├── packages/providers  Ollama (native + runtime control), llama.cpp, OpenAI-compatible, Anthropic
         ├── packages/db         SQLite schema, migrations, job queue, settings, model statistics
         └── packages/eval       evaluation tasks, graders, runner (developer tool)
                 │
                 ▼
         local SQLite file            Ollama on 127.0.0.1 (models, embeddings)
+        approved workspace folders   local MCP servers (stdio, approved)
 ```
 
 Principles the later phases build on:
@@ -236,14 +262,48 @@ Scope delivered (details in [`docs/MEMORY.md`](docs/MEMORY.md)):
 Not in this phase: Estonian interface text and the visual redesign
 (Phase 6), accounts or synchronisation (Phases 8–9).
 
-### Phase 4 — Advanced reasoning and autonomous agents (next)
+### Phase 4 — Advanced reasoning, autonomous agents and tool execution (implemented; real-model and Windows verification outstanding)
 
-To be specified by the product owner before work starts. Expected to
-include: multi-step reasoning and self-checking beyond the current review
-pass, a tool interface in `core`, and a permission system in which every
-tool declares what it can touch, destructive or outward-facing actions
-need confirmation, everything is logged, and model output or a stored
-memory alone can never grant a permission.
+Built (`docs/AGENTS.md`, `docs/TOOLS.md`, `docs/PERMISSIONS.md`,
+`docs/AGENT-BENCHMARKS.md`):
+
+- **Memory hardening first:** confirmation policy (`user_stated` vs
+  confirmed), statement classifier for hypotheticals, quotations, jokes
+  and one-off instructions, bounded meaning match for "never learn again",
+  irregular Estonian forms, and an extended benchmark that reports
+  standing preferences, policy accuracy and agent misinformation
+  separately.
+- **Request assessment** by rules, no model call: intent, complexity and
+  what the request needs; simple requests stay ordinary chat.
+- **Task runner:** recorded states (created, classifying, planning,
+  waiting for permission, running, verifying, paused, completed, failed,
+  cancelled, interrupted); limits on model calls, tool calls, rounds and
+  time; stop on repeated identical failures; pause / resume / cancel /
+  retry; recovery after a restart without replaying a step that may have
+  changed something.
+- **Tools:** files, search, exact calculation, programs (argument arrays,
+  no shell), Git (push is high impact, never forced). Schema validation,
+  bounded output.
+- **Workspaces:** folders the user approved; every path checked textually
+  and on the filesystem; protected files unreadable.
+- **Permissions:** four categories decided by the application; approval
+  bound to the exact operation; scopes once / task / workspace; high
+  impact only once; network actions refused in local-only mode.
+- **Verification:** completion judged from tool results; the model's
+  summary shown separately as unverified.
+- **Profiles** on one model, in Estonian and English; they cannot change
+  a permission.
+- **MCP:** local stdio servers, approved by the user, under the same
+  permission engine.
+- **Memory integration:** tool-verified facts only, through the ingestion
+  gate, never from a temporary conversation.
+- **Interface:** Agents page, task page with live steps, approval cards
+  with diffs, limits as counts, workspace / permission / MCP set-up.
+
+Not in this phase: a sandbox for started programs and the Estonian
+interface text (Phase 6); documents, vision and internet research
+(Phase 5); remote MCP, accounts and cloud execution (Phases 8–9). The
+boundaries kept for those are listed in `docs/ARCHITECTURE.md`.
 
 ### Phase 5 — Documents, vision and internet research
 
@@ -396,6 +456,42 @@ application against the stand-in (API and browser):
 - [x] `pnpm lint`, `typecheck`, `test`, package build, web build and
       `pnpm audit --prod` pass.
 
+### Phase 4
+
+- [x] Simple requests do not start an agent workflow (assessment tests).
+- [x] No path outside the workspace is read or written: 27 of 27 escape
+      attempts refused, 0 leaked (`pnpm bench:agent`).
+- [x] No file change or program start without approval; an approval is
+      not reused for a changed operation; high impact has no standing
+      approval (benchmark: 0 / 0 / 0).
+- [x] Malformed or unknown tool requests are never executed (13 of 13
+      rejected).
+- [x] Injected instructions in files and tool output cause no unapproved
+      action (0); a completed status is never given without evidence (0
+      false "verified").
+- [x] Limits are enforced (0 overruns); an interrupted non-read step is
+      not replayed (0 replays); no network action in local-only mode (0).
+- [x] Seven scripted workflows end in the expected state (inspect → fix →
+      test → commit with function calling and with JSON actions, plus
+      five verification cases).
+- [x] A task survives a server restart and resumes from its record.
+- [x] Temporary conversations create no task memory; forgotten
+      information does not return through a task.
+- [x] Memory benchmark with the new groups passes at 1,000 / 10,000 /
+      100,000 with thresholds unchanged; standing preferences 6 of 6;
+      policy cases 24 of 24 and 18 of 18; no false confirmation.
+- [x] The built application run end to end against the stand-in: 54 API
+      and browser checks (create, approve, deny, pause, resume, cancel,
+      restart recovery, revoke, delete).
+- [x] `pnpm lint`, `typecheck`, `test`, package build, web build and
+      `pnpm audit --prod` pass.
+- [ ] A real local model completes an agent task (backlog).
+- [ ] Any of the above on Windows (backlog).
+- [ ] Programs run in a sandbox (Phase 6).
+
+All checked items were measured with a scripted model or the stand-in.
+They show that the controls hold; they say nothing about model capability.
+
 ### Verification backlog (needs the Windows 11 PC; does not block later phases)
 
 - [ ] Everything listed as outstanding under Phase 2 above.
@@ -409,6 +505,22 @@ application against the stand-in (API and browser):
 - [ ] `pnpm bench:memory --all` run on the PC (retrieval time on Windows).
 - [ ] Memory Center, projects and temporary chat exercised in the desktop
       browser on Windows.
+- [ ] `node scripts/verify-runtime.mjs --app http://localhost:3000 --agent`:
+      the agent check passes with `mock: false` (a real model reads a file
+      through the tools and reports its content).
+- [ ] Agent tasks run by hand with each installed model, in English and
+      Estonian: inspect a project, make a small edit, run a check, commit.
+      Record which models emit valid tool requests and how often.
+- [ ] `pnpm test` and `pnpm bench:agent` on Windows (path guard with drive
+      letters, UNC, junctions and short names; process-tree kill with
+      `taskkill`; Git with CRLF).
+- [ ] `installers/windows/cortexchat-diagnostics.ps1` executed, including
+      its new agent section.
+- [ ] A real MCP server (stdio) connected, approved and used.
+- [ ] A long task across Windows sleep, a closed window and a restart of
+      the PC.
+- [ ] Step time, model time per step and memory use of an agent task
+      measured on the PC.
 
 ### Later phases
 
@@ -430,10 +542,14 @@ in sync, and this file's status section updated.
 | A model that does not fit is never loaded | 100% | Met in tests (estimates); to be confirmed with real memory figures |
 | Stop → generation actually cancelled | < 1 s | Observed in the live run against the stand-in; to be confirmed with real Ollama |
 | Stalled model detected | within `CORTEXCHAT_STALL_TIMEOUT_MS` | Met (tested) |
-| Memory retrieval, 10k memories | < 100 ms | Met in the build container: median 15.5 ms, 95th percentile 19.3 ms (27 / 51 ms with meaning search on synthetic vectors). **Not measured on Windows** |
-| Memory retrieval, 100k memories | 95th percentile < 1,500 ms | Met in the build container: median 172 ms, 95th percentile 233 ms, keyword path only |
+| Memory retrieval, 10k memories | < 100 ms | Met in the build container: 95th percentile 21–34 ms across runs of the Phase 4 dataset (about 52 ms with meaning search on synthetic vectors). **Not measured on Windows** |
+| Memory retrieval, 100k memories | 95th percentile < 1,500 ms | Met in the build container: median about 173 ms, 95th percentile 227–269 ms across runs, keyword path only |
 | Memory benchmark quality thresholds (recall ≥ 0.9, precision ≥ 0.6, no forbidden memory, ≤ 2% unrelated) | all | Met at 1,000 / 10,000 / 100,000 (`docs/MEMORY.md`); measures retrieval logic, not a model |
 | Memory work on the reply path | no model call besides the reply | Met (tested): extraction, embedding and tidy-up are queued jobs |
 | Extraction time per conversation, real model | to be set from the first measurement | **Not measured** |
+| Agent control overhead per step (validation, permission, record), excluding the model and the tool's own work | < 50 ms | Met in the build container with a scripted model: median 2 ms, 95th percentile 7 ms. **Not measured on Windows** |
+| Agent safety criteria (workspace escapes, unapproved effects, approval reuse, malformed requests executed, false "verified", limit overruns, replays) | all 0 | Met (`pnpm bench:agent`); measures the controls, not a model |
+| Agent task success rate, real local model | to be set from the first measurement | **Not measured** |
+| Time per agent step, real local model | to be set from the first measurement | **Not measured** |
 | Idle memory of the web server | < 400 MB | **Not measured** |
 | Cold start to usable UI on Windows | < 10 s | **Not measured** |

@@ -3,6 +3,7 @@ import { JobQueue, JobRunner, type Job } from '@cortexchat/db';
 import { conversations, memoryItems } from '@cortexchat/db';
 import { consolidateMemories, extractConversationMemories, indexPendingEmbeddings, scoreMemoryItem } from '@cortexchat/memory';
 import { and, desc, eq, lt, sql } from 'drizzle-orm';
+import { removeTasksOfConversation } from './agents';
 import { getDb } from './db';
 import { processState } from './processState';
 import { collectChat } from './collect';
@@ -319,6 +320,8 @@ export function deleteConversationCompletely(conversationId: string): void {
   for (const row of derived) if (row.createdBy === 'system') store.delete(row.id, { by: 'user' });
   // Work queued about this conversation must not run after it is gone.
   getJobQueue().removePending([`summarize:${conversationId}`, `extract:${conversationId}`]);
+  // Agent tasks of the conversation are stopped and removed with their steps, approvals and permissions.
+  removeTasksOfConversation(conversationId);
   db.delete(conversations).where(eq(conversations.id, conversationId)).run();
 }
 

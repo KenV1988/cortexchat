@@ -16,11 +16,12 @@ export const KIND_LABEL: Record<Kind, string> = {
   entity_relation: 'Relation',
 };
 
-export type Trust = 'confirmed' | 'extracted' | 'inferred' | 'unverified' | 'awaiting approval' | 'historical' | 'archived' | 'merged';
+export type Trust = 'confirmed' | 'extracted' | 'tool result' | 'inferred' | 'unverified' | 'awaiting approval' | 'historical' | 'archived' | 'merged';
 
 export const TRUST_HINT: Record<Trust, string> = {
   confirmed: 'You said or confirmed this.',
   extracted: 'Taken from something you said in a conversation; not confirmed by you.',
+  'tool result': 'Recorded by cortexchat from what an agent task actually did (files changed, commands run). Not something you said, and not confirmed by you.',
   inferred: 'Worked out from a conversation, not stated by you. Used with caution until you confirm it.',
   unverified: 'Came from the assistant or from outside. Never treated as established.',
   'awaiting approval': 'Sensitive detail: not used until you approve it.',

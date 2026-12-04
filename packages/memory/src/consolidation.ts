@@ -35,7 +35,7 @@ export interface ConsolidationReport {
   linksAdded: number;
 }
 
-const AUTHORITY: Record<MemoryProvenance, number> = { user_explicit: 3, user_confirmed: 3, system: 1, inferred: 1, assistant: 0, external: 0 };
+const AUTHORITY: Record<MemoryProvenance, number> = { user_explicit: 3, user_confirmed: 3, user_stated: 2, tool_verified: 2, system: 1, inferred: 1, assistant: 0, external: 0 };
 
 /** Of two memories that say the same thing, the one to keep: user-stated, then confirmed, then pinned, then the older. */
 function keeper(a: MemoryRecord, b: MemoryRecord): [keep: MemoryRecord, drop: MemoryRecord] {

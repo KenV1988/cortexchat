@@ -180,6 +180,40 @@ setting `LLAMACPP_BASE_URL=http://localhost:8080` in `.env`.
 
 Details and limits: [MEMORY.md](MEMORY.md).
 
+### Agent tasks
+
+An agent task lets the model work in steps with tools: read and search
+files in a folder you approved, propose edits, run checks, use Git.
+
+1. **Agents → Workspaces, permissions and tools**: add the folder the
+   work is in (for example `C:\Projects\my-site`). A drive root, your home
+   folder, system folders and the cortexchat data folder are refused. Tick
+   "read-only" if the task should only look.
+2. **Agents**: describe the result you want, pick the workspace and a
+   profile (Programmer, Tester, …) and press **Start task**. Or, in a chat, type the
+   request and press **Run as agent task**.
+3. The task page shows every step as it happens. When the task wants to
+   change a file or start a program it stops and shows you exactly what —
+   the diff, or the program and its arguments. **Allow once**, allow for
+   this task, allow always in this workspace (not offered for high-impact
+   actions), or **Deny**. Approving a program runs it under your Windows
+   account: it is not sandboxed.
+4. **Pause**, **Resume** and **Cancel** are on the task page. If
+   cortexchat or the PC stops mid-task, the task is shown as interrupted;
+   Resume continues from the stored record and does not repeat a step that
+   may have changed something.
+5. The result separates **what the tools confirmed** (files changed,
+   commands and their exit codes, commits) from **the model's own
+   summary**, which is labelled as unverified.
+
+One task runs at a time. Tasks need a local model that is installed; a
+larger model generally handles tools better, but none has been measured
+yet. Keep the PC awake for a long task — behaviour across Windows sleep
+has not been tested.
+
+Details: [AGENTS.md](AGENTS.md), [TOOLS.md](TOOLS.md),
+[PERMISSIONS.md](PERMISSIONS.md).
+
 ### Checking a real installation
 
 ```bash
@@ -187,7 +221,16 @@ node scripts/verify-runtime.mjs --app http://localhost:3000   # real model calls
 pnpm eval --model <installed model>                           # 34 Estonian and English tasks, writes cortexchat-eval-report.json
 pnpm eval --model <model> --judge <a different model>         # a second model scores the open-ended tasks
 pnpm bench:memory --all                                       # memory retrieval at 1,000 / 10,000 / 100,000 memories; no model needed
+node scripts/verify-runtime.mjs --app http://localhost:3000 --agent   # also runs one small agent task with the real model
+pnpm bench:agent                                              # agent safety controls with a scripted model; no model needed
 ```
+
+`--agent` creates a temporary folder with one small file, asks the
+installed model (through the running app) to read it and report a value,
+checks the answer against the tool record, and deletes the folder. It
+touches nothing else. This is the first real evidence of whether a local
+model can drive the tools; until it has been run on your PC, agent tasks
+are verified only against a scripted stand-in.
 
 `verify-runtime.mjs` also asks each installed model to extract memories
 from a short conversation and checks the result with the app's own
