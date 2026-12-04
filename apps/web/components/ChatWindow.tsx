@@ -2,21 +2,55 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
-import type { ClientMessage } from '../lib/client/types';
+import type { ClientMessage, ConversationMemoryInfo } from '../lib/client/types';
 import Link from 'next/link';
 import { api, type Mode, type SettingsInfo } from '../lib/client/api';
 import { EMPTY_REPLY, applyEvent, runTurn, type ReplyView, type StreamEvent, type TurnOutcome } from '../lib/client/chatStream';
 import { Composer } from './Composer';
+import { ConversationMemoryBar } from './memory/ConversationMemoryBar';
 import { MessageBubble } from './MessageBubble';
 
 interface Props {
   conversationId?: string;
   initialMessages?: ClientMessage[];
+  initialMemory?: ConversationMemoryInfo;
+}
+
+const NO_MEMORY_INFO: ConversationMemoryInfo = { projectId: null, memoryMode: null, isolated: false, noMemory: false, temporary: false };
+
+/** What an explicit memory instruction did, in the user's terms. Mirrors what the server really did. */
+function memoryNotice(event: { action: string; count: number; reason?: string }): string {
+  switch (event.action) {
+    case 'remembered':
+      return 'Saved to memory.';
+    case 'updated':
+      return 'Memory updated; the earlier version is kept as history.';
+    case 'already_known':
+      return 'That was already in memory.';
+    case 'forgotten':
+      return `Removed ${event.count} memor${event.count === 1 ? 'y' : 'ies'}; the same information will not be learned again.`;
+    case 'nothing_to_forget':
+      return 'Nothing matching was found in memory, so nothing was removed.';
+    case 'conversation_not_remembered':
+      return 'This conversation will not be remembered.';
+    case 'project_saved':
+      return 'This conversation is now part of a project.';
+    default:
+      return event.reason === 'secret'
+        ? 'Not saved: that looks like a password, key or token, and secrets are never stored in memory.'
+        : event.reason === 'temporary'
+          ? 'Not saved: this is a temporary chat.'
+          : event.reason === 'memory_disabled' || event.reason === 'read_only'
+            ? 'Not saved: memory is off or read-only.'
+            : 'Memory was not changed.';
+  }
 }
 
 const newId = () => crypto.randomUUID();
 
-export function ChatWindow({ conversationId, initialMessages = [] }: Props) {
+export function ChatWindow({ conversationId, initialMessages = [], initialMemory = NO_MEMORY_INFO }: Props) {
+  const [memoryInfo, setMemoryInfo] = useState<ConversationMemoryInfo>(initialMemory);
+  const [memoryNote, setMemoryNote] = useState<string | undefined>();
   const [messages, setMessages] = useState<ClientMessage[]>(initialMessages);
   const [streaming, setStreaming] = useState(false);
   const [reasoning, setReasoning] = useState<Record<string, string[]>>({});
@@ -28,6 +62,7 @@ export function ChatWindow({ conversationId, initialMessages = [] }: Props) {
   const convIdRef = useRef(conversationId);
   const scrollRef = useRef<HTMLDivElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const endedRef = useRef(false);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -67,6 +102,7 @@ export function ChatWindow({ conversationId, initialMessages = [] }: Props) {
 
     setError(undefined);
     setNotice(undefined);
+    setMemoryNote(undefined);
     setStreaming(true);
     setMessages((prev) => [...prev, { id: pendingId, role: 'assistant', content: '', pending: true }]);
 
@@ -86,6 +122,14 @@ export function ChatWindow({ conversationId, initialMessages = [] }: Props) {
         if (event.notes.length > 0) {
           setReasoning((prev) => ({ ...prev, [pendingId]: [...(prev[pendingId] ?? []), ...event.notes] }));
         }
+        // Only what the server reports as placed in the prompt is shown as supplied.
+        const used = event.memory?.used ?? [];
+        update((m) => {
+          const { memoryUsed: _old, ...rest } = m;
+          return used.length > 0 ? { ...rest, memoryUsed: used } : rest;
+        });
+      } else if (event.type === 'memory') {
+        setMemoryNote(memoryNotice(event));
       } else if (event.type === 'delta' || event.type === 'revision') {
         update((m) => ({ ...m, content }));
       }
@@ -96,7 +140,13 @@ export function ChatWindow({ conversationId, initialMessages = [] }: Props) {
     try {
       outcome = await runTurn({
         // The mode is saved in settings; the server applies it (and the privacy rules) itself.
-        body: { conversationId: convIdRef.current, ...body },
+        body: {
+          conversationId: convIdRef.current,
+          ...body,
+          // For a conversation that does not exist yet, how it should be created.
+          ...(!convIdRef.current && memoryInfo.temporary ? { temporary: true } : {}),
+          ...(!convIdRef.current && memoryInfo.projectId ? { projectId: memoryInfo.projectId, ...(memoryInfo.isolated ? { isolated: true } : {}) } : {}),
+        },
         signal: controller.signal,
         onEvent,
         onConversationId: (id) => {
@@ -122,7 +172,8 @@ export function ChatWindow({ conversationId, initialMessages = [] }: Props) {
         if (m.id !== pendingId) return [m];
         if (!m.content) return [];
         const { pending: _pending, status: _status, ...rest } = m;
-        return [{ ...rest, ...(status ? { status } : {}) }];
+        const serverId = 'messageId' in outcome ? outcome.messageId : undefined;
+        return [{ ...rest, ...(status ? { status } : {}), ...(serverId ? { serverId } : {}) }];
       }),
     );
 
@@ -140,7 +191,7 @@ export function ChatWindow({ conversationId, initialMessages = [] }: Props) {
     }
 
     // After an error stay on this view, so the message and Retry remain visible.
-    if (startedNewConversation && convIdRef.current && outcome.kind !== 'error') {
+    if (startedNewConversation && convIdRef.current && outcome.kind !== 'error' && !endedRef.current) {
       router.replace(`/c/${convIdRef.current}`);
     }
   }
@@ -164,6 +215,26 @@ export function ChatWindow({ conversationId, initialMessages = [] }: Props) {
 
   return (
     <div className="flex h-full flex-col">
+      <ConversationMemoryBar
+        conversationId={convIdRef.current}
+        value={memoryInfo}
+        onChange={setMemoryInfo}
+        onError={setError}
+        disabled={streaming}
+        onEnd={() => {
+          const id = convIdRef.current;
+          if (!id || !confirm('End this temporary chat and delete it now?')) return;
+          // A reply still arriving is stopped, and must not navigate back to the deleted chat.
+          endedRef.current = true;
+          abortRef.current?.abort();
+          void api(`/api/conversations/${id}`, { method: 'DELETE' })
+            .then(() => router.push('/'))
+            .catch((err: unknown) => {
+              endedRef.current = false;
+              setError(err instanceof Error ? err.message : 'The chat could not be deleted.');
+            });
+        }}
+      />
       <div ref={scrollRef} className="flex-1 overflow-y-auto">
         <div className="mx-auto flex max-w-3xl flex-col gap-4 p-4">
           {messages.length === 0 && (
@@ -197,6 +268,11 @@ export function ChatWindow({ conversationId, initialMessages = [] }: Props) {
             {error && (
               <p role="alert" className="text-sm text-red-500">
                 {error}
+              </p>
+            )}
+            {memoryNote && (
+              <p className="text-sm text-[var(--text-muted)]" data-testid="memory-note">
+                {memoryNote}
               </p>
             )}
             {notice && !error && <p className="text-sm text-[var(--text-muted)]">{notice}</p>}

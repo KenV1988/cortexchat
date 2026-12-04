@@ -295,7 +295,67 @@ export class NoCapableModelError extends Error {
   }
 }
 
-export type MemoryKind = 'fact' | 'preference' | 'project' | 'goal' | 'summary' | 'entity_relation';
+export const MEMORY_KINDS = ['fact', 'preference', 'project', 'goal', 'summary', 'entity_relation', 'decision', 'task', 'event', 'procedure'] as const;
+export type MemoryKind = (typeof MEMORY_KINDS)[number];
+
+/**
+ * The stored memory layers. Working memory — recent messages, current
+ * instructions, task progress — is the assembled prompt and is never stored.
+ */
+export const MEMORY_LAYERS = ['episodic', 'semantic', 'procedural', 'project', 'personal'] as const;
+export type MemoryLayer = (typeof MEMORY_LAYERS)[number];
+
+/** Who a memory's content comes from. Only the first two count as something the user said. */
+export const MEMORY_PROVENANCES = ['user_explicit', 'user_confirmed', 'inferred', 'assistant', 'external', 'system'] as const;
+export type MemoryProvenance = (typeof MEMORY_PROVENANCES)[number];
+
+export type MemoryCreatedBy = 'manual' | 'command' | 'extraction' | 'import' | 'system';
+export type MemorySensitivity = 'normal' | 'personal' | 'sensitive';
+export type MemoryLongevity = 'short' | 'medium' | 'long' | 'permanent';
+/** `pending` waits for the user's approval and is never placed in a prompt. */
+export type MemoryConfirmation = 'confirmed' | 'unconfirmed' | 'pending';
+/** Only `current` is presented as true now; the others are history. */
+export type MemoryStatus = 'current' | 'superseded' | 'archived' | 'merged';
+export type TaskState = 'open' | 'in_progress' | 'blocked' | 'done';
+
+/** A stored memory with everything known about where it came from and whether it still holds. */
+export interface MemoryRecord {
+  id: string;
+  ownerId: string;
+  kind: MemoryKind;
+  layer: MemoryLayer;
+  subject?: string;
+  /** The property of the subject this states; subject + attribute identify a slot that holds one current value. */
+  attribute?: string;
+  content: string;
+  projectId?: string;
+  conversationId?: string;
+  sourceMessageId?: string;
+  provenance: MemoryProvenance;
+  createdBy: MemoryCreatedBy;
+  createdAt: number;
+  updatedAt: number;
+  verifiedAt?: number;
+  lastAccessedAt: number;
+  confidence: number;
+  /** Importance in [0,1]. */
+  importance: number;
+  sensitivity: MemorySensitivity;
+  longevity: MemoryLongevity;
+  confirmation: MemoryConfirmation;
+  status: MemoryStatus;
+  replacedBy?: string;
+  validFrom?: number;
+  validTo?: number;
+  pinned: boolean;
+  allowInIsolated: boolean;
+  version: number;
+  taskState?: TaskState;
+  conflictWith?: string;
+  /** 'indexed' for the current embedding model, 'pending', or 'failed' (keyword search still finds it). */
+  embeddingStatus: 'indexed' | 'pending' | 'failed';
+  useCount: number;
+}
 
 export interface MemoryItem {
   id: string;

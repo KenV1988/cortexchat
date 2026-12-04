@@ -3,6 +3,8 @@ import { z } from 'zod';
 import { conversations, folders, listConversationMessages } from '@cortexchat/db';
 import { getDb } from '../../../../lib/server/db';
 import { PublicError, readJson, route } from '../../../../lib/server/http';
+import { deleteConversationCompletely } from '../../../../lib/server/jobs';
+import { getProjectStore } from '../../../../lib/server/memory';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -26,6 +28,14 @@ const patchSchema = z
     title: z.string().trim().min(1).max(200).optional(),
     pinned: z.boolean().optional(),
     folderId: z.string().min(1).max(100).nullable().optional(),
+    /** Move the conversation into a project, or out of one (`null`). */
+    projectId: z.string().min(1).max(100).nullable().optional(),
+    /** Memory behaviour for this conversation; `null` follows the app setting. It can only be stricter than the app. */
+    memoryMode: z.enum(['normal', 'read_only', 'disabled']).nullable().optional(),
+    /** Use only the conversation's project memory. */
+    isolated: z.boolean().optional(),
+    /** Nothing from this conversation is remembered or used elsewhere. */
+    noMemory: z.boolean().optional(),
   })
   .strict();
 
@@ -46,14 +56,28 @@ export const PATCH = route('api/conversations/[id]', async (req: Request, contex
   if (body.title !== undefined) update.title = body.title;
   if (body.pinned !== undefined) update.pinned = body.pinned;
   if (body.folderId !== undefined) update.folderId = body.folderId;
+  if (body.projectId !== undefined) {
+    if (body.projectId && !getProjectStore().get(body.projectId)) throw new PublicError('project not found', 404);
+    update.projectId = body.projectId;
+    // Isolation only means something inside a project.
+    if (body.projectId === null) update.isolated = false;
+  }
+  if (body.memoryMode !== undefined) update.memoryMode = body.memoryMode;
+  if (body.isolated !== undefined) update.isolated = body.isolated && Boolean(body.projectId ?? conversation.projectId);
+  if (body.noMemory !== undefined) update.noMemory = body.noMemory;
 
   await db.update(conversations).set(update).where(eq(conversations.id, id));
   return Response.json({ ok: true });
 });
 
+/**
+ * Deletes the conversation with its messages, summaries and search index
+ * entries. Memories learned from it are separate records: they stay (the
+ * Memory Center lists and deletes them), except the conversation's own
+ * summary copy, which goes with it.
+ */
 export const DELETE = route('api/conversations/[id]', async (_req: Request, context: RouteContext): Promise<Response> => {
   const { id } = await context.params;
-  const db = getDb();
-  await db.delete(conversations).where(eq(conversations.id, id));
+  deleteConversationCompletely(id);
   return Response.json({ ok: true });
 });

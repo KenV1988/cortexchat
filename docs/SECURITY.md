@@ -28,6 +28,14 @@ This page says what it protects against, how, and what it does not cover.
 | **A "local" runtime that is not actually local** (a mistyped or hostile `OLLAMA_BASE_URL` / `LLAMACPP_BASE_URL`) | The runtime address must be `http(s)`, without embedded credentials, and point at this computer. Any other host is refused — for chat, model management and memory indexing — unless you list it in `CORTEXCHAT_TRUSTED_RUNTIME_HOSTS`. | `packages/providers/src/urlPolicy.ts` |
 | **A cloud-backed model offered by the local runtime** (Ollama "cloud" models run on Ollama's servers) | Detected from `remote_host` / `remote_model` and the `:cloud` / `-cloud` name; treated as hosted: labelled, unavailable until you allow each one in Settings → Models, never used in local-only mode. | `apps/web/lib/server/modelRegistry.ts` |
 | **A mode or a recovery path quietly reaching a hosted model** | No mode widens what is allowed; Private offline narrows it. After a local failure the app retries with a smaller context or another *local* model only. A model you picked explicitly is used or refused, not replaced. | `packages/core/src/router.ts`, `apps/web/lib/server/chatTurn.ts` |
+| **Stored prompt injection / memory poisoning** (text that reads like an instruction ends up in memory and is replayed into later prompts) | Every new memory passes one gate that refuses instruction-like text. Memories are placed in the prompt under a heading that marks them as reference data, after the app's own rules, and their text is neutralised so no line can pose as a system message or a chat-template marker. Saved preferences and project instructions are stated to be subordinate to the app's rules, safety limits and tool permissions. | `packages/memory/src/ingest.ts`, `packages/core/src/sensitive.ts`, `packages/memory/src/contextAssembler.ts` |
+| **The assistant's own guesses becoming "facts"** | Automatic extraction stores a statement as the user's only if its words are in a stored user message. Something only the assistant said is dropped unless the user's next message agrees. A weaker source never replaces a confirmed memory; the two are flagged as a contradiction. | `packages/memory/src/extraction.ts`, `ingest.ts` |
+| **Secrets in memory** | Passwords, API keys, tokens, private keys, card and ID numbers are detected and refused at every entrance, including import. Other sensitive details wait for your approval (or are refused, by setting) and are never sent to a hosted model. | `packages/core/src/sensitive.ts`, `ingest.ts`, `recall.ts` |
+| **Memory changed without you** | Memory is changed only by your own message, the Memory Center, or the validated extraction job. Read-only, Off, temporary and "don't learn from this conversation" are enforced in code for commands, extraction and the API (409), not by asking the model. Every change is versioned and logged. | `apps/web/lib/server/memoryTurn.ts`, `lib/server/memoryApi.ts` |
+| **One project's information appearing in another** | A project's memories are not supplied to a conversation in another project unless the question names that project; with isolation on, nothing from outside the project is supplied, including quoted old messages. | `packages/memory/src/recall.ts`, `messageRecall.ts` |
+| **Deleted information coming back** | Delete removes the memory, its versions, sources, graph links, index entry and vector. "Never learn again" stores salted word hashes (not the text); extraction, import and consolidation refuse the same information, old messages containing it are not quoted into other conversations, and project summaries are compiled from current memories only. Deleting a conversation removes its queued jobs. | `packages/memory/src/sqliteMemoryStore.ts`, `apps/web/lib/server/jobs.ts`, `memoryTurn.ts` |
+| **A temporary chat leaving traces** | It is never handed to extraction, reads no memory, and its messages, index entries, summaries and jobs are deleted when it ends, at restart, or after 24 hours idle. | `jobs.ts` |
+| **A hostile import file** | Validated against a schema; each record passes the same gate as any new memory; provenance and sensitivity in the file are not trusted. | `packages/memory/src/portability.ts`, `app/api/memory/import` |
 | **Model downloads from an unknown source** | The app downloads models only through the local Ollama, by library name (no URLs, no registry override, `insecure` never set), only after you confirm, with the name and size shown. The source is Ollama's registry (`ollama.com`). | `apps/web/lib/server/modelActions.ts`, `app/api/models/pull` |
 | **Diagnostics leaking private data** | Hardware detection reads CPU, memory, GPU, operating-system version and free disk space — no user name, computer name, serial numbers, network details or file listing. `/api/system`, the verification script and the Windows diagnostics script write no keys, paths or conversation text. | `packages/system/src/hardware.ts`, `scripts/verify-runtime.mjs`, `installers/windows/cortexchat-diagnostics.ps1` |
 | **Someone on the network using your Ollama** | The Docker setup no longer publishes port 11434. On Windows, Ollama listens on localhost by default — leave `OLLAMA_HOST` unset. | `docker-compose.yml` |
@@ -52,8 +60,8 @@ source (the Docker setup does).
 
 Models run with whatever permissions the app gives them. There are no
 tools yet, so a model can only produce text; when tools arrive
-(roadmap Phase 5) they must be granted by the permission system, never by
-model output or by a mode.
+(roadmap Phase 4) they must be granted by the permission system, never by
+model output, a stored memory or a mode.
 
 ## Turning on network access (phone, second PC)
 
@@ -91,6 +99,15 @@ published beyond the host's loopback interface.
   still mislead the model. The CSP limits what a misled model can make the
   browser do; there are no tools or file access for it to abuse yet. Tool
   use must come with its own permission system.
+- **The instruction-like-text filter is pattern-based.** It stops the
+  known forms; treat it as one layer. The stronger protection is that
+  memory is always presented as data and can grant nothing.
+- **"Never learn again" is a cautious match** on most of a statement's
+  words. A heavily reworded version can be learned again.
+- **Deleting a memory does not delete the conversation** it was said in;
+  delete the conversation too if the text itself must go.
+- **Memory protections were verified with tests and a stand-in model.**
+  How a real model behaves when shown a poisoned memory was not tested.
 - In Docker, the web container cannot tell which host interface a request
   arrived on; the loopback-only guarantee there comes from the port being
   published on `127.0.0.1`.

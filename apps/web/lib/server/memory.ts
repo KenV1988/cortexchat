@@ -1,6 +1,10 @@
 import 'server-only';
 import {
   ConversationSummarizer,
+  MemoryGraph,
+  MemoryIngestor,
+  MemoryRetriever,
+  ProjectStore,
   SqliteMemoryStore,
   embeddingModelKey,
   resolveEmbeddingProvider,
@@ -17,15 +21,40 @@ import { getRegistry } from './runtime';
 // One copy per process: the callback registered at startup must be the one the routes fire.
 const mem = processState<{
   store: SqliteMemoryStore | undefined;
+  graph: MemoryGraph | undefined;
+  projects: ProjectStore | undefined;
+  ingestor: MemoryIngestor | undefined;
+  retriever: MemoryRetriever | undefined;
   summarizer: ConversationSummarizer | undefined;
   resolution: { value: EmbeddingResolution; checkedAt: number } | undefined;
   resolving: Promise<EmbeddingResolution> | undefined;
   onProviderAvailable: (() => void) | undefined;
-}>('memory', () => ({ store: undefined, summarizer: undefined, resolution: undefined, resolving: undefined, onProviderAvailable: undefined }));
+}>('memory', () => ({ store: undefined, graph: undefined, projects: undefined, ingestor: undefined, retriever: undefined, summarizer: undefined, resolution: undefined, resolving: undefined, onProviderAvailable: undefined }));
 
 export function getMemoryStore(): SqliteMemoryStore {
   if (!mem.store) mem.store = new SqliteMemoryStore(getDb());
   return mem.store;
+}
+
+export function getMemoryGraph(): MemoryGraph {
+  if (!mem.graph) mem.graph = new MemoryGraph(getDb());
+  return mem.graph;
+}
+
+export function getProjectStore(): ProjectStore {
+  if (!mem.projects) mem.projects = new ProjectStore(getDb());
+  return mem.projects;
+}
+
+/** The single gate through which anything becomes a stored memory. */
+export function getMemoryIngestor(): MemoryIngestor {
+  if (!mem.ingestor) mem.ingestor = new MemoryIngestor(getMemoryStore(), getMemoryGraph());
+  return mem.ingestor;
+}
+
+export function getMemoryRetriever(): MemoryRetriever {
+  if (!mem.retriever) mem.retriever = new MemoryRetriever(getMemoryStore(), getMemoryGraph(), getProjectStore());
+  return mem.retriever;
 }
 
 export function getSummarizer(): ConversationSummarizer {

@@ -134,19 +134,37 @@ maksimaalne intelligentsus vati ja euro kohta.
 „Valmis" tähendab: teostatud ja automaattestidega kaetud. Kontroll päris
 Ollamaga Windows 11 arvutis on tegemata.
 
-### 7.3 Plaanis (teekaardi järjekorras)
+### 7.3 Nutikas püsimälu (3. faas — teostatud; päris mudeliga veel kontrollimata)
+
+| ID | Nõue | Olek |
+|----|------|------|
+| M1 | Mälestuse juures on kirjas liik, lähtesõnum, päritolu, kinnitus ja ajalugu | Valmis |
+| M2 | „Jäta meelde / uuenda / unusta" vestluses, eesti ja inglise keeles; käsu täidab rakendus, mitte mudel | Valmis |
+| M3 | Automaatne väljavõte taustal kohaliku mudeliga, kontrollitud salvestatud sõnumite vastu; assistendi väiteid ei salvestata faktidena | Valmis; **väljavõtte kvaliteet päris mudeliga kontrollimata** |
+| M4 | Saladusi ei salvestata kunagi; tundlikud üksikasjad ootavad kinnitust ega jõua pilvemudelini | Valmis |
+| M5 | Uuem väide asendab vana ja jätab selle ajalukku; kinnitamata väide ei asenda kinnitatut | Valmis |
+| M6 | Projektid oma mälu, juhiste, eraldatuse ja koondkokkuvõttega | Valmis (põhilised juhtnupud; ümberkujundus 6. faasis) |
+| M7 | Otsing märksõna, täpse tunnuse, tähenduse, seoste, projekti ja aja järgi; töötab ilma vektoresituseta; lahendab kaudsed viited („jätkame sealt, kus pooleli jäi") | Valmis |
+| M8 | Mälukeskus: vaata, paranda, kinnita, kinnita esile, arhiveeri, kustuta, „ära enam õpi", eksport / import, allikad, mida iga vastus kaasa sai | Valmis (liidesetekst inglise keeles) |
+| M9 | Privaatsusrežiimid: ainult lugemine, väljas, ajutine vestlus, ära õpi, projekti eraldatus — jõustatud koodis | Valmis |
+| M10 | Korrastus ilma mudelita: duplikaadid, vastuolud, seosed, indeks | Valmis |
+| M11 | Otsingu võrdlustest 1000 / 10 000 / 100 000 mälestusega, läved enne paika pandud | Valmis; läbitud (arvud failis `docs/MEMORY.md`) |
+
+„Valmis" tähendab: teostatud ning kaetud automaattestide ja ehitatud
+rakenduse läbijooksuga Ollama asendaja vastu. Vt `docs/MEMORY.md`.
+
+### 7.4 Plaanis (teekaardi järjekorras)
 
 | ID | Nõue | Faas |
 |----|------|------|
-| P1 | Nutikas püsimälu | 3 |
-| P2 | Failide sisselugemine (PDF/Word/tekst) mällu koos viidatud vastustega (RAG) | 4 |
-| P3 | Tööriistade kasutus: MCP-klient, funktsioonide väljakutsed, liivakastis terminal/failisüsteem lubade küsimisega; agendid ainult seal, kus ülesanne seda nõuab | 5 |
-| P4 | Kasutajaliidese täielik uuendamine, eesti- ja ingliskeelne liidesetekst | 6 |
-| P5 | Hääl, piltide mõistmine, OCR | 7 |
-| P6 | Töölauatoode: allkirjastatud paigaldaja, uuendused, varundus, saladused Windowsi mandaadihalduris | 8 |
+| P1 | Täiustatud arutlus ja autonoomsed agendid koos tööriistade lubade süsteemiga | 4 |
+| P2 | Dokumendid (viidatud kohalik otsing), pilditaju ja internetiuuringud | 5 |
+| P3 | Professionaalne Windowsi töölauarakendus: paigaldaja, uuendused, eesti- ja ingliskeelne liides, saladused Windowsi mandaadihalduris, varundus | 6 |
+| P4 | Optimeerimine ja kohalik tootmisväljalase | 7 |
+| P5 | Kaugligipääs ja pilvetaristu | 8 |
+| P6 | Kommertslik SaaS-platvorm: kontod, arveldus, mitu kasutajat | 9 |
 
-3. ja 6. faas on kinnitatud; ülejäänud on ettepanekud (vt
-`DEVELOPMENT-ROADMAP.md`).
+Järjekorra on kinnitanud tooteomanik (vt `DEVELOPMENT-ROADMAP.md`).
 
 ## 8. Mittefunktsionaalsed nõuded
 
@@ -178,7 +196,7 @@ kliendid ühenduvad mistahes seadmest.
 | iOS/iPadOS | PWA | Safari → Jaga → Lisa avakuvale |
 
 Tänane levitus on lähtekood (git clone / väljalaskearhiiv) + Docker.
-Rakenduspoodides levitamine jääb faasi P5.
+Rakenduspoodides levitamine jääb faasi P5 (8. faas).
 
 ## 10. Arhitektuuri ülevaade
 
@@ -202,12 +220,12 @@ null sõltuvust), `packages/providers` (LLM-adapterid), `packages/db`
 |------|------------|
 | OpenRouter eemaldab/piirab tasuta mudeleid | Register on YAML-is sekunditega muudetav; kohalikud astmed pole mõjutatud; testid püüavad võimekuslüngad kinni |
 | Vale liigitus saadab raske küsimuse nõrgale mudelile | Kindlusepõhine eskaleerimine; nähtav marsruutimismärgis; faas P6 häälestab päris andmete pealt |
-| PWA piirangud võrreldes natiivrakendustega (push-teated, iOS-i eripärad) | 1. verstaposti jaoks vastuvõetav; natiivkestad plaanis (P5) |
+| PWA piirangud võrreldes natiivrakendustega (push-teated, iOS-i eripärad) | 1. verstaposti jaoks vastuvõetav; natiivkestad plaanis (8. faas) |
 | Ollama pole paigaldatud → kohalik lugu halveneb | Rakendus töötab tasuta pilveastme kaudu edasi; selge olekuleht + dokumentatsioon |
-| Ühe kasutaja eeldus kestab liiga kaua | Autentimine/mitu kasutajat on selgelt teekaardil (P7) enne igasugust avaliku majutuse lugu |
+| Ühe kasutaja eeldus kestab liiga kaua | Autentimine/mitu kasutajat on selgelt teekaardil (P6, 9. faas) enne igasugust avaliku majutuse lugu |
 
 ## 13. Verstapostid
 
 - **V1 (valmis):** kõik §7.1 punktid — töötav, testitud, dokumenteeritud.
-- **V2–V8:** üks teekaardi faas korraga (§7.2), igaüks valmib täielikult
+- **V2–V9:** üks teekaardi faas korraga (§7.2–7.4), igaüks valmib täielikult
   töötava ja testituna enne järgmise alustamist.

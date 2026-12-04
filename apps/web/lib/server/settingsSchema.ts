@@ -35,6 +35,29 @@ const overrideSchema = z
   })
   .strict();
 
+/**
+ * How long-term memory behaves. `mode` is the app-wide default; a
+ * conversation can be stricter (temporary, "do not remember", its own mode).
+ */
+const memorySchema = z
+  .object({
+    /** normal: recall and learn. read_only: recall, store nothing new. disabled: neither. */
+    mode: z.enum(['normal', 'read_only', 'disabled']).default('normal'),
+    /** Learn from conversations in the background. Off: only what the user saves explicitly is stored. */
+    autoExtract: z.boolean().default(true),
+    /** Most tokens of a prompt that stored memory may use. */
+    tokenBudget: z.number().int().min(100).max(8000).default(1200),
+    /** Sensitive personal details found automatically: ask first, never store, or store. */
+    sensitive: z.enum(['ask', 'never', 'store']).default('ask'),
+    /** Archive short-lived, unconfirmed, unused memories after this many days. 0: never. Archiving is reversible. */
+    archiveUnusedAfterDays: z.number().int().min(0).max(3650).default(0),
+    /** Quote matching original messages from earlier conversations when a request refers back to them. */
+    recallMessages: z.boolean().default(true),
+  })
+  .strict();
+
+export type MemorySettings = z.infer<typeof memorySchema>;
+
 export const settingsSchema = z
   .object({
     mode: z.enum(INTELLIGENCE_MODES as unknown as [IntelligenceMode, ...IntelligenceMode[]]).default('auto'),
@@ -46,6 +69,7 @@ export const settingsSchema = z
     backgroundPaused: z.boolean().default(false),
     setupCompleted: z.boolean().default(false),
     modelOverrides: z.record(z.string().min(1).max(200), overrideSchema).default({}),
+    memory: memorySchema.prefault({}),
   })
   .strict();
 
@@ -61,6 +85,7 @@ export const settingsPatchSchema = z
     backgroundPaused: z.boolean().optional(),
     setupCompleted: z.boolean().optional(),
     modelOverrides: z.record(z.string().min(1).max(200), overrideSchema.nullable()).optional(),
+    memory: memorySchema.partial().optional(),
   })
   .strict();
 
@@ -82,9 +107,10 @@ export function applySettingsPatch(current: AppSettings, patch: SettingsPatch): 
   }
   return settingsSchema.parse({
     ...current,
-    ...Object.fromEntries(Object.entries(patch).filter(([key, value]) => value !== undefined && key !== 'limits' && key !== 'modelOverrides')),
+    ...Object.fromEntries(Object.entries(patch).filter(([key, value]) => value !== undefined && key !== 'limits' && key !== 'modelOverrides' && key !== 'memory')),
     limits: { ...current.limits, ...Object.fromEntries(Object.entries(patch.limits ?? {}).filter(([, v]) => v !== undefined)) },
     modelOverrides: overrides,
+    memory: { ...current.memory, ...Object.fromEntries(Object.entries(patch.memory ?? {}).filter(([, v]) => v !== undefined)) },
   });
 }
 

@@ -59,12 +59,12 @@ type MessageRow = ReturnType<typeof listConversationMessages>[number];
 
 const CHUNK_INSTRUCTION =
   'You compress conversation history for an AI assistant\'s long-term memory. ' +
-  'Summarize the excerpt in at most 120 words. Keep concrete facts, names, numbers, decisions, stated preferences, open questions and action items. ' +
+  'Summarize the excerpt in at most 120 words. Keep concrete facts, names, numbers, decisions, stated preferences, open questions and action items. Copy addresses, URLs, file paths, version numbers, commands and other identifiers exactly as written. ' +
   'Write in the same language as the excerpt. Output only the summary, with no preamble.';
 
 const ROLLUP_INSTRUCTION =
   'You maintain the long-term memory of one conversation. Below are consecutive summaries of it, oldest first. ' +
-  'Merge them into one summary of at most 150 words. Keep concrete facts, names, numbers, decisions, stated preferences, open questions and action items; drop repetition. ' +
+  'Merge them into one summary of at most 150 words. Keep concrete facts, names, numbers, decisions, stated preferences, open questions and action items; drop repetition, but never drop or alter an address, URL, path, version number or other identifier. ' +
   'Write in the same language as the summaries. Output only the merged summary, with no preamble.';
 
 function splitIntoParts(text: string, maxTokens: number): string[] {

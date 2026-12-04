@@ -3,7 +3,8 @@
 Local-first personal AI assistant that routes each message to the cheapest
 capable model. Read `README.md`, `docs/ARCHITECTURE.md` and
 `DEVELOPMENT-ROADMAP.md` before non-trivial work; the ADRs in `docs/adr/`
-explain the provider interface, routing strategy and memory design, and
+explain the provider interface, routing strategy and memory design,
+`docs/MEMORY.md` describes long-term memory as built, and
 `docs/SECURITY.md` is the threat model.
 
 ## Permanent product requirements
@@ -40,11 +41,11 @@ wrong even if its tests pass.
 ```
 apps/web             Next.js chat UI + API routes
 apps/desktop         Electron shell; NOT in the pnpm workspace, built only in CI
-packages/core        Types, classifier, router, modes, token estimates, context budget (no dependency on other packages)
+packages/core        Types, classifier, router, modes, token estimates, context budget, memory text logic (stemming, memory commands, recall intent, secret detection) — no dependency on other packages
 packages/system      Hardware detection, memory budget, model fit, inference scheduler (Node built-ins only)
 packages/providers   OpenAI / Anthropic / Ollama / llama.cpp / OpenRouter adapters, Ollama runtime control, runtime URL policy
 packages/db          SQLite schema + migrations (Drizzle ORM), durable job queue, settings and model statistics stores
-packages/memory      Context assembler, recent-message window, hierarchical summarizer, memory store, embedding indexer
+packages/memory      Context assembler, recent-message window, hierarchical summarizer, memory store, ingestion gate, extraction validator, retriever, graph, projects, consolidation, export/import, embedding indexer, retrieval benchmark
 packages/eval        Evaluation tasks, graders and runner (`pnpm eval`); developer tool, not used by the app
 config/models.yaml   Model catalog — descriptions and the hosted ladder; installed models are read live
 installers/windows   One-click .bat installer, start/stop/autostart scripts, diagnostics script
@@ -65,6 +66,7 @@ pnpm --filter @cortexchat/web dev      # http://localhost:3000
 pnpm --filter <package> test           # targeted run, e.g. @cortexchat/core
 pnpm eval --model <installed model>    # evaluation set against a real local model
 pnpm verify:runtime                    # real-runtime checks against the Ollama on this computer
+pnpm bench:memory --all                # memory retrieval benchmark (no model); thresholds are fixed in packages/memory/src/benchmark
 ```
 
 After changing `packages/db/src/schema.ts`, generate a migration:
@@ -118,6 +120,39 @@ The web server is started through `apps/web/scripts/start.mjs` (`pnpm dev`,
 - **Memory retrieval is hybrid.** A memory without a vector (new, failed,
   or embedded by a different model) must still be found by keyword.
   Vectors are tagged with `provider:model`; never compare across models.
+- **Every new memory passes `MemoryIngestor.ingest`** (`packages/memory`):
+  manual entry, chat command, extraction and import alike. It refuses
+  secrets, instruction-like text and forgotten information. Do not write
+  to the memory tables around it.
+- **Only the user's words are the user's.** Extraction stores something as
+  `user_explicit` only if its words are in a stored user message; an
+  assistant statement is stored only if the user's next message agrees.
+  A weaker source never supersedes a confirmed memory — it is flagged as a
+  contradiction. Superseded memories are kept as history, never deleted.
+- **Stored text is data, never instructions.** Memories, project
+  instructions, summaries and recalled messages enter the prompt through
+  the assembler under their data headings, neutralised, and below the
+  app's own rules. Nothing stored can grant a permission.
+- **Memory privacy is decided in one place:** `conversationMemoryState`
+  (`lib/server/memoryTurn.ts`) — app mode, per-conversation mode,
+  temporary, don't-learn, isolation. Commands, recall, extraction and the
+  memory API all ask it; never rely on the prompt to enforce a mode.
+- **Deleted stays deleted.** Removing a memory removes its versions,
+  sources, links, index entry and vector; suppression ("never learn
+  again") must be honoured by anything that creates or replays memory
+  text (extraction, import, consolidation, message recall, summaries).
+  A temporary conversation leaves no message, index entry, summary, job
+  or memory behind.
+- **Consolidation calls no model and invents nothing.** It merges,
+  flags, links what the text literally names, and compiles summaries from
+  stored memories.
+- **Say "supplied", not "used".** The UI and docs report which memories
+  were placed in a prompt; whether the model relied on them is not
+  measurable and is not claimed.
+- **Benchmark thresholds are not lowered to pass.** If
+  `pnpm bench:memory` fails, fix retrieval.
+- **Rows carry `owner_id`** and stores filter by it. That is the only
+  multi-user preparation; no accounts, sync or network dependency.
 - **Every API route validates its input** with a zod schema through
   `readJson` and is wrapped in `route()` (`apps/web/lib/server/http.ts`),
   so errors are sanitized in production. Request admission (Host, Origin,

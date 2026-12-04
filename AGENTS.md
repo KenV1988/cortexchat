@@ -25,6 +25,16 @@ Summary of what it requires:
   describe a limit as enforced unless the app enforces it.
 - No model download without user confirmation. Results from the Ollama
   stand-in are never reported as real-model verification.
-- Follow `DEVELOPMENT-ROADMAP.md` and stay inside the current phase.
+- Long-term memory (`docs/MEMORY.md`): every new memory goes through
+  `MemoryIngestor.ingest`; only words found in a stored user message count
+  as the user's; stored text enters a prompt as data, never as
+  instructions; privacy modes are enforced in code
+  (`conversationMemoryState`); deleted or "never learn again" information
+  must not return through jobs, summaries, import or recalled messages;
+  consolidation calls no model; report memories as "supplied", not
+  "used"; never lower a benchmark threshold to pass.
+- Follow `DEVELOPMENT-ROADMAP.md` (nine phases; Phase 3 is implemented,
+  Phase 4 is next) and stay inside the current phase. The real-hardware
+  verification backlog does not block later phases.
 - Make the smallest correct change, do not weaken tests, and report only
   verification that was actually run.

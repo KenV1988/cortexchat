@@ -159,13 +159,41 @@ remove (asks first), and download others.
 Optional: a llama.cpp server (`llama-server`) can be used next to Ollama by
 setting `LLAMACPP_BASE_URL=http://localhost:8080` in `.env`.
 
+### Memory, projects and temporary chats
+
+- **Memory** (sidebar) opens the Memory Center: everything cortexchat
+  remembers, where each item came from, and the controls to correct,
+  confirm, pin, archive, delete, export and import it. The memory mode
+  (on / read-only / off) and automatic learning are set there.
+- In a chat, say "Remember that…" or "Jäta meelde, et…" to save
+  something, "Update my preference: …" to replace one, "Forget …" /
+  "Unusta …" to delete. The line under the message says what was done.
+- **Projects** (sidebar) groups conversations and what is remembered
+  about a piece of work. The bar above a chat sets its project, "Only
+  this project's memory", the memory mode for this conversation and
+  "Don't learn from this conversation".
+- **Temporary** (sidebar) starts a chat that reads no memory, saves none,
+  and is deleted when you end it, when cortexchat restarts, or after a
+  day without activity.
+- Under a reply, "Memory supplied to this reply" lists what was placed in
+  the prompt. It does not claim the model used it.
+
+Details and limits: [MEMORY.md](MEMORY.md).
+
 ### Checking a real installation
 
 ```bash
 node scripts/verify-runtime.mjs --app http://localhost:3000   # real model calls, writes cortexchat-verify-report.json
 pnpm eval --model <installed model>                           # 34 Estonian and English tasks, writes cortexchat-eval-report.json
 pnpm eval --model <model> --judge <a different model>         # a second model scores the open-ended tasks
+pnpm bench:memory --all                                       # memory retrieval at 1,000 / 10,000 / 100,000 memories; no model needed
 ```
+
+`verify-runtime.mjs` also asks each installed model to extract memories
+from a short conversation and checks the result with the app's own
+validator. That is the first real evidence of extraction quality; until
+it has been run on your PC, automatic learning is verified only against a
+scripted stand-in.
 
 On Windows there is also a hardware and benchmark report; see
 [`installers/windows/README.md`](../installers/windows/README.md). The

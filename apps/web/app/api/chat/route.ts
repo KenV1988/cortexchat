@@ -6,6 +6,7 @@ import { conversations, listConversationMessages, messages } from '@cortexchat/d
 import { getDb } from '../../../lib/server/db';
 import { streamAssistantReply, type ChatStreamEvent } from '../../../lib/server/chatOrchestrator';
 import { PublicError, publicErrorMessage, readJson, route } from '../../../lib/server/http';
+import { getProjectStore } from '../../../lib/server/memory';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -22,6 +23,12 @@ const bodySchema = z
     mode: z.enum(INTELLIGENCE_MODES as unknown as [IntelligenceMode, ...IntelligenceMode[]]).optional(),
     /** A specific model (`provider:id`) for this turn. Privacy and memory limits still apply. */
     model: z.string().min(1).max(200).optional(),
+    /** For a new conversation: the project it belongs to. */
+    projectId: z.string().min(1).max(100).optional(),
+    /** For a new conversation: only that project's memory is used. */
+    isolated: z.boolean().optional(),
+    /** For a new conversation: it neither reads nor creates long-term memory and is deleted when it ends. */
+    temporary: z.boolean().optional(),
   })
   .strict()
   .refine((b) => (b.regenerate ? Boolean(b.conversationId) && b.message === undefined : Boolean(b.message?.trim())), {
@@ -39,12 +46,16 @@ export const POST = route('api/chat', async (req: Request): Promise<Response> =>
   let conversationId = body.conversationId;
 
   if (!conversationId) {
+    if (body.projectId && !getProjectStore().get(body.projectId)) throw new PublicError('project not found', 404);
     conversationId = randomUUID();
     await db.insert(conversations).values({
       id: conversationId,
-      title: (body.message ?? '').trim().slice(0, 60) || 'New chat',
+      title: body.temporary ? 'Temporary chat' : (body.message ?? '').trim().slice(0, 60) || 'New chat',
       createdAt: now,
       updatedAt: now,
+      projectId: body.projectId ?? null,
+      isolated: Boolean(body.isolated && body.projectId),
+      temporary: body.temporary === true,
     });
   } else {
     const existing = await db.select().from(conversations).where(eq(conversations.id, conversationId));

@@ -1,12 +1,24 @@
 import 'server-only';
 import { JobQueue, JobRunner, type Job } from '@cortexchat/db';
-import { indexPendingEmbeddings, scoreMemoryItem } from '@cortexchat/memory';
+import { conversations, memoryItems } from '@cortexchat/db';
+import { consolidateMemories, extractConversationMemories, indexPendingEmbeddings, scoreMemoryItem } from '@cortexchat/memory';
+import { and, desc, eq, lt, sql } from 'drizzle-orm';
 import { getDb } from './db';
 import { processState } from './processState';
 import { collectChat } from './collect';
-import { getEmbeddingResolution, getMemoryStore, getSummarizer, invalidateEmbeddingResolution, onEmbeddingProviderAvailable } from './memory';
+import {
+  getEmbeddingResolution,
+  getMemoryGraph,
+  getMemoryIngestor,
+  getMemoryStore,
+  getProjectStore,
+  getSummarizer,
+  invalidateEmbeddingResolution,
+  onEmbeddingProviderAvailable,
+} from './memory';
+import { conversationMemoryState } from './memoryTurn';
 import { getProviderFor, isLocalOnly } from './providers';
-import { cheapestAvailableModel, getLimits, getHardware, getScheduler, onPrivacyChange, recordModelFailure, warmRuntime } from './runtime';
+import { cheapestAvailableModel, getLimits, getHardware, getScheduler, getSettings, onPrivacyChange, recordModelFailure, warmRuntime } from './runtime';
 
 /**
  * Background work that must never delay a chat reply and must survive a
@@ -16,6 +28,24 @@ import { cheapestAvailableModel, getLimits, getHardware, getScheduler, onPrivacy
 
 export const JOB_SUMMARIZE = 'summarize_conversation';
 export const JOB_EMBED = 'embed_memories';
+export const JOB_EXTRACT = 'extract_memories';
+export const JOB_CONSOLIDATE = 'consolidate_memories';
+
+/** Extraction waits this long after a reply, so a quick follow-up message is examined in the same pass. */
+const EXTRACT_DELAY_MS = 20_000;
+/** A conversation is left alone by the idle backfill until it has been quiet this long. */
+const BACKFILL_IDLE_MS = 10 * 60 * 1000;
+/** Conversations handed to the extractor per maintenance pass: a trickle, never a burst. */
+const BACKFILL_PER_PASS = 3;
+const CONSOLIDATE_INTERVAL_MS = 6 * 60 * 60_000;
+/** A temporary conversation left open is removed after this long without activity. */
+const TEMPORARY_MAX_IDLE_MS = 24 * 60 * 60_000;
+
+interface ExtractPayload {
+  conversationId: string;
+  /** True only when the conversation's own reply came from a hosted model. */
+  allowCloud: boolean;
+}
 
 /** A single model call that takes longer than this is treated as hung. */
 const MODEL_CALL_TIMEOUT_MS = 5 * 60_000;
@@ -92,21 +122,27 @@ async function summarizeConversation(job: Job): Promise<void> {
   // Keep a searchable copy of the conversation's summary in long-term
   // memory, so other conversations can recall it. Its vector is built by the
   // embedding job like any other memory.
-  if (result.chunksSummarized > 0 || result.rollups > 0) {
+  // Not for a temporary conversation, one the user asked not to remember, or while memory is off.
+  const memoryState = conversationMemoryState(getDb(), payload.conversationId, getSettings().memory);
+  if ((result.chunksSummarized > 0 || result.rollups > 0) && memoryState.canStore && !memoryState.noMemory) {
     const active = getSummarizer().activeSummary(payload.conversationId);
     if (active.text) {
       const now = Date.now();
       const id = `summary:${payload.conversationId}`;
       const existing = await getMemoryStore().get(id);
-      await getMemoryStore().upsert({
-        id,
-        kind: 'summary',
-        content: active.text,
-        createdAt: existing?.createdAt ?? now,
-        lastAccessedAt: now,
-        score: scoreMemoryItem('summary', active.text),
-        conversationId: payload.conversationId,
-      });
+      await getMemoryStore().upsert(
+        {
+          id,
+          kind: 'summary',
+          content: active.text,
+          createdAt: existing?.createdAt ?? now,
+          lastAccessedAt: now,
+          score: scoreMemoryItem('summary', active.text),
+          conversationId: payload.conversationId,
+        },
+        // The summary stays inside the conversation's project, so project isolation covers it.
+        { projectId: memoryState.projectId ?? null },
+      );
       enqueueEmbedding();
     }
   }
@@ -138,11 +174,203 @@ async function embedMemories(): Promise<void> {
   }
 }
 
+/**
+ * Reads the part of a conversation that was not examined yet and proposes
+ * memories. Runs at `memory` priority: a chat reply always goes first, and
+ * a call that is interrupted by one is simply run again.
+ */
+async function extractMemories(job: Job): Promise<void> {
+  const payload = job.payload as Partial<ExtractPayload>;
+  if (!payload.conversationId) return;
+  const settings = getSettings();
+  // Settings are checked again here: they may have changed since the job was queued.
+  if (!conversationMemoryState(getDb(), payload.conversationId, settings.memory).canExtract) return;
+
+  // A conversation answered locally is never sent to a hosted model for extraction.
+  const model = await cheapestAvailableModel({ allowCloud: payload.allowCloud === true });
+  if (!model) throw new Error('no model is available to extract memories with (is Ollama running?)');
+  const adapter = getProviderFor(model);
+  const limits = getLimits(await getHardware());
+
+  const run = await extractConversationMemories(
+    {
+      db: getDb(),
+      store: getMemoryStore(),
+      ingestor: getMemoryIngestor(),
+      projects: getProjectStore(),
+      policy: { sensitive: settings.memory.sensitive },
+      extract: ({ system, prompt, schema }) =>
+        getScheduler().run(
+          'memory',
+          async (signal) => {
+            try {
+              return await collectChat(adapter, {
+                model: model.id,
+                messages: [
+                  { role: 'system', content: system },
+                  { role: 'user', content: prompt },
+                ],
+                options: {
+                  maxTokens: 1200,
+                  contextWindow: Math.min(model.contextWindow, 8192),
+                  temperature: 0,
+                  format: schema,
+                  signal: AbortSignal.any([signal, AbortSignal.timeout(MODEL_CALL_TIMEOUT_MS)]),
+                  ...(model.local && limits.maxThreads ? { threads: limits.maxThreads } : {}),
+                  ...(model.local ? { keepAliveSeconds: limits.idleUnloadMinutes * 60 } : {}),
+                  ...(model.features?.includes('thinking') ? { think: false } : {}),
+                },
+              });
+            } catch (error) {
+              if (!signal.aborted) recordModelFailure(model, error);
+              throw error;
+            }
+          },
+          { modelKey: `${model.provider}:${model.id}`, label: 'memory extraction' },
+        ),
+    },
+    payload.conversationId,
+  );
+
+  if (run.stored > 0 || run.pending > 0) enqueueEmbedding();
+  if (run.more) getJobQueue().enqueue({ type: JOB_EXTRACT, dedupeKey: `extract:${payload.conversationId}`, payload });
+}
+
+/** Tidies the memory store (no model involved) and schedules its own next run. */
+async function consolidate(): Promise<void> {
+  const settings = getSettings();
+  if (settings.memory.mode !== 'disabled') {
+    const controller = new AbortController();
+    await getScheduler().run(
+      'background',
+      async (signal) => {
+        signal.addEventListener('abort', () => controller.abort(), { once: true });
+        return consolidateMemories(
+          { db: getDb(), store: getMemoryStore(), graph: getMemoryGraph(), projects: getProjectStore() },
+          { archiveUnusedAfterDays: settings.memory.archiveUnusedAfterDays, signal: controller.signal },
+        );
+      },
+      { label: 'memory consolidation' },
+    );
+  }
+  queueUnreadConversations();
+  removeExpiredTemporaryConversations(TEMPORARY_MAX_IDLE_MS);
+  // Reached only after a successful pass; a failed one is retried by the queue with backoff.
+  getJobQueue().enqueue({ type: JOB_CONSOLIDATE, dedupeKey: JOB_CONSOLIDATE, runAfter: Date.now() + CONSOLIDATE_INTERVAL_MS });
+}
+
+/**
+ * Earlier conversations that were never read for memories (written before
+ * automatic extraction existed, or while it was off) are handed to the
+ * extractor a few at a time, oldest activity last. Each one still passes
+ * the extractor's own privacy checks, runs at the scheduler's `memory`
+ * priority and only on a local model.
+ */
+function queueUnreadConversations(): number {
+  const settings = getSettings();
+  if (settings.memory.mode !== 'normal' || !settings.memory.autoExtract || settings.backgroundPaused) return 0;
+  const idleBefore = Date.now() - BACKFILL_IDLE_MS;
+  const rows = getDb()
+    .select({ id: conversations.id })
+    .from(conversations)
+    .where(
+      and(
+        eq(conversations.temporary, false),
+        eq(conversations.noMemory, false),
+        lt(conversations.updatedAt, idleBefore),
+        sql`EXISTS (SELECT 1 FROM messages m WHERE m.conversation_id = ${conversations.id} AND m.role = 'user' AND m.created_at > coalesce(${conversations.extractedThroughAt}, 0))`,
+      ),
+    )
+    .orderBy(desc(conversations.updatedAt))
+    .limit(BACKFILL_PER_PASS)
+    .all();
+  for (const row of rows) {
+    if (conversationMemoryState(getDb(), row.id, settings.memory).canExtract) enqueueExtraction({ conversationId: row.id, allowCloud: false });
+  }
+  return rows.length;
+}
+
+/**
+ * Deletes temporary conversations that were left behind: all of them at
+ * start (`maxIdleMs` 0), otherwise those idle for longer than `maxIdleMs`.
+ * Their messages, summaries and index entries go with them; they never had memories.
+ */
+export function removeExpiredTemporaryConversations(maxIdleMs: number): number {
+  const db = getDb();
+  const stale = db
+    .select({ id: conversations.id })
+    .from(conversations)
+    .where(and(eq(conversations.temporary, true), lt(conversations.updatedAt, Date.now() - maxIdleMs + 1)))
+    .all();
+  for (const row of stale) deleteConversationCompletely(row.id);
+  return stale.length;
+}
+
+/** Removes a conversation with everything derived from it that is not a memory the user saved by hand. */
+export function deleteConversationCompletely(conversationId: string): void {
+  const db = getDb();
+  const store = getMemoryStore();
+  const derived = db
+    .select({ id: memoryItems.id, createdBy: memoryItems.createdBy })
+    .from(memoryItems)
+    .where(eq(memoryItems.conversationId, conversationId))
+    .all();
+  // The conversation's own summary copy is derived from it and goes with it.
+  for (const row of derived) if (row.createdBy === 'system') store.delete(row.id, { by: 'user' });
+  // Work queued about this conversation must not run after it is gone.
+  getJobQueue().removePending([`summarize:${conversationId}`, `extract:${conversationId}`]);
+  db.delete(conversations).where(eq(conversations.id, conversationId)).run();
+}
+
+export interface MaintenanceStatus {
+  /** One row per kind of background memory work. */
+  jobs: Array<{ type: string; label: string; pending: number; running: number; failed: number; nextRunAt: number | null; lastError: string | null }>;
+  /** Background work was paused by the user (Settings → Hardware and performance). */
+  paused: boolean;
+}
+
+const JOB_LABELS: Record<string, string> = {
+  [JOB_SUMMARIZE]: 'Summarizing long conversations',
+  [JOB_EMBED]: 'Indexing memories for meaning search',
+  [JOB_EXTRACT]: 'Learning from conversations',
+  [JOB_CONSOLIDATE]: 'Tidying memory (duplicates, contradictions, project summaries)',
+};
+
+/** What background memory work is waiting, running or has failed. Error text is what the job handler reported, shortened. */
+export function maintenanceStatus(): MaintenanceStatus {
+  const all = getJobQueue().list();
+  return {
+    jobs: Object.entries(JOB_LABELS).map(([type, label]) => {
+      const mine = all.filter((j) => j.type === type);
+      const pending = mine.filter((j) => j.status === 'pending');
+      const failed = mine.filter((j) => j.status === 'failed');
+      const withError = [...failed, ...pending].find((j) => j.lastError);
+      return {
+        type,
+        label,
+        pending: pending.length,
+        running: mine.filter((j) => j.status === 'running').length,
+        failed: failed.length,
+        nextRunAt: pending.length > 0 ? Math.min(...pending.map((j) => j.runAfter)) : null,
+        lastError: withError?.lastError ? withError.lastError.slice(0, 300) : null,
+      };
+    }),
+    paused: getSettings().backgroundPaused,
+  };
+}
+
+/** Gives failed memory jobs another set of attempts. */
+export function retryFailedMemoryJobs(): number {
+  const n = getJobQueue().retryFailed(Object.keys(JOB_LABELS));
+  if (n > 0) kickJobs();
+  return n;
+}
+
 function getRunner(): JobRunner {
   if (!jobs.runner) {
     jobs.runner = new JobRunner(
       getJobQueue(),
-      { [JOB_SUMMARIZE]: summarizeConversation, [JOB_EMBED]: embedMemories },
+      { [JOB_SUMMARIZE]: summarizeConversation, [JOB_EMBED]: embedMemories, [JOB_EXTRACT]: extractMemories, [JOB_CONSOLIDATE]: consolidate },
       (job, error) => console.warn(`[jobs] ${job.type} failed (attempt ${job.attempts}/${job.maxAttempts}):`, error instanceof Error ? error.message : error),
     );
     onEmbeddingProviderAvailable(() => enqueueEmbedding());
@@ -172,6 +400,16 @@ export function enqueueSummarization(payload: SummarizePayload): void {
   kickJobs();
 }
 
+export function enqueueExtraction(payload: ExtractPayload): void {
+  getJobQueue().enqueue({ type: JOB_EXTRACT, dedupeKey: `extract:${payload.conversationId}`, payload, runAfter: Date.now() + EXTRACT_DELAY_MS });
+  kickJobs();
+}
+
+export function enqueueConsolidation(delayMs = 0): void {
+  getJobQueue().enqueue({ type: JOB_CONSOLIDATE, dedupeKey: JOB_CONSOLIDATE, runAfter: Date.now() + delayMs });
+  kickJobs();
+}
+
 export function enqueueEmbedding(): void {
   getJobQueue().enqueue({ type: JOB_EMBED, dedupeKey: JOB_EMBED });
   kickJobs();
@@ -192,5 +430,12 @@ export function startJobs(): void {
   warmRuntime();
   // Switching Private Offline mode on or off changes which embedding backend may be used.
   onPrivacyChange(() => invalidateEmbeddingResolution());
+  // A temporary conversation does not outlive the session it was opened in.
+  try {
+    removeExpiredTemporaryConversations(0);
+  } catch (error) {
+    console.warn('[jobs] could not remove temporary conversations:', error instanceof Error ? error.message : error);
+  }
   enqueueEmbedding();
+  enqueueConsolidation(60_000);
 }

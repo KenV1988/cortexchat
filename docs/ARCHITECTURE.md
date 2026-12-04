@@ -66,9 +66,13 @@ place that wires a specific choice of each together (`lib/server/*.ts`).
    that the model fits the memory budget (unloading other models first if
    needed), chooses the context window and passes the thread limit and
    idle-unload time to the runtime.
-4. **Memory retrieval**: `SqliteMemoryStore.retrieve()` combines a keyword
-   ranking with a vector ranking (when a query embedding is available) by
-   reciprocal rank fusion, so memories without a vector are still found.
+4. **Memory**: `TurnMemory` (`lib/server/memoryTurn.ts`) first carries
+   out an explicit memory instruction in the message, if there is one
+   ("Remember that…"), subject to the conversation's privacy state. Then
+   `MemoryRetriever.recall()` selects what to supply: keyword, identifier,
+   meaning (when a query embedding is available), graph, project and time
+   signals fused by rank, so memories without a vector are still found.
+   A greeting skips the search. See [MEMORY.md](MEMORY.md).
 5. **Context assembly**: `assembleContext()` (`packages/memory`) builds
    the prompt from a budget computed by `planContextBudget()`
    (`packages/core`): system text, conversation summary, memories,
@@ -99,6 +103,8 @@ place that wires a specific choice of each together (`lib/server/*.ts`).
    still saved, with `status` `partial` or `error`.
 8. **Background work**: if messages fell outside the window without a
    summary, a summarization job is queued — never run inside the request.
+   A memory-extraction job is queued for the conversation (unless it is
+   temporary, memory is not in Normal mode, or learning is off for it).
    Jobs (`packages/db/src/jobQueue.ts`, handlers in `lib/server/jobs.ts`)
    live in SQLite, retry with backoff and resume after a restart.
    `ConversationSummarizer` works in bounded chunks with a checkpoint per
@@ -174,23 +180,44 @@ optional/degradable:
   level-0 rows summarize consecutive chunks of messages, higher levels
   merge them. Built by background jobs; the messages themselves are never
   modified or deleted.
-- **Long-term memory** — `SqliteMemoryStore` (`packages/memory`) ranks by
-  keyword overlap and by cosine similarity over embeddings stored as JSON
-  in SQLite, and fuses the two rankings. A full scan, which is correct and
-  fast enough for one user's memory (tens of thousands of items); swap in
-  FTS5/`sqlite-vec` behind the same `MemoryStore` interface when volume
-  demands it. Each vector is tagged with the model that produced it;
-  vectors from another model are ignored until the background indexer
-  (`indexPendingEmbeddings`) has rebuilt them.
+- **Long-term memory** (Phase 3, [MEMORY.md](MEMORY.md)) — in
+  `packages/memory`:
+  - `SqliteMemoryStore`: memories with layer, provenance, confirmation,
+    status, versions, sources and events; an FTS5 index over stemmed text;
+    vectors as blobs, tagged with the model that produced them and ignored
+    across models until `indexPendingEmbeddings` has rebuilt them.
+  - `MemoryIngestor.ingest`: the single gate every new memory passes
+    (manual, command, extraction, import). Refuses secrets,
+    instruction-like text, forgotten information and duplicates; decides
+    whether a statement replaces, contradicts or repeats an existing one.
+  - `extraction.ts`: builds the extraction request, parses the model's
+    JSON with zod and checks each proposal against the stored messages.
+  - `MemoryRetriever.recall`: weighted rank fusion over keyword,
+    identifier, meaning, entity, graph, project, time and topic signals,
+    then a relevance gate, trust and currency ordering, and a token
+    budget.
+  - `MemoryGraph`, `ProjectStore`, `consolidateMemories` (no model),
+    `recallMessages` (FTS over stored messages), `portability.ts`
+    (export / import).
+  - Pure text logic — stemming, memory commands, recall intent, secret
+    detection — is in `packages/core` (`memoryText.ts`,
+    `memoryCommands.ts`, `memoryIntent.ts`, `sensitive.ts`), synchronous
+    and without I/O.
+  - `apps/web/lib/server/memoryTurn.ts` connects it to the chat turn:
+    privacy state per conversation, command handling before the model
+    call, recall, and the record of what was placed in the prompt.
+    `jobs.ts` runs extraction, embedding and consolidation from the
+    durable queue through the scheduler.
 - **Keyword-only mode** — when no `EmbeddingProvider` resolves (no Ollama
   embedding model, or local-only mode without one), retrieval uses the
   keyword ranking alone (Estonian and English stopwords) rather than
   returning nothing or throwing.
 
-Importance scoring (`scoreMemoryItem`) and recency decay (`decayedScore`)
-are simple, deterministic, and unit-tested — a preference or goal starts
-above a summary, and everything decays toward zero if unaccessed for
-~90-day half-lives, so `prune()` naturally forgets stale trivia.
+Importance scoring (`scoreMemoryItem`) is deterministic and unit-tested —
+a preference or goal starts above a summary. The app does not forget by
+decay: `prune()` still exists on the store but nothing calls it. Stale
+memories are archived only if the user sets a period, never when pinned
+or confirmed, and archiving can be undone.
 
 ## Known gaps / explicit non-goals of this milestone
 

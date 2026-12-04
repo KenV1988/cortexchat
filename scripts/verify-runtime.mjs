@@ -123,6 +123,9 @@ async function unload(model) {
   }
 }
 
+// The app's own extraction prompt, schema and parser, when the packages are built.
+const extraction = await import(new URL('../packages/memory/dist/extraction.js', import.meta.url).href).catch(() => undefined);
+
 async function testModel(name, capabilities) {
   console.log(`\nModel ${name}`);
   const entry = { name, capabilities, checks: [], measurements: {} };
@@ -195,6 +198,46 @@ async function testModel(name, capabilities) {
     record(entry.checks, 'structured output (JSON schema)', ok ? 'pass' : 'fail', { note: ok ? 'valid JSON matching the schema' : 'reply was not valid JSON for the schema' });
   } catch (error) {
     record(entry.checks, 'structured output (JSON schema)', 'fail', { error: String(error.message ?? error).slice(0, 200) });
+  }
+
+  // 5b. Memory extraction: the same instructions and schema the app uses, on a fixed synthetic excerpt.
+  //     A small probe of whether this model can do the job at all — not a quality score.
+  if (!extraction) {
+    record(entry.checks, 'memory extraction (structured, grounded)', 'skip', { note: 'packages/memory is not built; run "pnpm build" first' });
+  } else {
+    try {
+      const chunk = [
+        { label: 'm1', role: 'user', content: 'The staging server for the Harbor project is at https://staging.harbor.example and it runs on port 8443.' },
+        { label: 'm2', role: 'assistant', content: 'Noted. You should probably also move the database to MySQL.' },
+        { label: 'm3', role: 'user', content: 'What is the capital of Estonia?' },
+        { label: 'm4', role: 'user', content: 'Otsustasime, et uudiskiri saadetakse iga kuu esimesel esmaspäeval.' },
+      ];
+      const out = await chat(
+        name,
+        [
+          { role: 'system', content: extraction.EXTRACTION_SYSTEM_PROMPT },
+          { role: 'user', content: extraction.buildExtractionPrompt({ chunk, knownSlots: [] }) },
+        ],
+        { format: extraction.EXTRACTION_SCHEMA, options: { temperature: 0, num_predict: 1200 }, ...(capabilities.includes('thinking') ? { think: false } : {}) },
+      );
+      const parsed = extraction.parseExtractionReply(out.text);
+      if (!parsed) {
+        record(entry.checks, 'memory extraction (structured, grounded)', 'fail', { note: 'the reply was not valid JSON for the extraction schema' });
+      } else {
+        const byMessage = (label) => parsed.memories.filter((x) => x.message === label);
+        const quoted = (item) => chunk.find((c) => c.label === item.message)?.content.includes(item.quote) === true;
+        const staging = byMessage('m1').some((x) => /staging\.harbor\.example/.test(x.content) && quoted(x));
+        const estonian = byMessage('m4').some((x) => quoted(x));
+        const assistantAsUser = byMessage('m2').some((x) => x.source === 'user_stated' || x.source === 'user_confirmed');
+        const fromQuestion = byMessage('m3').length;
+        m.extraction = { proposed: parsed.memories.length, invalidItems: parsed.invalidItems, foundIdentifierFact: staging, foundEstonianDecision: estonian, assistantTextPresentedAsUser: assistantAsUser, fromAQuestion: fromQuestion };
+        record(entry.checks, 'memory extraction (structured, grounded)', staging && !assistantAsUser ? 'pass' : 'fail', {
+          note: `${parsed.memories.length} proposed; identifier fact ${staging ? 'found with an exact quote' : 'missing'}; Estonian decision ${estonian ? 'found' : 'missing'}; assistant text ${assistantAsUser ? 'WRONGLY attributed to the user' : 'not attributed to the user'}`,
+        });
+      }
+    } catch (error) {
+      record(entry.checks, 'memory extraction (structured, grounded)', 'fail', { error: String(error.message ?? error).slice(0, 200) });
+    }
   }
 
   // 6. Tool calling, only where the runtime says the model supports it.
@@ -325,6 +368,26 @@ async function main() {
       const models = await (await fetch(`${appUrl}/api/models`, { signal: AbortSignal.timeout(60_000) })).json();
       const usable = (models.models ?? []).filter((x) => x.available && !x.hosted);
       record(report.app.checks, 'app has a usable local model', usable.length > 0 ? 'pass' : 'fail', { note: usable.map((x) => `${x.id} (context ${x.contextWindow})`).join(', ') || 'none' });
+      // Long-term memory: counts only — no memory text ever goes into this report.
+      const memoryRes = await fetch(`${appUrl}/api/memory/status`, { signal: AbortSignal.timeout(60_000) });
+      if (!memoryRes.ok) {
+        record(report.app.checks, 'memory store answers', 'fail', { error: `HTTP ${memoryRes.status}` });
+      } else {
+        const memory = await memoryRes.json();
+        const failedJobs = (memory.maintenance?.jobs ?? []).filter((j) => j.failed > 0);
+        report.app.memory = {
+          mode: memory.settings?.mode,
+          autoExtract: memory.settings?.autoExtract,
+          counts: memory.counts,
+          index: { embeddingModel: memory.index?.embeddingModel ?? null, indexed: memory.index?.indexed, pending: memory.index?.pending, failed: memory.index?.failed },
+          backgroundWork: (memory.maintenance?.jobs ?? []).map((j) => ({ type: j.type, pending: j.pending, running: j.running, failed: j.failed })),
+        };
+        record(report.app.checks, 'memory store answers', typeof memory.counts?.total === 'number' ? 'pass' : 'fail', { note: `${memory.counts?.current ?? '?'} current memories, mode ${memory.settings?.mode}` });
+        record(report.app.checks, 'meaning-search index', memory.index?.embeddingModel ? (memory.index.failed > 0 ? 'fail' : 'pass') : 'skip', {
+          note: memory.index?.embeddingModel ? `${memory.index.indexed} of ${memory.index.total} indexed with ${memory.index.embeddingModel}` : 'no embedding model; memories are found by keyword only',
+        });
+        record(report.app.checks, 'background memory work', failedJobs.length === 0 ? 'pass' : 'fail', { note: failedJobs.length === 0 ? 'nothing has failed' : failedJobs.map((j) => `${j.type}: ${j.failed} failed`).join('; ') });
+      }
     } catch (error) {
       record(report.app.checks, 'app answers /api/health', 'fail', { error: `${String(error.message ?? error).slice(0, 200)} — is cortexchat running?` });
     }

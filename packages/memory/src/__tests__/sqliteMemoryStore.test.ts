@@ -76,8 +76,22 @@ describe('SqliteMemoryStore', () => {
 
     const removed = await store.prune(0.1);
     expect(removed).toBe(1);
-    const remaining = await store.all();
-    expect(remaining.map((i) => i.id)).toEqual(['fresh']);
+    // Phase 3: unused information is archived, never deleted. It stops being
+    // retrieved, stays inspectable and can be restored.
+    expect(store.list({ statuses: ['current'] }).items.map((i) => i.id)).toEqual(['fresh']);
+    expect(store.getRecord('stale')?.status).toBe('archived');
+    expect((await store.retrieve({ text: 'old chat', limit: 5 })).map((i) => i.id)).not.toContain('stale');
+    expect(store.restore('stale', 'user')?.status).toBe('current');
+    expect(store.versions('stale').length).toBeGreaterThan(0);
+  });
+
+  it('never archives pinned, explicit or confirmed memories when pruning', async () => {
+    const longAgo = Date.now() - 400 * 24 * 60 * 60 * 1000;
+    await store.upsert({ id: 'explicit', kind: 'fact', content: 'the staging server is on port 8443', createdAt: longAgo, lastAccessedAt: longAgo, score: 0.2 });
+    const inferred = store.create({ kind: 'fact', content: 'seems to like green', provenance: 'inferred', confirmation: 'unconfirmed', importance: 0.2, pinned: true, createdAt: longAgo });
+    expect(await store.prune(0.1)).toBe(0);
+    expect(store.getRecord('explicit')?.status).toBe('current');
+    expect(store.getRecord(inferred.id)?.status).toBe('current');
   });
 
   it('upsert overwrites content and score for an existing id', async () => {

@@ -2,6 +2,7 @@ import ReactMarkdown from 'react-markdown';
 import rehypeHighlight from 'rehype-highlight';
 import remarkGfm from 'remark-gfm';
 import type { ClientMessage } from '../lib/client/types';
+import { MemoryUsed } from './memory/MemoryUsed';
 import { RoutingBadge } from './RoutingBadge';
 
 interface Props {
@@ -41,6 +42,7 @@ export function MessageBubble({ message, reasoning }: Props) {
             reasoning={reasoning}
           />
         )}
+        {!isUser && !message.pending && <MemoryUsed used={message.memoryUsed} count={message.memoryCount} messageId={message.serverId ?? message.id} />}
       </div>
     </div>
   );

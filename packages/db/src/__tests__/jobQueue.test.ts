@@ -175,4 +175,14 @@ describe('JobRunner', () => {
     expect(await runner.runUntilIdle()).toBe(0);
     expect(queue.counts().pending).toBe(1);
   });
+
+  it('removes queued work by key without touching work that is running or finished', () => {
+    const q = queue;
+    q.enqueue({ type: 'a', dedupeKey: 'k1' });
+    q.enqueue({ type: 'a', dedupeKey: 'k2' });
+    const running = q.claimNext()!;
+    expect(q.removePending(['k1', 'k2', 'missing'])).toBe(1);
+    expect(q.list().map((j) => j.id)).toEqual([running.id]);
+    expect(q.removePending([])).toBe(0);
+  });
 });

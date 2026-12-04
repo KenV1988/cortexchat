@@ -48,6 +48,17 @@ export function Sidebar() {
       >
         + New chat
       </Link>
+      <div className="mb-2 grid grid-cols-3 gap-1 text-center text-xs">
+        <Link href="/projects" className={`rounded-md border border-[var(--border)] px-1 py-1.5 hover:bg-[var(--bg)] ${pathname.startsWith('/projects') ? 'bg-[var(--bg)] font-medium' : ''}`}>
+          Projects
+        </Link>
+        <Link href="/memory" className={`rounded-md border border-[var(--border)] px-1 py-1.5 hover:bg-[var(--bg)] ${pathname === '/memory' ? 'bg-[var(--bg)] font-medium' : ''}`}>
+          Memory
+        </Link>
+        <Link href="/?temporary=1" className="rounded-md border border-[var(--border)] px-1 py-1.5 hover:bg-[var(--bg)]" title="A chat that uses no memory, remembers nothing and is deleted afterwards">
+          Temporary
+        </Link>
+      </div>
 
       <nav className="flex-1 overflow-y-auto">
         {loading && <p className="px-2 py-4 text-sm text-[var(--text-muted)]">Loading…</p>}
@@ -65,6 +76,7 @@ export function Sidebar() {
               >
                 <span className="truncate">
                   {c.pinned ? '★ ' : ''}
+                  {c.temporary ? '⏱ ' : ''}
                   {c.title || 'New chat'}
                 </span>
                 <span className="hidden shrink-0 gap-1 group-hover:flex">

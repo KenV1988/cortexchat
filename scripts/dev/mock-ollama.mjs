@@ -137,6 +137,25 @@ http
         const args = Object.fromEntries(Object.keys(fn.parameters?.properties ?? {}).map((k) => [k, k === 'city' ? 'Tallinn' : 'mock']));
         toolCalls = [{ function: { name: fn.name, arguments: args } }];
         words = [];
+      } else if (body.format?.properties?.memories) {
+        // cortexchat's memory-extraction request. SCRIPTED, not understanding: every user line that looks like a
+        // statement is echoed back as a "user_stated" fact with itself as the quote, and every assistant line is
+        // proposed as "assistant_suggested" — which cortexchat must refuse unless the user agreed. This exercises
+        // the pipeline and its safety checks; it says nothing about what a real model would extract.
+        const memories = [];
+        for (const line of last.split('\n')) {
+          const match = line.match(/^\[([^\]]+)\] (user|assistant): (.+)$/);
+          if (!match) continue;
+          const [, label, role, text] = match;
+          const sentence = text.split(/(?<=[.!])\s/)[0].slice(0, 300);
+          if (role === 'assistant') {
+            memories.push({ content: sentence, kind: 'fact', source: 'assistant_suggested', message: label, quote: sentence });
+          } else if (!sentence.trim().endsWith('?') && /\b(is|are|uses?|runs?|decided|prefer|on|asub|kasutab|otsustasime|eelistan)\b/i.test(sentence)) {
+            const kind = /\b(decided|otsustasime)\b/i.test(sentence) ? 'decision' : /\b(prefer|eelistan)\b/i.test(sentence) ? 'preference' : 'fact';
+            memories.push({ content: sentence.replace(/[.!]$/, ''), kind, source: 'user_stated', message: label, quote: sentence });
+          }
+        }
+        words = [JSON.stringify({ memories })];
       } else if (body.format) {
         const props = typeof body.format === 'object' ? Object.keys(body.format.properties ?? {}) : ['answer'];
         words = [JSON.stringify(Object.fromEntries(props.map((k) => [k, k === 'capital' ? 'Tallinn' : k === 'population' ? 1370000 : 'mock'])))];

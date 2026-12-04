@@ -109,13 +109,28 @@ escalation; omit them and it runs entirely offline against Ollama.
   failed is kept and marked as incomplete.
 - **Persistence** — conversations, messages, and routing metadata in local
   SQLite (via Drizzle ORM); folders, pinning, rename, delete.
-- **Long-term memory** — keyword and embedding search combined, so a
-  memory is found whether or not it has been embedded yet. Embeddings
-  (Ollama first; OpenAI only if you configured a key) are built in the
-  background and rebuilt if the embedding model changes; with no embedding
-  backend, keyword search still works. Importance scoring, recency-decayed
-  pruning, and a settings-page inspector for viewing, adding and deleting
-  what is stored. See [ADR 0003](docs/adr/0003-memory-design.md).
+- **Long-term memory** — cortexchat remembers what you tell it between
+  conversations: say "Remember that…" / "Jäta meelde, et…", or let it
+  pick up facts, decisions, tasks and preferences in the background with
+  a local model. Every memory records where it came from and whether you
+  confirmed it; a newer statement replaces the old one and keeps it as
+  history; nothing the assistant said is stored as fact unless you agreed.
+  Passwords, keys and tokens are never stored. Search combines keywords
+  (Estonian and English), exact identifiers and embeddings, and works with
+  no embedding model at all.
+- **Projects** — group conversations and memories; a project's memory is
+  not supplied to another project, and a conversation can be limited to
+  its project's memory only.
+- **Memory Center** (`/memory`) — see, search, correct, confirm, pin,
+  archive, delete, export and import everything that is remembered, see
+  the message each memory came from, and see which memories were placed
+  in each reply's prompt. "Delete and never learn again" keeps a forgotten
+  fact from being learned back.
+- **Temporary chats** — read no memory, save none, and are deleted when
+  ended. Memory can also be set to read-only or off.
+  See [docs/MEMORY.md](docs/MEMORY.md) and
+  [ADR 0003](docs/adr/0003-memory-design.md). Extraction quality with a
+  real model has not been verified yet (see the roadmap).
 - **Conversations of any length** — each prompt is assembled to fit the
   context window the chosen model actually runs with: the most recent
   messages word for word, older ones as a running summary. Summaries are
@@ -236,6 +251,7 @@ pnpm lint
 pnpm --filter @cortexchat/web dev
 pnpm eval --model <installed model>     # needs a real Ollama
 pnpm verify:runtime                     # needs a real Ollama
+pnpm bench:memory --all                 # memory retrieval benchmark, no model needed
 ```
 
 Generating a new DB migration after changing `packages/db/src/schema.ts`:
@@ -253,8 +269,9 @@ is kept below for context.
 Rough order, each phase assumed to land with the same bar (real, tested,
 running — not stubbed):
 
-(Superseded by the phase list in DEVELOPMENT-ROADMAP.md: Phase 3 is
-intelligent persistent memory.)
+(Superseded by the nine-phase list in DEVELOPMENT-ROADMAP.md. Phase 3,
+intelligent persistent memory, is implemented; Phase 4 is advanced
+reasoning and autonomous agents.)
 
 1. **Multimodal**: image upload, a vision-capable adapter, OCR, audio
    transcription — closing the gap noted above.

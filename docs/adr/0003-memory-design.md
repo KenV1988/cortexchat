@@ -96,3 +96,31 @@ layering above is unchanged.
   `assembleContext`, which account for every part of the prompt and never
   leave a gap in the recent messages.
 
+
+## Addendum (2026-12, Phase 3 intelligent memory)
+
+The store stays in SQLite; no vector database was added.
+
+- **Keyword search moved to FTS5** over stemmed text (Estonian and
+  English), replacing the row scan. Measured at 1,000 / 10,000 / 100,000
+  memories; figures in `docs/MEMORY.md`.
+- **Vectors are still compared by brute force**, now from an in-memory
+  cache of blobs. Measured to 10,000 memories; a vector index is deferred
+  until a measurement shows it is needed.
+- **A memory is a record with provenance**, not a bare string: layer,
+  source message, confirmation, status, versions and events. Replaced
+  facts are kept as history rather than deleted or decayed away.
+- **One ingestion gate** (`MemoryIngestor.ingest`) for every way a memory
+  can arrive, so the rules about secrets, instruction-like text,
+  suppression and supersession exist once.
+- **Extraction is model-proposed, application-verified.** The model
+  returns JSON; the application accepts only what it can tie to a stored
+  message. This was chosen over trusting the model's own labels because a
+  small local model's labels are the least reliable part of the system.
+- **Consolidation uses no model**, so tidying can never invent a fact and
+  costs no inference.
+- **The knowledge graph is two tables** (`entities`, `relations`) in the
+  same database, linked to memories; no graph database.
+- Recency decay and `prune()` from the original decision are no longer
+  used for forgetting: archiving is opt-in, reversible, and never applies
+  to pinned or confirmed memories.

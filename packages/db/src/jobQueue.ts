@@ -184,6 +184,18 @@ export class JobQueue {
     return row?.runAfter;
   }
 
+  /**
+   * Removes jobs that have not started, by dedupe key. Used when what they
+   * were about is deleted, so that nothing is derived from it afterwards.
+   */
+  removePending(dedupeKeys: string[]): number {
+    if (dedupeKeys.length === 0) return 0;
+    return this.db
+      .delete(jobs)
+      .where(and(inArray(jobs.dedupeKey, dedupeKeys), inArray(jobs.status, ['pending', 'failed'])))
+      .run().changes;
+  }
+
   counts(): Record<JobStatus, number> {
     const counts: Record<JobStatus, number> = { pending: 0, running: 0, done: 0, failed: 0 };
     for (const row of this.db.select().from(jobs).all()) {

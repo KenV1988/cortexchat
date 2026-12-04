@@ -125,19 +125,37 @@ per dollar.
 "Built" means implemented and covered by automated tests. Verification
 with a real Ollama on Windows 11 is outstanding.
 
-### 7.3 Planned (in roadmap order)
+### 7.3 Intelligent persistent memory (Phase 3 — implemented; not yet verified with a real model)
+
+| ID | Requirement | Status |
+|----|-------------|--------|
+| M1 | Memories record their kind, source message, provenance, confirmation and history | Done |
+| M2 | "Remember / update / forget" in the chat, in Estonian and English, carried out by the application | Done |
+| M3 | Automatic extraction in the background by a local model, validated against the stored messages; assistant statements are not stored as facts | Done; **extraction quality with a real model not verified** |
+| M4 | Secrets are never stored; sensitive details wait for approval and never reach a hosted model | Done |
+| M5 | A newer statement replaces the old one and keeps it as history; an unconfirmed statement cannot replace a confirmed one | Done |
+| M6 | Projects with their own memory, instructions, isolation and compiled summary | Done (basic controls; redesign in Phase 6) |
+| M7 | Retrieval by keyword, exact identifier, meaning, graph, project and time; works without embeddings; resolves indirect references | Done |
+| M8 | Memory Center: inspect, correct, confirm, pin, archive, delete, "never learn again", export / import, sources, what each reply was given | Done (English interface text) |
+| M9 | Privacy modes: read-only, off, temporary chat, don't-learn, project isolation — enforced in code | Done |
+| M10 | Tidy-up without a model: duplicates, contradictions, links, index | Done |
+| M11 | Retrieval benchmark at 1,000 / 10,000 / 100,000 memories with thresholds set beforehand | Done; passes (figures in `docs/MEMORY.md`) |
+
+"Done" means implemented and covered by automated tests and a run of the
+built application against a stand-in for Ollama. See `docs/MEMORY.md`.
+
+### 7.4 Planned (in roadmap order)
 
 | ID | Requirement | Phase |
 |----|-------------|-------|
-| P1 | Intelligent persistent memory | 3 |
-| P2 | File ingestion (PDF/Word/text) into memory with cited answers (RAG) | 4 |
-| P3 | Tool use: MCP client, function calling, sandboxed terminal/filesystem with permission prompts; agents only where a task needs them | 5 |
-| P4 | Full UI modernization, Estonian and English interface text | 6 |
-| P5 | Voice, image understanding, OCR | 7 |
-| P6 | Desktop product: signed installer, updates, backup, secrets in Windows Credential Manager | 8 |
+| P1 | Advanced reasoning and autonomous agents, with a tool permission system | 4 |
+| P2 | Documents (cited local retrieval), vision and internet research | 5 |
+| P3 | Professional Windows desktop application: installer, updates, Estonian and English interface, secrets in Windows Credential Manager, backup | 6 |
+| P4 | Optimization and local production release | 7 |
+| P5 | Remote access and cloud infrastructure | 8 |
+| P6 | Commercial SaaS platform: accounts, billing, multi-user | 9 |
 
-Phases 3 and 6 are fixed; the others are proposals (see
-`DEVELOPMENT-ROADMAP.md`).
+The order is fixed by the product owner (see `DEVELOPMENT-ROADMAP.md`).
 
 ## 8. Non-functional requirements
 
@@ -168,7 +186,7 @@ clients connect from any device.
 | iOS/iPadOS | PWA | Safari → Share → Add to Home Screen |
 
 Distribution today is source (git clone / release archive) + Docker.
-Native store distribution is out of scope until P5.
+Native store distribution is out of scope until P5 (Phase 8).
 
 ## 10. Architecture overview
 
@@ -192,12 +210,12 @@ memory), `apps/web` (Next.js UI + API). Full detail in
 |------|------------|
 | OpenRouter retires/limits free models | Registry is YAML-editable in seconds; local tiers unaffected; test suite catches capability gaps |
 | Misclassification routes hard question to weak model | Confidence-based escalation; visible routing badge; roadmap P6 tunes from real data |
-| PWA limits vs native apps (no push, iOS quirks) | Acceptable for M1; native shells planned (P5) |
+| PWA limits vs native apps (no push, iOS quirks) | Acceptable for M1; native shells planned (Phase 8) |
 | Ollama not installed → degraded local story | App remains functional via free cloud tier; clear status page + docs |
-| Single-user assumption held too long | Auth/multi-user explicitly on roadmap (P7) before any public-hosting story |
+| Single-user assumption held too long | Auth/multi-user explicitly on roadmap (P6, Phase 9) before any public-hosting story |
 
 ## 13. Milestones
 
 - **M1 (shipped):** everything in §7.1 — working, tested, documented.
-- **M2–M8:** one roadmap phase each (§7.2), each landing fully working
+- **M2–M9:** one roadmap phase each (§7.2–7.4), each landing fully working
   with tests before the next begins.

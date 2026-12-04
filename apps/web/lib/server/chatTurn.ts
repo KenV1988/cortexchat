@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   NoCapableModelError,
+  classify,
   estimateMessageTokens,
   estimateTokens,
   providerErrorKind,
@@ -19,6 +20,7 @@ import {
 import { conversations as conversationsTable, listConversationMessages, messages as messagesTable, type Db } from '@cortexchat/db';
 import { assembleContext, type ContextReport, type HistoryMessage } from '@cortexchat/memory';
 import { eq } from 'drizzle-orm';
+import type { TurnMemory, TurnMemoryContext, UsedMemory } from './memoryTurn';
 
 /**
  * One assistant turn, end to end, with every dependency injected so the
@@ -48,7 +50,16 @@ export type ChatStreamEvent =
         notice?: string;
       };
     }
-  | { type: 'context'; notes: string[]; promptTokens: number; contextWindow: number }
+  | {
+      type: 'context';
+      notes: string[];
+      promptTokens: number;
+      contextWindow: number;
+      /** Long-term memory that is really in this prompt. Absent when none was supplied. */
+      memory?: { used: UsedMemory[]; recalledMessages: number; project?: string };
+    }
+  /** An explicit memory instruction in the user's message was carried out (or refused). */
+  | { type: 'memory'; action: string; count: number; reason?: string }
   /** Progress that is not part of the answer: waiting for a slot, retrying with less memory, checking a draft. */
   | { type: 'status'; message: string }
   /** Reasoning text produced by a thinking model. Shown apart from the answer; never invented by the app. */
@@ -96,8 +107,13 @@ export interface ChatTurnDeps {
   db: Db;
   route(messages: Message[], options: RouteOptions): RoutingDecision;
   chat(model: ModelInfo, params: ChatParams): AsyncIterable<StreamChunk>;
-  /** Long-term memories relevant to the latest message. Must not throw for an unavailable embedding backend. */
-  retrieveMemories(query: string): Promise<MemoryItem[]>;
+  /**
+   * Long-term memories relevant to the latest message (simple lookup). Used
+   * only when `memory` is not supplied. Must not throw for an unavailable embedding backend.
+   */
+  retrieveMemories?(query: string): Promise<MemoryItem[]>;
+  /** Long-term memory for the turn: commands, recall under the conversation's privacy mode, usage records, extraction hand-off. */
+  memory?: Pick<TurnMemory, 'handleCommand' | 'recall' | 'recordUse' | 'afterTurn'>;
   /** Current summary of the conversation and how far it reaches. */
   getSummary(conversationId: string, ordered: Array<{ id: string; createdAt: number }>): { text: string; coversThroughIndex: number };
   /** Queue summarization of everything up to and including this message. Must not block. */
@@ -312,7 +328,51 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
 
   try {
     // ---- Route on what this request needs, not on the conversation's lifetime size ----
-    const irreducible = estimateTokens(deps.systemPrompt) + estimateMessageTokens(latest) + 64;
+    // ---- An explicit memory instruction ("remember…", "forget…") is carried out before anything else ----
+    let commandNote = '';
+    if (deps.memory) {
+      try {
+        const outcome = deps.memory.handleCommand({ conversationId, messageId: latest.id, text: latest.content });
+        if (outcome) {
+          commandNote = outcome.note;
+          yield { type: 'memory', action: outcome.action, count: outcome.count, ...(outcome.reason ? { reason: outcome.reason } : {}) };
+        }
+      } catch (err) {
+        console.warn('[chat] memory command failed:', err instanceof Error ? err.message : err);
+        commandNote = 'The user asked for a memory operation, but it failed and NOTHING was changed. Say so plainly.';
+      }
+    }
+
+    // What memory adds to the prompt depends on the request and on whether the
+    // model is hosted (a hosted model never receives sensitive memories) — not
+    // on which model it is. Looked up at most once per kind.
+    // Only a message that really matched a greeting or small-talk pattern skips the
+    // search. "small talk" is also the classifier's fallback for any short message it
+    // could not place ("How is the newsletter sent?"), and those are real questions.
+    const verdict = classify([{ role: 'user', content: latest.content }]);
+    const trivial = TRIVIAL_CATEGORIES.has(verdict.category) && verdict.confidence > 0.4;
+    const windowStartsAt = rows[Math.max(rows.length - 10, 0)]?.createdAt;
+    const recalled = new Map<boolean, TurnMemoryContext>();
+    const recallFor = async (hosted: boolean): Promise<TurnMemoryContext | undefined> => {
+      if (!deps.memory) return undefined;
+      let value = recalled.get(hosted);
+      if (!value) {
+        value = await deps.memory.recall({
+          conversationId,
+          text: latest.content,
+          trivial,
+          hosted,
+          ...(windowStartsAt !== undefined ? { windowStartsAt } : {}),
+          commandHandled: commandNote !== '',
+        });
+        recalled.set(hosted, value);
+      }
+      return value;
+    };
+    const localMemory = await recallFor(false);
+    const systemPrompt = [deps.systemPrompt, ...(localMemory?.systemAdditions ?? []), ...(commandNote ? [commandNote] : [])].join('\n\n');
+
+    const irreducible = estimateTokens(systemPrompt) + estimateMessageTokens(latest) + 64;
     const neededWindow = Math.ceil(irreducible / 0.9) + MIN_REPLY_TOKENS;
     const excluded: string[] = [];
     let contextOverride: number | undefined;
@@ -393,27 +453,37 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
       }
 
       // ---- Assemble a context that fits the window the model will really get ----
-      memories ??= (await deps.retrieveMemories(latest.content)).filter((m) => m.id !== ownSummaryId).slice(0, MEMORY_LIMIT);
+      const turnMemory = await recallFor(!model.local);
+      if (!deps.memory) memories ??= ((await deps.retrieveMemories?.(latest.content)) ?? []).filter((m) => m.id !== ownSummaryId).slice(0, MEMORY_LIMIT);
       const scale = Math.min(Math.max(deps.tokenScale?.(model) ?? 1, 1), 1.6);
       const deep = routing.mode === 'deep' && !TRIVIAL_CATEGORIES.has(routing.category);
       const context = assembleContext({
         // Our token estimate runs low for some tokenizers; plan against a
         // correspondingly smaller window so the real prompt still fits.
         contextWindow: Math.floor(prepared.contextWindow / scale),
-        systemPrompt: deps.systemPrompt,
+        systemPrompt,
         history,
         summary,
-        memories,
+        ...(memories ? { memories } : {}),
+        ...(turnMemory ? { memoryContext: turnMemory.context } : {}),
         maxInputTokens: MAX_INPUT_TOKENS,
         ...(deep ? { desiredOutputTokens: DEEP_OUTPUT_TOKENS } : {}),
       });
       const report: ContextReport = context.report;
 
+      // Only what the assembler really placed in the prompt counts as used.
+      const usedMemories: UsedMemory[] = report.memoryIdsIncluded.flatMap((id) => {
+        const memory = turnMemory?.offered.get(id);
+        return memory ? [memory] : [];
+      });
       yield {
         type: 'context',
-        notes: [...prepared.notes, ...report.notes],
+        notes: [...prepared.notes, ...report.notes, ...(turnMemory?.notes ?? [])],
         promptTokens: report.totalTokens,
         contextWindow: prepared.contextWindow,
+        ...(usedMemories.length > 0 || report.recalledMessageIds.length > 0
+          ? { memory: { used: usedMemories, recalledMessages: report.recalledMessageIds.length, ...(turnMemory?.project ? { project: turnMemory.project.name } : {}) } }
+          : {}),
       };
 
       const thinks = model.features?.includes('thinking') === true;
@@ -494,8 +564,12 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
             .run();
           tx.update(conversationsTable).set({ updatedAt: at }).where(eq(conversationsTable.id, conversationId)).run();
         });
+        if (usedMemories.length > 0) deps.memory?.recordUse(messageId, usedMemories);
         return messageId;
       };
+
+      /** A finished turn is handed to the background extractor (which decides whether this conversation may be learned from). */
+      const handOffExtraction = () => deps.memory?.afterTurn({ conversationId, hostedReply: !model.local && !params.localOnly });
 
       const handOffSummarization = () => {
         // Only when something before the window is not covered by a summary yet.
@@ -569,6 +643,7 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
         // The connection closed without the provider's end-of-reply marker.
         const messageId = persist('partial');
         handOffSummarization();
+        handOffExtraction();
         yield {
           type: 'done',
           messageId,
@@ -635,6 +710,7 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
 
       const messageId = persist(truncated ? 'partial' : null);
       handOffSummarization();
+      handOffExtraction();
       const note = truncated ? 'The reply reached the length limit for this model. Ask it to continue if you need the rest.' : reviewNote;
       yield {
         type: 'done',

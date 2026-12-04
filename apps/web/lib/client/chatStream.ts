@@ -7,6 +7,8 @@
  * outcome, so the UI always has a definite state to return to.
  */
 
+import type { UsedMemory } from './memoryTypes';
+
 export type StreamEvent =
   | {
       type: 'meta';
@@ -26,7 +28,16 @@ export type StreamEvent =
         notice?: string;
       };
     }
-  | { type: 'context'; notes: string[]; promptTokens: number; contextWindow: number }
+  | {
+      type: 'context';
+      notes: string[];
+      promptTokens: number;
+      contextWindow: number;
+      /** Long-term memory that was placed in this prompt. Absent when none was. */
+      memory?: { used: UsedMemory[]; recalledMessages: number; project?: string };
+    }
+  /** An explicit memory instruction in the message was carried out, or refused (`reason`). */
+  | { type: 'memory'; action: string; count: number; reason?: string }
   /** Progress that is not part of the answer (queued, retrying with less memory, checking a draft). */
   | { type: 'status'; message: string }
   /** Reasoning text the model itself produced; shown apart from the answer. */
@@ -188,6 +199,7 @@ export async function runTurn(options: RunTurnOptions): Promise<TurnOutcome> {
           options.onEvent(event);
           break;
         case 'meta':
+        case 'memory':
         case 'context':
         case 'status':
         case 'thinking':

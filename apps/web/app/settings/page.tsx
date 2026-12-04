@@ -1,5 +1,4 @@
 import Link from 'next/link';
-import { MemoryPanel } from '../../components/MemoryPanel';
 import { ModelManager } from '../../components/system/ModelManager';
 import { SystemPanel } from '../../components/system/SystemPanel';
 import { getProviders } from '../../lib/server/providers';
@@ -58,10 +57,16 @@ export default async function SettingsPage() {
 
       <section className="mt-6 mb-10">
         <h2 className="text-sm font-medium text-[var(--text-muted)]">Memory</h2>
-        <p className="mt-1 mb-2 text-xs text-[var(--text-muted)]">
-          Inspect, edit, forget, or export everything cortexchat has remembered.
+        <p className="mt-1 mb-2 text-sm">
+          <Link href="/memory" className="text-[var(--accent)] underline">
+            Open the Memory Center
+          </Link>{' '}
+          to see, search, correct, pin, delete, export or import what cortexchat remembers, and to choose how memory behaves.{' '}
+          <Link href="/projects" className="text-[var(--accent)] underline">
+            Projects
+          </Link>{' '}
+          keep each project&apos;s memory together.
         </p>
-        <MemoryPanel />
       </section>
     </div>
   );

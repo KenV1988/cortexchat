@@ -14,6 +14,10 @@ const KIND_WEIGHT: Record<MemoryKind, number> = {
   fact: 0.7,
   entity_relation: 0.65,
   summary: 0.5,
+  procedure: 0.9,
+  decision: 0.8,
+  task: 0.7,
+  event: 0.55,
 };
 
 export function scoreMemoryItem(kind: MemoryKind, content: string): number {

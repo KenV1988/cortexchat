@@ -7,24 +7,26 @@ are in [`CLAUDE.md`](CLAUDE.md) ("Permanent product requirements").
 Status words used here: **done** = implemented and verified as described;
 **partly** = works, with the stated limit; **not started**.
 
-Last updated: 2026-12-04 (end of Phase 2 development; real-hardware
-verification outstanding).
+Last updated: 2026-12-04 (end of Phase 3 development; real-model and
+Windows verification outstanding — see §7 "Verification backlog").
 
 ## 1. Current implementation status
 
 | Phase | Subject | Status |
 | --- | --- | --- |
-| 1 | Repair: long conversations, memory, summaries, streaming, lint, security | **done** — see §3 for the limits |
-| 2 | Maximum local AI intelligence: hardware detection, resource protection, dynamic model registry, modes, scheduler, model management, evaluation | **partly** — implemented and covered by automated tests and a run against a stand-in for Ollama; **not yet run against a real Ollama or on Windows** (see §7) |
-| 3 | Intelligent persistent memory | not started (next) |
-| 4 | Documents (local RAG) | not started (budget accounting only) |
-| 5 | Tools and agents with a permission system | not started |
-| 6 | Full UI modernization, including Estonian UI text | not started |
-| 7 | Voice and images | not started |
-| 8 | Desktop product: installer, updates, backup, secret storage | not started |
+| 1 | Core reliability and security | **done** — see §3 for the limits |
+| 2 | Local AI intelligence engine | **partly** — implemented, covered by automated tests and a run against a stand-in for Ollama; not yet run against a real Ollama or on Windows (§7) |
+| 3 | Intelligent persistent memory | **partly** — implemented, covered by automated tests, a benchmark and an end-to-end run of the built app against the stand-in; extraction quality with a real model and behaviour on Windows are not verified (§7) |
+| 4 | Advanced reasoning and autonomous agents | not started (next) |
+| 5 | Documents, vision and internet research | not started (budget accounting only) |
+| 6 | Professional Windows desktop application | not started |
+| 7 | Optimization and local production release | not started |
+| 8 | Remote access and cloud infrastructure | not started |
+| 9 | Commercial SaaS platform | not started |
 
-Phases 3 and 6 are fixed by the product owner. The order and scope of 4, 5,
-7 and 8 are a proposal to be confirmed before each one starts.
+The nine phases and their order are fixed by the product owner. The
+verification backlog in §7 depends on hardware the build environment does
+not have; it does not block the following phases.
 
 ## 2. Existing functionality
 
@@ -72,9 +74,13 @@ proves the app's own logic, not the behaviour of a real model.
   of history against 4k, 8k and 32k windows).
 - **Conversation summaries**: built in the background, in bounded chunks,
   hierarchically, with checkpoints and source references.
-- **Long-term memory**: add / view / delete in Settings; hybrid keyword +
-  vector retrieval; embeddings built in the background and rebuilt when the
-  embedding model changes; works with no embedding backend at all.
+- **Long-term memory** (Phase 3): memories with provenance, confirmation
+  and history; automatic extraction in the background, validated against
+  the stored messages; supersession and contradiction flags; projects with
+  isolation; knowledge graph; hybrid retrieval that works with no
+  embedding backend, in Estonian and English; Memory Center; temporary
+  chats; export / import; "never learn again". See
+  [`docs/MEMORY.md`](docs/MEMORY.md).
 - **Reliability**: Stop button, retry, partial replies kept, stalled models
   timed out, every failure ends in a definite UI state.
 - **Privacy and security**: loopback-only by default, optional
@@ -83,7 +89,7 @@ proves the app's own logic, not the behaviour of a real model.
 - **Packaging**: Windows `.bat` installer with autostart scripts, Docker
   image, Electron shell built in CI, PWA manifest.
 
-Not present (never claimed as working): document upload, tools, agents,
+Not present (never claimed as working): accounts, synchronisation, document upload, tools, agents,
 voice, image understanding, Estonian UI text, GPU memory figures for
 non-NVIDIA cards beyond what Windows reports as dedicated memory, hard
 operating-system caps on the runtime's memory or CPU.
@@ -118,6 +124,19 @@ Each was confirmed against the source first and has a regression test.
 | 11 | A stalled model was recorded as a generic failure | Recorded as a timeout, counted towards the model's cool-down |
 | 12 | The window for local models came from installed RAM alone | Sized per model from free memory, model size and architecture; measured footprint replaces the estimate after the first run |
 
+### Fixed in Phase 3
+
+| # | Defect | Fix |
+| --- | --- | --- |
+| 13 | Memory search scanned every row | SQLite FTS5 index with Estonian and English stemming; measured at 1,000 / 10,000 / 100,000 memories (§8) |
+| 14 | A short question the classifier could not place ("How is the newsletter sent?") was treated as small talk and answered without looking anything up | Only a message that matches a greeting or small-talk pattern skips the search |
+| 15 | "Update my preference: …" stored the new preference beside the old one when the two shared only their topic | The closest preference is replaced and kept as history |
+| 16 | Deleted or "never learn again" information could come back through a stored project summary or a quoted old message | The summary is compiled from current memories when used; forgotten information is not quoted from other conversations |
+| 17 | Ending a temporary chat while its reply was still arriving returned the browser to the deleted chat | The reply is stopped and the navigation suppressed |
+| 18 | A question naming a project pulled in every memory of that project, and compound words matched by prefix ("news" → "newsletter") | A memory must share a specific word with the question; prefix matching is limited to word endings |
+
+All six have a regression test that fails without the fix.
+
 ### Open
 
 | Defect / limit | Impact | Planned |
@@ -126,13 +145,17 @@ Each was confirmed against the source first and has a regression test.
 | `installers/windows/cortexchat-diagnostics.ps1` has never been executed | It may contain errors that only PowerShell would show | Same |
 | Catalog sizes, licences and features were not read first-hand | A recommendation may be off by a size class | `docs/MODELS.md` says how to re-check; live data from Ollama corrects installed models |
 | Memory need of a model is an estimate until it has run once | First load of a model near the limit may be refused or may be tight | Measured value is stored after the first run |
-| Resource limits are pre-flight checks | The operating system does not cap Ollama's memory or CPU afterwards; another program can still fill RAM during a reply | Stated in Settings; a hard cap would need a Windows Job Object around the runtime (Phase 8) |
-| Video memory of AMD / Intel cards is the dedicated memory Windows reports; current free video memory is known only for NVIDIA | Fit verdicts on those cards are more cautious and less exact | Phase 8, or when Ollama reports it |
-| Token counts are estimates (≈4 characters per token, 1 per non-ASCII character) | A 10% safety margin absorbs the error. Real counts from the runtime are recorded per reply but not yet fed back into the estimator | Phase 3 |
+| Resource limits are pre-flight checks | The operating system does not cap Ollama's memory or CPU afterwards; another program can still fill RAM during a reply | Stated in Settings; a hard cap would need a Windows Job Object around the runtime (Phase 6) |
+| Video memory of AMD / Intel cards is the dedicated memory Windows reports; current free video memory is known only for NVIDIA | Fit verdicts on those cards are more cautious and less exact | Phase 6, or when Ollama reports it |
+| Token counts are estimates (≈4 characters per token, 1 per non-ASCII character) | A 10% safety margin absorbs the error. Real counts from the runtime are recorded per reply but not yet fed back into the estimator | Phase 7 |
 | No model's Estonian quality has been measured | Recommendations do not consider Estonian | Run `pnpm eval` on installed models |
 | UI text is English-only | — | Phase 6 |
-| API keys and the access password are plain text in `.env` | Readable by anything running as the user | Phase 8: Windows Credential Manager (approach in `docs/SECURITY.md`) |
-| Memory search scans every row | Fine to tens of thousands of memories | Phase 3 / 4: SQLite FTS5 / vector index |
+| API keys and the access password are plain text in `.env` | Readable by anything running as the user | Phase 6: Windows Credential Manager (approach in `docs/SECURITY.md`) |
+| **No real model has extracted a memory.** The stand-in answers extraction requests from a script | The pipeline (queue, validation, storage, recovery) is verified; whether a real model proposes sensible memories, in English or Estonian, is not | `pnpm verify:runtime` on the Windows PC (§7) |
+| A statement made in passing and extracted word for word is stored as confirmed | Memory may be more eager than wanted | Review in the Memory Center; revisit after the first real-model run |
+| Meaning search compares against vectors held in memory | Measured to 10,000 memories; not measured at 100,000 | Phase 7 (vector index if measurements require it) |
+| "Never learn again" matches on most of a statement's words | A heavily reworded version of a forgotten fact can be learned again | Phase 7 |
+| Stemming is rule-based | Irregular Estonian forms and compounds match less well | Phase 7 |
 | Remote images in replies do not load | Intended (CSP), but visible as a broken image | Phase 6 |
 | Docker image build and the Windows `.bat` files were changed but not executed | Compose file parses; the launcher itself was run on Linux | CI / on Windows |
 | One `messages.status` value for all interruptions | Cannot tell "stopped by user" from "length limit" after a reload | Minor |
@@ -188,73 +211,84 @@ modes, adaptive context sizing, inference scheduler, model management and
 first-run setup, evaluation framework, verification and diagnostics
 scripts. What remains is in §3 "Open" and §7.
 
-### Phase 3 — Intelligent persistent memory (next)
+### Phase 3 — Intelligent persistent memory (implemented; real-model verification outstanding)
 
-To be specified by the product owner before work starts. What Phase 2
-leaves ready for it:
+Scope delivered (details in [`docs/MEMORY.md`](docs/MEMORY.md)):
 
-- Hybrid keyword + vector retrieval, background embedding queue, per-vector
-  model tags and controlled re-indexing (Phase 1).
-- An embedding model chosen automatically from what is installed.
-- A `memory` priority in the inference scheduler, below user replies.
-- A memory budget in the context planner.
-- Evaluation tasks for long-context recall, in both languages.
+- Memory layers, provenance, confirmation, history and versions; one
+  ingestion gate that refuses secrets, instruction-like text and
+  forgotten information.
+- Automatic extraction by a local model in the background, validated
+  against the stored messages; nothing the assistant said is stored as a
+  fact unless the user agreed.
+- Supersession and contradiction handling; a weaker source never replaces
+  a confirmed fact.
+- Knowledge graph (entities, relations) in SQLite.
+- Hybrid retrieval that works without embeddings, in Estonian and
+  English; indirect references ("continue where we left off").
+- Consolidation without a model; idle-time catch-up through the scheduler.
+- Projects with instructions, isolation and compiled summaries.
+- Memory Center, per-conversation memory controls, temporary chats,
+  export / import, source inspection, record of what was supplied to each
+  reply, background-work status.
+- Benchmark at 1,000 / 10,000 / 100,000 memories (`pnpm bench:memory`).
 
-Open questions for the specification: automatic extraction of memories from
-conversations (which model, when, with what confirmation), deduplication
-and contradiction handling, user review and correction, an index that does
-not scan every row (SQLite FTS5 / vector index), and feeding real token
-counts back into the estimator.
+Not in this phase: Estonian interface text and the visual redesign
+(Phase 6), accounts or synchronisation (Phases 8–9).
 
-### Phase 4 — Documents (local RAG) (proposal)
+### Phase 4 — Advanced reasoning and autonomous agents (next)
 
-- Ingest PDF, DOCX, TXT, Markdown locally (job queue), chunk, embed.
-- Retrieval with citations in replies.
-- Uses the `documents` budget already present in the context planner.
+To be specified by the product owner before work starts. Expected to
+include: multi-step reasoning and self-checking beyond the current review
+pass, a tool interface in `core`, and a permission system in which every
+tool declares what it can touch, destructive or outward-facing actions
+need confirmation, everything is logged, and model output or a stored
+memory alone can never grant a permission.
 
-### Phase 5 — Tools and agents (proposal)
+### Phase 5 — Documents, vision and internet research
 
-- Tool interface in `core`; tool-call sequences kept valid by the
-  assembler (already preserved in window selection).
-- Permission system: every tool declares what it can touch; destructive or
-  outward-facing actions need confirmation; full audit log. Model output
-  alone can never grant a permission.
-- MCP client; a planner/worker loop only where a task needs it.
+Local ingestion of documents with cited retrieval (the `documents` budget
+already exists in the context planner), image understanding with a local
+vision model (closes the image / OCR gap the router reports), and
+internet research as an explicit, visible, user-enabled capability.
 
-### Phase 6 — Full UI modernization
+### Phase 6 — Professional Windows desktop application
 
-- Redesign of the chat, settings and model pages.
-- UI text in Estonian and English, switchable; Estonian error messages.
-- Placeholder for blocked remote images.
+Signed installer, updates, start with Windows; full interface redesign
+with Estonian and English text; secrets in Windows Credential Manager;
+backup and restore; hard resource caps for the model runtime (Windows Job
+Object).
 
-### Phase 7 — Voice and images (proposal)
+### Phase 7 — Optimization and local production release
 
-- Local speech-to-text and text-to-speech (Estonian and English).
-- Image understanding with a local vision model; closes the
-  image/OCR/audio gap the router already reports.
+Performance work driven by real measurements (§8), index and estimator
+improvements listed under "Open" in §3, and the first production release
+for local use.
 
-### Phase 8 — Desktop product (proposal)
+### Phase 8 — Remote access and cloud infrastructure
 
-- Signed Windows installer, auto-update, start with Windows.
-- Secrets in Windows Credential Manager; encrypted backup / restore and
-  export of all data. Optional encrypted database.
-- Hard resource caps for the model runtime (Windows Job Object).
+Secure access from other devices and optional hosted infrastructure.
+Nothing here may weaken local-first operation or make a network
+connection mandatory.
+
+### Phase 9 — Commercial SaaS platform
+
+Accounts, billing and multi-user operation. The `owner_id` column on
+memory, project and conversation rows is the only preparation made so
+far; no account, billing or synchronisation code exists.
 
 ## 6. Dependencies between phases
 
 ```
-Phase 1 ──► Phase 2 ──► Phase 3 ──► Phase 4 ──► Phase 5
-               │                                  ▲
-               ├──────► Phase 7 ──────────────────┘ (voice/vision as tools)
-               └──────► Phase 6 (any time; best after 3 so memory screens are designed once)
-Phase 8 can start any time after Phase 2; secret storage should land before Phase 5.
+Phase 1 ──► Phase 2 ──► Phase 3 ──► Phase 4 ──► Phase 5 ──► Phase 6 ──► Phase 7 ──► Phase 8 ──► Phase 9
 ```
 
-- Phase 2's real-hardware verification should be finished before Phase 3
-  builds on its measurements.
-- Phase 4 before Phase 5: tools reuse the ingestion queue, retrieval and
-  citation plumbing.
-- Phase 5 requires the permission system before any tool that writes.
+- The verification backlog (§7) runs alongside: it needs the Windows 11 PC
+  with a real Ollama and does not block the next phase. What it finds is
+  fixed in the phase that is open at the time.
+- Phase 4's permission system must exist before any tool that writes, and
+  before Phase 5 gives the model access to documents or the internet.
+- Phase 6 should carry secret storage before Phase 8 opens remote access.
 
 ## 7. Acceptance criteria
 
@@ -324,6 +358,58 @@ Outstanding — needs the Windows 11 PC:
       recommended model (§8).
 - [ ] `pnpm eval --model <recommended model>` run, Estonian tasks included.
 
+### Phase 3
+
+Verified by automated tests, the benchmark, and a run of the built
+application against the stand-in (API and browser):
+
+- [x] An explicit "remember" is stored with its source; a later
+      conversation is supplied with it and the reply lists it.
+- [x] A background job extracts a memory from an ordinary message, with a
+      reference to the stored user message it came from.
+- [x] An assistant statement is not stored unless the user agreed; an
+      unsupported proposal is stored as inferred, not as the user's words.
+- [x] Secrets and instruction-like text are refused at every entrance
+      (command, extraction, API, import).
+- [x] A preference update supersedes the old one; the old one is kept,
+      linked to its replacement and shown only as history.
+- [x] An unconfirmed statement cannot replace a confirmed one; the pair is
+      flagged as a contradiction.
+- [x] Project memory is not supplied to another project; isolation admits
+      nothing from outside.
+- [x] Memories and projects survive a kill and restart; an extraction job
+      that was pending at the kill completes afterwards.
+- [x] A deleted memory is gone from every index; with "never learn again"
+      it is refused by extraction and import and is not quoted from old
+      conversations or carried in a project summary.
+- [x] A temporary chat reads and writes no memory and leaves no message,
+      search-index entry, summary or job after it ends.
+- [x] Read-only and Off modes refuse commands, extraction and API writes.
+- [x] Export and re-import create no duplicates; a malformed file is
+      refused; hostile and secret records are skipped.
+- [x] Retrieval works with no embedding model, in Estonian and English.
+- [x] Stored text cannot pose as a system instruction in the prompt.
+- [x] The benchmark passes the thresholds set beforehand at 1,000, 10,000
+      and 100,000 memories (§8).
+- [x] The 0003 migration is additive and upgrades a Phase 2 database
+      without losing rows (migration test).
+- [x] `pnpm lint`, `typecheck`, `test`, package build, web build and
+      `pnpm audit --prod` pass.
+
+### Verification backlog (needs the Windows 11 PC; does not block later phases)
+
+- [ ] Everything listed as outstanding under Phase 2 above.
+- [ ] `node scripts/verify-runtime.mjs --app http://localhost:3000`: the
+      "memory extraction (structured, grounded)" check passes for the
+      installed models, with `mock: false`.
+- [ ] Extraction quality reviewed by hand on real conversations, in
+      English and in Estonian: what was stored, what was missed, what
+      should not have been stored.
+- [ ] Extraction time and its effect on reply speed measured on the PC.
+- [ ] `pnpm bench:memory --all` run on the PC (retrieval time on Windows).
+- [ ] Memory Center, projects and temporary chat exercised in the desktop
+      browser on Windows.
+
 ### Later phases
 
 Written when each phase is confirmed. Every phase must end with: all of
@@ -344,6 +430,10 @@ in sync, and this file's status section updated.
 | A model that does not fit is never loaded | 100% | Met in tests (estimates); to be confirmed with real memory figures |
 | Stop → generation actually cancelled | < 1 s | Observed in the live run against the stand-in; to be confirmed with real Ollama |
 | Stalled model detected | within `CORTEXCHAT_STALL_TIMEOUT_MS` | Met (tested) |
-| Memory retrieval, 10k memories | < 100 ms | **Not measured** (Phase 3 revisits the index) |
+| Memory retrieval, 10k memories | < 100 ms | Met in the build container: median 15.5 ms, 95th percentile 19.3 ms (27 / 51 ms with meaning search on synthetic vectors). **Not measured on Windows** |
+| Memory retrieval, 100k memories | 95th percentile < 1,500 ms | Met in the build container: median 172 ms, 95th percentile 233 ms, keyword path only |
+| Memory benchmark quality thresholds (recall ≥ 0.9, precision ≥ 0.6, no forbidden memory, ≤ 2% unrelated) | all | Met at 1,000 / 10,000 / 100,000 (`docs/MEMORY.md`); measures retrieval logic, not a model |
+| Memory work on the reply path | no model call besides the reply | Met (tested): extraction, embedding and tidy-up are queued jobs |
+| Extraction time per conversation, real model | to be set from the first measurement | **Not measured** |
 | Idle memory of the web server | < 400 MB | **Not measured** |
 | Cold start to usable UI on Windows | < 10 s | **Not measured** |

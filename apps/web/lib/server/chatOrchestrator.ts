@@ -1,10 +1,19 @@
 import 'server-only';
-import type { IntelligenceMode, MemoryItem } from '@cortexchat/core';
+import type { IntelligenceMode } from '@cortexchat/core';
 import { embeddingModelKey } from '@cortexchat/memory';
 import { getDb } from './db';
 import { runChatTurn, type ChatStreamEvent, type ChatTurnDeps } from './chatTurn';
-import { enqueueSummarization } from './jobs';
-import { getEmbeddingProviderIfReady, getMemoryStore, getSummarizer, invalidateEmbeddingResolution } from './memory';
+import { enqueueEmbedding, enqueueExtraction, enqueueSummarization } from './jobs';
+import {
+  getEmbeddingProviderIfReady,
+  getMemoryIngestor,
+  getMemoryRetriever,
+  getMemoryStore,
+  getProjectStore,
+  getSummarizer,
+  invalidateEmbeddingResolution,
+} from './memory';
+import { TurnMemory } from './memoryTurn';
 import { getProviderFor, isLocalOnly } from './providers';
 import { acquireSlot, getModelStats, getRouter, getSettings, invalidateRuntime, prepareCall, recordModelFailure, recordModelSuccess } from './runtime';
 
@@ -25,7 +34,6 @@ const SYSTEM_PROMPT =
   'You are cortexchat, an open-source, local-first AI assistant. Be direct and helpful. ' +
   'Reply in the language the user writes in. If you are unsure of something time-sensitive, say so instead of guessing.';
 
-const MEMORY_RESULTS_LIMIT = 6;
 /** A query embedding slower than this is abandoned for the turn; keyword search answers instead. */
 const QUERY_EMBED_TIMEOUT_MS = 4000;
 
@@ -36,29 +44,48 @@ function stallTimeoutMs(): number {
   return Number.isFinite(configured) && configured >= 1000 ? configured : 180_000;
 }
 
-async function retrieveMemories(query: string): Promise<MemoryItem[]> {
-  const store = getMemoryStore();
+/**
+ * The query's vector for meaning search, or undefined: no backend, a
+ * hosted backend while local-only is on, a slow or failed call. Retrieval
+ * then works from keywords, identifiers and the knowledge graph alone.
+ */
+async function embedQuery(query: string): Promise<{ vector: number[]; modelKey: string } | undefined> {
   const ready = getEmbeddingProviderIfReady();
   // In local-only mode the query is never sent to a hosted embedding API,
   // even if one was resolved before the mode was switched on.
   const provider = ready && isLocalOnly() && ready.id !== 'ollama' ? undefined : ready;
-
-  if (provider) {
-    try {
-      const [embedding] = await Promise.race([
-        provider.embed([query.slice(0, 8000)]),
-        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('query embedding timed out')), QUERY_EMBED_TIMEOUT_MS)),
-      ]);
-      if (embedding?.length) {
-        return store.retrieve({ text: query, embedding, embeddingModel: embeddingModelKey(provider), limit: MEMORY_RESULTS_LIMIT });
-      }
-    } catch {
-      // Embedding backend went away mid-session: fall through to keyword
-      // search for this turn and re-probe before the next one.
-      invalidateEmbeddingResolution();
-    }
+  if (!provider) return undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const [vector] = await Promise.race([
+      provider.embed([query.slice(0, 8000)]),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('query embedding timed out')), QUERY_EMBED_TIMEOUT_MS);
+      }),
+    ]);
+    return vector?.length ? { vector, modelKey: embeddingModelKey(provider) } : undefined;
+  } catch {
+    // Embedding backend went away mid-session: keyword search answers this
+    // turn, and the backend is probed again before the next one.
+    invalidateEmbeddingResolution();
+    return undefined;
+  } finally {
+    if (timer) clearTimeout(timer);
   }
-  return store.retrieve({ text: query, limit: MEMORY_RESULTS_LIMIT });
+}
+
+export function getTurnMemory(): TurnMemory {
+  return new TurnMemory({
+    db: getDb(),
+    store: getMemoryStore(),
+    retriever: getMemoryRetriever(),
+    ingestor: getMemoryIngestor(),
+    projects: getProjectStore(),
+    settings: () => getSettings().memory,
+    embedQuery,
+    enqueueExtraction,
+    enqueueEmbedding,
+  });
 }
 
 async function buildDeps(): Promise<ChatTurnDeps> {
@@ -67,7 +94,7 @@ async function buildDeps(): Promise<ChatTurnDeps> {
     db: getDb(),
     route: (messages, options) => router.route(messages, options),
     chat: (model, params) => getProviderFor(model).chat(params),
-    retrieveMemories,
+    memory: getTurnMemory(),
     getSummary: (conversationId, ordered) => {
       const summarizer = getSummarizer();
       const active = summarizer.activeSummary(conversationId);

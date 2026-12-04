@@ -49,9 +49,11 @@ describe('schema migrations', () => {
     const current = createDb(dbPath);
     migrate(current.db, { migrationsFolder: MIGRATIONS });
 
-    expect(await current.db.select().from(conversations)).toEqual([
-      { id: 'c1', title: 'Old chat', folderId: null, pinned: true, createdAt: 100, updatedAt: 200 },
-    ]);
+    const convs = await current.db.select().from(conversations);
+    expect(convs).toHaveLength(1);
+    // Every original value is intact; columns added since then take their defaults.
+    expect(convs[0]).toMatchObject({ id: 'c1', title: 'Old chat', folderId: null, pinned: true, createdAt: 100, updatedAt: 200 });
+    expect(convs[0]).toMatchObject({ ownerId: 'local', projectId: null, memoryMode: null, isolated: false, temporary: false, noMemory: false });
 
     const msgs = await current.db.select().from(messages);
     expect(msgs.map((m) => [m.id, m.content, m.model, m.status])).toEqual([
@@ -64,9 +66,28 @@ describe('schema migrations', () => {
     const mem1 = mems.find((m) => m.id === 'mem1');
     expect(mem1).toMatchObject({ content: 'prefers Estonian', embedding: '[0.1,0.2,0.3]', embeddingModel: null, embeddingAttempts: 0, score: 0.9 });
 
+    // Memories written before structured memory existed stay usable: current, confirmed, searchable.
+    expect(mem1).toMatchObject({ ownerId: 'local', status: 'current', confirmation: 'confirmed', layer: 'personal', version: 1, updatedAt: 100, pinned: false });
+    expect(mems.find((m) => m.id === 'summary:c1')).toMatchObject({ layer: 'episodic', provenance: 'system', content: 'An old summary' });
+    const hit = (table: string, map: string, key: string, q: string) =>
+      current.sqlite.prepare(`SELECT m.${key} AS id FROM ${table} f JOIN ${map} m ON m.id = f.rowid WHERE ${table} MATCH ?`).all(q) as Array<{ id: string }>;
+    expect(hit('memory_fts', 'memory_fts_map', 'memory_id', 'estonian').map((r) => r.id)).toEqual(['mem1']);
+    expect(hit('message_fts', 'message_fts_map', 'message_id', 'aidata').map((r) => r.id)).toEqual(['m2']);
+
+    // The full-text index follows later writes, edits and deletes.
+    current.sqlite.exec("INSERT INTO memory_items (id, kind, content, created_at, last_accessed_at) VALUES ('mem2', 'fact', 'the staging server is hobune', 1, 1)");
+    expect(hit('memory_fts', 'memory_fts_map', 'memory_id', 'hobune').map((r) => r.id)).toEqual(['mem2']);
+    current.sqlite.exec("UPDATE memory_items SET content = 'the staging server is kass' WHERE id = 'mem2'");
+    expect(hit('memory_fts', 'memory_fts_map', 'memory_id', 'hobune')).toEqual([]);
+    expect(hit('memory_fts', 'memory_fts_map', 'memory_id', 'kass').map((r) => r.id)).toEqual(['mem2']);
+    current.sqlite.exec("DELETE FROM memory_items WHERE id = 'mem2'");
+    expect(hit('memory_fts', 'memory_fts_map', 'memory_id', 'kass')).toEqual([]);
+    current.sqlite.exec("DELETE FROM conversations WHERE id = 'c1'");
+    expect(hit('message_fts', 'message_fts_map', 'message_id', 'aidata')).toEqual([]);
+
     // 3. New tables exist and are empty.
     const tables = current.sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as Array<{ name: string }>;
-    expect(tables.map((t) => t.name)).toEqual(expect.arrayContaining(['conversation_summaries', 'jobs']));
+    expect(tables.map((t) => t.name)).toEqual(expect.arrayContaining(['conversation_summaries', 'jobs', 'projects', 'entities', 'relations', 'memory_versions', 'memory_sources']));
     current.sqlite.close();
   });
 });
