@@ -22,6 +22,7 @@ describe('conversation management', () => {
   let jobs: typeof import('../jobs');
   let memory: typeof import('../memory');
   let lib: typeof import('../conversations');
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- route modules of different shapes, loaded after the test database is set
   const routes: Record<string, any> = {};
 
   beforeAll(async () => {

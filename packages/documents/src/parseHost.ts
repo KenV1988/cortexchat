@@ -39,7 +39,16 @@ function startWatchdog(rssLimitMb: number): void {
       }
     }, 50);
   `;
-  const watchdog = new Worker(source, { eval: true, workerData: { limit: rssLimitMb * 1024 * 1024, marker: OOM_MARKER }, resourceLimits: { maxOldGenerationSizeMb: 16 } });
+  const watchdog = new Worker(source, { eval: true, workerData: { limit: rssLimitMb * 1024 * 1024, marker: OOM_MARKER } });
+  // Without the watchdog the total-memory ceiling would silently not apply: stop instead.
+  watchdog.once('error', () => {
+    try {
+      writeSync(2, 'WatchdogError\n');
+    } catch {
+      /* nothing to report to */
+    }
+    process.exit(1);
+  });
   watchdog.unref();
 }
 

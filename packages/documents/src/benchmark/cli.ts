@@ -52,7 +52,7 @@ for (const t of r.retrieval) {
   console.log(`  same search without the relevance bar: recall@5 ${t.withoutBar.recallAt5} (English ${t.withoutBar.byLanguage.en.recallAt5}, Estonian ${t.withoutBar.byLanguage.et.recallAt5}), MRR ${t.withoutBar.meanReciprocalRank}, unanswerable → nothing ${t.withoutBar.unansweredEmpty}/${t.unanswered.questions} (${t.withoutBar.unansweredMeanResults} passages on average), ${t.withoutBar.meanResultsPerQuestion} passages per answerable question`);
   console.log(`  cross-collection leaks ${t.crossCollectionLeaks}  figures of the other collection supplied ${t.decoyAnswersSupplied}  deleted document: ${t.deleted.reappearances} result(s), ${t.deleted.rowsLeft} row(s)/file(s) left`);
   console.log(`  search time ms p50 ${t.latencyMs.p50}  p95 ${t.latencyMs.p95}  max ${t.latencyMs.max}   indexing ${t.indexing.documentsPerSecond} documents/s (${t.indexing.seconds} s)`);
-  for (const m of t.misses) console.log(`    MISS  ${m.question}  → expected ${m.expected}`);
+  for (const m of t.misses) console.log(`    MISS  ${m.question}  → expected ${m.expected}${m.got.filter((g) => g.startsWith('relevance:')).map((g) => `\n          ${g}`).join('')}`);
   for (const w of t.wrongLocators) console.log(`    WRONG LOCATION  ${w.question}  → ${JSON.stringify(w.got)}`);
   for (const n of t.notMeasured) console.log(`    not measured: ${n}`);
 }

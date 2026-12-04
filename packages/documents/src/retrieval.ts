@@ -98,7 +98,7 @@ export interface DocumentSearchResult {
    */
   insufficient: boolean;
   /** How the relevance bar judged this search: counts and shares only. */
-  relevance: { applied: boolean; questionCoverage: number; considered: number; rejected: number; best: number };
+  relevance: { applied: boolean; questionCoverage: number; considered: number; rejected: number; best: number; terms: Array<{ word: string; weight: number; present: boolean }> };
 }
 
 interface Row {
@@ -186,7 +186,7 @@ export class DocumentRetriever {
   search(query: string, scope: DocumentScope, options: DocumentSearchOptions = {}): DocumentSearchResult {
     const started = Date.now();
     const limit = options.limit ?? 8;
-    const empty = (documents = 0, insufficient = false): DocumentSearchResult => ({ chunks: [], stats: { documents, keywordHits: 0, vectorHits: 0, identifierHits: 0, vectorsCompared: 0, ms: Date.now() - started }, insufficient, relevance: { applied: options.relevanceBar !== false, questionCoverage: 0, considered: 0, rejected: 0, best: 0 } });
+    const empty = (documents = 0, insufficient = false): DocumentSearchResult => ({ chunks: [], stats: { documents, keywordHits: 0, vectorHits: 0, identifierHits: 0, vectorsCompared: 0, ms: Date.now() - started }, insufficient, relevance: { applied: options.relevanceBar !== false, questionCoverage: 0, considered: 0, rejected: 0, best: 0, terms: [] } });
     const docIds = this.documentsInScope(scope, options);
     if (!docIds.length || !query.trim()) return empty(docIds.length);
     const inDocs = `c.document_id IN (${docIds.map(() => '?').join(',')})`;
@@ -304,7 +304,7 @@ export class DocumentRetriever {
     let best = 0;
     for (const value of coverage.values()) best = Math.max(best, value);
     const kept = applied ? [...fused.entries()].filter(([id]) => relevant(id)) : [...fused.entries()];
-    const relevance = { applied, questionCoverage: Math.round(questionCoverage * 1000) / 1000, considered, rejected: considered - kept.length, best: Math.round(best * 1000) / 1000 };
+    const relevance = { applied, questionCoverage: Math.round(questionCoverage * 1000) / 1000, considered, rejected: considered - kept.length, best: Math.round(best * 1000) / 1000, terms: weights.map((w) => ({ word: w.term?.word ?? w.number ?? '', weight: Math.round(w.weight * 100) / 100, present: w.present })) };
     const ordered = kept.sort((a, b) => b[1].score - a[1].score || a[0] - b[0]);
 
     // 6. Duplicate elimination: the same text in two documents (or two versions of a page) is supplied once.

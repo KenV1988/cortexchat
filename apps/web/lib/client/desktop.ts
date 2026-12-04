@@ -60,7 +60,7 @@ export interface DesktopCapabilities {
    * replaced only after the dialog's own overwrite question.
    * Resolves `{ saved: false }` when cancelled.
    */
-  exportArtifact(artifactId: string, suggestedName: string, version?: number): Promise<{ saved: boolean; path?: string; error?: string }>;
+  exportArtifact(artifactId: string, suggestedName: string): Promise<{ saved: boolean; path?: string; error?: string }>;
 
   showLogFolder(): Promise<void>;
   /** Shell settings (tray, start-up, notifications). */

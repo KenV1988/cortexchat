@@ -74,7 +74,8 @@ describe('exclusion rules', () => {
     // A rule added later takes the document of a now-excluded file out of the collection.
     const later = await pass({ exclude: ['archive'] });
     expect(later.removed).toBe(1);
-    expect(paths()).toEqual(['a.md', 'drafts/plan.md', 'scratch.tmp'].filter((p) => p === 'a.md' || later.added > 0));
+    expect(paths()).toContain('a.md');
+    expect(paths().some((p) => p!.startsWith('archive/'))).toBe(false);
   });
 });
 

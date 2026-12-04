@@ -88,7 +88,7 @@ function runHost(hostFile: string, temp: string, bytes: Uint8Array, type: Detect
     child.once('exit', (code, signal) => {
       // V8 ends the process itself when the heap ceiling is reached (an abort); the watchdog ends it when the whole process grows too large.
       const oom = stderr.includes(OOM_MARKER) || /heap out of memory|Allocation failed|out of memory/i.test(stderr) || signal === 'SIGABRT' || code === 134;
-      finish(() => reject(new DocumentError(oom ? 'reading the file needed more memory than is allowed and was stopped' : `the file could not be read (the parser stopped with ${signal ?? `code ${code}`})`, oom ? 'out_of_memory' : 'malformed')));
+      finish(() => reject(new DocumentError(oom ? 'reading the file needed more memory than is allowed and was stopped' : `the file could not be read (the parser stopped with ${signal ?? `code ${code}`}${errorName(stderr)})`, oom ? 'out_of_memory' : 'malformed')));
     });
     child.send({ bytes, type, limits, name: options.name, renderScanned: options.renderScanned === true, rssLimitMb: limits.parseMemoryMb + NATIVE_HEADROOM_MB }, (error) => {
       if (error) finish(() => reject(new DocumentError('the file could not be handed to the parsing process', 'malformed')));
@@ -110,6 +110,12 @@ function hostEnvironment(temp: string): NodeJS.ProcessEnv {
   }
   if (process.versions.electron || process.env.ELECTRON_RUN_AS_NODE) env.ELECTRON_RUN_AS_NODE = '1';
   return env;
+}
+
+/** The kind of error the process died with — its name only, never a path or a line of a document. */
+function errorName(stderr: string): string {
+  const name = /\b([A-Z][A-Za-z]*Error)\b/.exec(stderr)?.[1];
+  return name ? `: ${name}` : '';
 }
 
 function directoryBytes(dir: string): number {

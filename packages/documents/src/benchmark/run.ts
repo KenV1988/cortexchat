@@ -755,7 +755,10 @@ async function runRetrieval(size: number, ocr: OcrEngine | undefined, ocrAvailab
       const free = search(q.q, main.id, false);
       returnedWithoutBar += free.length;
       ranksWithoutBar.push({ q, rank: free.findIndex((c) => c.documentId === ids.get(q.file) && c.text.includes(q.must)) + 1, locatorOk: true });
-      if (!hit) misses.push({ question: q.q, expected: `${q.file}: "${q.must}"`, got: chunks.map((c) => `${c.filename}: ${c.text.replace(/\s+/g, ' ').slice(0, 70)}`) });
+      if (!hit) {
+        const judged = env.retriever.search(q.q, { collectionIds: [main.id] }, { limit: 5, expand: false }).relevance;
+        misses.push({ question: q.q, expected: `${q.file}: "${q.must}"`, got: [...chunks.map((c) => `${c.filename}: ${c.text.replace(/\s+/g, ' ').slice(0, 70)}`), `relevance: question ${judged.questionCoverage}, best passage ${judged.best}, ${judged.terms.map((t) => `${t.word}=${t.weight}${t.present ? '' : '(absent)'}`).join(' ')}`] });
+      }
       else if (!locatorOk) wrongLocators.push({ question: q.q, got: hit.locator });
       // The same question asked in the other collection must not be answered from this one.
       leaks += search(q.q, other.id).filter((c) => mainDocs.has(c.documentId)).length;
