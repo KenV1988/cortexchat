@@ -4,15 +4,17 @@ import { useRef, type KeyboardEvent } from 'react';
 
 interface Props {
   onSend: (text: string) => void;
-  disabled: boolean;
+  onStop: () => void;
+  /** True while a reply is being generated: Send becomes Stop. Typing stays possible. */
+  streaming: boolean;
 }
 
-export function Composer({ onSend, disabled }: Props) {
+export function Composer({ onSend, onStop, streaming }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
 
   function submit() {
     const text = ref.current?.value.trim();
-    if (!text || disabled) return;
+    if (!text || streaming) return;
     onSend(text);
     if (ref.current) ref.current.value = '';
   }
@@ -31,17 +33,19 @@ export function Composer({ onSend, disabled }: Props) {
           ref={ref}
           onKeyDown={onKeyDown}
           rows={1}
+          aria-label="Message"
           placeholder="Message cortexchat…"
           className="max-h-40 flex-1 resize-none bg-transparent px-2 py-1.5 text-sm outline-none"
-          disabled={disabled}
         />
-        <button
-          onClick={submit}
-          disabled={disabled}
-          className="rounded-xl bg-[var(--accent)] px-3 py-1.5 text-sm text-white disabled:opacity-40"
-        >
-          Send
-        </button>
+        {streaming ? (
+          <button onClick={onStop} className="rounded-xl border border-[var(--border)] px-3 py-1.5 text-sm">
+            Stop
+          </button>
+        ) : (
+          <button onClick={submit} className="rounded-xl bg-[var(--accent)] px-3 py-1.5 text-sm text-white">
+            Send
+          </button>
+        )}
       </div>
       <p className="mx-auto mt-1 max-w-3xl text-center text-xs text-[var(--text-muted)]">
         cortexchat routes every message to the cheapest capable model automatically.

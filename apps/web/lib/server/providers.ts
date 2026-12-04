@@ -1,4 +1,5 @@
 import 'server-only';
+import os from 'node:os';
 import path from 'node:path';
 import { createDefaultProviders, buildIsAvailable } from '@cortexchat/providers';
 import { loadModelRegistry, Router, type ModelInfo } from '@cortexchat/core';
@@ -16,11 +17,42 @@ function modelRegistryPath(): string {
   return process.env.MODEL_REGISTRY_PATH ?? path.resolve(process.cwd(), '../../config/models.yaml');
 }
 
+/** Local-only mode: nothing is ever sent to a hosted model, whatever keys are configured. */
+export function isLocalOnly(): boolean {
+  return /^(1|true|yes|on)$/i.test((process.env.CORTEXCHAT_LOCAL_ONLY ?? '').trim());
+}
+
+/**
+ * Largest context window (in tokens) local models are run with.
+ *
+ * A model's advertised window is what it supports, not what this machine
+ * can afford: Ollama allocates memory for the whole window when it loads a
+ * model, so a 128k window on a laptop either fails or swaps. Unless
+ * OLLAMA_NUM_CTX sets it explicitly, the cap is chosen from installed RAM.
+ * The same value is sent as `num_ctx` on every call to a model (changing it
+ * between calls would force Ollama to reload the model each time).
+ */
+export function localContextCap(totalMemoryBytes: number = os.totalmem(), env: NodeJS.ProcessEnv = process.env): number {
+  const configured = Number(env.OLLAMA_NUM_CTX);
+  if (Number.isFinite(configured) && configured >= 1024) return Math.floor(configured);
+
+  const gb = totalMemoryBytes / 1024 ** 3;
+  if (gb < 12) return 4096;
+  if (gb < 24) return 8192;
+  if (gb < 48) return 16384;
+  return 32768;
+}
+
+/** The registry with each local model's window reduced to what will actually be allocated for it. */
+export function withEffectiveContext(models: ModelInfo[], cap: number): ModelInfo[] {
+  return models.map((m) => (m.local ? { ...m, contextWindow: Math.min(m.contextWindow, cap) } : m));
+}
+
 function context() {
   if (cached) return cached;
 
   const providers = createDefaultProviders(process.env);
-  const models = loadModelRegistry(modelRegistryPath());
+  const models = withEffectiveContext(loadModelRegistry(modelRegistryPath()), localContextCap());
 
   cached = { providers, models };
   return cached;
@@ -87,8 +119,12 @@ export async function getOllamaStatus(): Promise<OllamaStatus> {
 /** Availability predicate combining static key configuration (cloud) with the live Ollama probe (local). */
 export function isAvailableWith(status: OllamaStatus): (model: ModelInfo) => boolean {
   const configured = buildIsAvailable(getProviders());
-  return (model) =>
-    model.provider === 'ollama' ? status.reachable && status.pulled.has(model.id) : configured(model);
+  const localOnly = isLocalOnly();
+  return (model) => {
+    if (model.provider === 'ollama') return status.reachable && status.pulled.has(model.id);
+    if (localOnly && !model.local) return false;
+    return configured(model);
+  };
 }
 
 /** Router built against what can actually answer right now. */
@@ -97,10 +133,18 @@ export async function getRouter(): Promise<Router> {
   return new Router(getModels(), { isAvailable: isAvailableWith(status) });
 }
 
-/** The cheapest genuinely-available model, used for low-stakes internal work like summarization. */
-export async function cheapestAvailableModel(): Promise<ModelInfo | undefined> {
+/**
+ * The cheapest genuinely-available model, used for low-stakes internal work
+ * like summarization. Local models are always preferred. A hosted model is
+ * only considered when `allowCloud` is true — i.e. when the conversation
+ * being processed was itself answered by a hosted model — so background
+ * work never sends locally-answered conversations to the cloud.
+ */
+export async function cheapestAvailableModel(options: { allowCloud?: boolean } = {}): Promise<ModelInfo | undefined> {
   const isAvailable = isAvailableWith(await getOllamaStatus());
-  return getModels()
-    .filter(isAvailable)
-    .sort((a, b) => a.costPerMTokIn + a.costPerMTokOut - (b.costPerMTokIn + b.costPerMTokOut))[0];
+  const byCost = (a: ModelInfo, b: ModelInfo) => a.costPerMTokIn + a.costPerMTokOut - (b.costPerMTokIn + b.costPerMTokOut);
+  const available = getModels().filter(isAvailable);
+  const local = available.filter((m) => m.local).sort(byCost)[0];
+  if (local) return local;
+  return options.allowCloud ? available.filter((m) => !m.local).sort(byCost)[0] : undefined;
 }

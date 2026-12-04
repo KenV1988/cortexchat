@@ -12,7 +12,10 @@ rem tab on every login would be obnoxious.
 if /i not "%~1"=="nobrowser" (
   start "" cmd /c "timeout /t 4 >nul & start http://localhost:3000"
 )
-rem Invoke Next's CLI directly through node - no dependency on pnpm being
-rem on PATH at run time.
-node node_modules\next\dist\bin\next start -p 3000
+rem Start through the launcher script with plain node - no dependency on
+rem pnpm being on PATH at run time. The launcher listens on this computer
+rem only (127.0.0.1) unless network access was enabled in .env together
+rem with a password - see docs\SECURITY.md.
+set "PORT=3000"
+node scripts\start.mjs
 pause

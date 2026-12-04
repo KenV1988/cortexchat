@@ -18,6 +18,9 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setDrawerOpen(false);
   }, [pathname]);
 
+  // The sign-in page (network mode) has no session yet: no sidebar, no data.
+  if (pathname === '/login') return <div className="h-full">{children}</div>;
+
   return (
     <div className="flex h-full">
       <div className="hidden h-full md:block">

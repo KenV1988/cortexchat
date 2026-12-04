@@ -1,0 +1,102 @@
+import 'server-only';
+import { randomUUID } from 'node:crypto';
+import type { ZodType } from 'zod';
+import { loadSecurityConfig } from '../security/config';
+
+/** An error whose message is safe and useful to show to the person using the app. */
+export class PublicError extends Error {
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message);
+    this.name = 'PublicError';
+  }
+}
+
+const isProduction = () => process.env.NODE_ENV === 'production';
+
+/**
+ * Converts any thrown value into a response. Known, user-facing errors pass
+ * through. Everything else is logged in full on the server and reported to
+ * the client as a generic message with a reference id — no stack traces,
+ * file paths or internal details leave the process in production.
+ */
+export function errorResponse(error: unknown, context: string): Response {
+  if (error instanceof PublicError) {
+    return Response.json({ error: error.message }, { status: error.status });
+  }
+  const reference = randomUUID().slice(0, 8);
+  console.error(`[${context}] internal error (ref ${reference}):`, error);
+  const detail = !isProduction() && error instanceof Error ? ` ${error.message}` : '';
+  return Response.json(
+    { error: `Something went wrong inside cortexchat (ref ${reference}). The details are in the server log.${detail}` },
+    { status: 500 },
+  );
+}
+
+/** Same sanitization for errors that have to be reported inside an already-started stream. */
+export function publicErrorMessage(error: unknown, context: string): string {
+  if (error instanceof PublicError) return error.message;
+  const reference = randomUUID().slice(0, 8);
+  console.error(`[${context}] internal error (ref ${reference}):`, error);
+  const detail = !isProduction() && error instanceof Error ? ` ${error.message}` : '';
+  return `Something went wrong inside cortexchat (ref ${reference}). The details are in the server log.${detail}`;
+}
+
+/**
+ * Reads, size-limits, parses and validates a JSON request body.
+ *
+ * The size limit is enforced while reading, not from Content-Length, so a
+ * chunked or mislabelled body cannot exceed it.
+ */
+export async function readJson<T>(req: Request, schema: ZodType<T>, maxBytes: number = loadSecurityConfig().maxBodyBytes): Promise<T> {
+  const contentType = (req.headers.get('content-type') ?? '').toLowerCase();
+  if (!/^application\/json\s*(;|$)/.test(contentType)) {
+    throw new PublicError('Request bodies must be sent as application/json.', 415);
+  }
+
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  if (req.body) {
+    const reader = req.body.getReader();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel().catch(() => {});
+        throw new PublicError(`Request body is larger than the ${maxBytes}-byte limit.`, 413);
+      }
+      chunks.push(value);
+    }
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.concat(chunks).toString('utf-8'));
+  } catch {
+    throw new PublicError('Request body is not valid JSON.', 400);
+  }
+
+  const result = schema.safeParse(parsed);
+  if (!result.success) {
+    const issues = result.error.issues
+      .slice(0, 5)
+      .map((i) => `${i.path.join('.') || 'body'}: ${i.message}`)
+      .join('; ');
+    throw new PublicError(`Invalid request: ${issues}`, 400);
+  }
+  return result.data;
+}
+
+/** Wraps a route handler so every failure goes through `errorResponse`. */
+export function route<Args extends unknown[]>(context: string, handler: (...args: Args) => Promise<Response>) {
+  return async (...args: Args): Promise<Response> => {
+    try {
+      return await handler(...args);
+    } catch (error) {
+      return errorResponse(error, context);
+    }
+  };
+}

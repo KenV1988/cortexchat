@@ -16,17 +16,17 @@
     "clean": "rm -rf dist",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "eslint src --ext .ts",
+    "lint": "eslint src",
     "generate": "drizzle-kit generate",
     "migrate": "tsx src/migrate.ts"
   },
   "dependencies": {
     "better-sqlite3": "^11.5.0",
-    "drizzle-orm": "^0.36.1"
+    "drizzle-orm": "^0.45.2"
   },
   "devDependencies": {
     "@types/better-sqlite3": "^7.6.11",
-    "drizzle-kit": "^0.28.0",
+    "drizzle-kit": "^0.31.11",
     "tsx": "^4.19.2",
     "typescript": "^5.6.3",
     "vitest": "^2.1.4"

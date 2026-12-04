@@ -1,3 +1,4 @@
+import { estimateTokens } from './tokens.js';
 import type { Category, Classification, Message } from './types.js';
 
 /**
@@ -33,13 +34,15 @@ const DOCUMENT_RE =
 const MULTI_STEP_RE = /\b(step 1|first,.*then,|and then also|multiple agents|use agents)\b/i;
 const QUESTION_WORDS_RE = /^(what|who|when|where|how many|how much|which|is|does|do|can)\b/i;
 
-const LONG_CONTEXT_TOKEN_THRESHOLD = 16_000;
-
-function estimateTokens(messages: Message[]): number {
-  const chars = messages.reduce((sum, m) => sum + m.content.length, 0);
-  // ~4 chars/token is the standard rough estimate for English text.
-  return Math.ceil(chars / 4);
-}
+/**
+ * A single request this large (a pasted document, log or source file) needs a
+ * model with a big context window. Deliberately measured on the LATEST USER
+ * MESSAGE only — never on the conversation's lifetime history, which the
+ * context assembler bounds separately. Measuring history here used to turn
+ * every long-running chat into a permanent "long_context" request that local
+ * models could not serve.
+ */
+export const LONG_CONTEXT_TOKEN_THRESHOLD = 16_000;
 
 function countDistinctImperatives(text: string): number {
   const imperatives = text.match(/\b(write|build|research|then|also|and)\b/gi);
@@ -127,13 +130,13 @@ export function classify(messages: Message[]): Classification {
   const latest = (latestUser?.content ?? '').trim();
   const fullText = messages.map((m) => m.content).join('\n');
   const wordCount = latest.split(/\s+/).filter(Boolean).length;
-  const estimatedTokens = estimateTokens(messages);
+  const estimatedTokens = estimateTokens(latest);
 
   if (estimatedTokens > LONG_CONTEXT_TOKEN_THRESHOLD) {
     return {
       category: 'long_context',
       confidence: 0.9,
-      signals: [`conversation is ~${estimatedTokens} tokens, above the ${LONG_CONTEXT_TOKEN_THRESHOLD} long-context threshold`],
+      signals: [`the request itself is ~${estimatedTokens} tokens, above the ${LONG_CONTEXT_TOKEN_THRESHOLD} long-context threshold`],
       estimatedTokens,
     };
   }

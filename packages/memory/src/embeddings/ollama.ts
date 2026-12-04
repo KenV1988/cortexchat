@@ -2,6 +2,8 @@ import type { EmbeddingProvider } from '@cortexchat/core';
 
 const DEFAULT_MODEL = 'nomic-embed-text';
 const DIMENSIONS = 768;
+/** Embedding is a background task; a hung daemon must not hang the job runner or a chat turn. */
+const REQUEST_TIMEOUT_MS = 60_000;
 
 /** Local, free, private embeddings via Ollama's batched `/api/embed` endpoint. */
 export function createOllamaEmbeddingProvider(env: NodeJS.ProcessEnv = process.env): EmbeddingProvider {
@@ -10,6 +12,7 @@ export function createOllamaEmbeddingProvider(env: NodeJS.ProcessEnv = process.e
 
   return {
     id: 'ollama',
+    model,
     dimensions: DIMENSIONS,
     isConfigured: () => true, // best-effort; actual reachability is probed by resolveEmbeddingProvider()
     async embed(texts: string[]): Promise<number[][]> {
@@ -17,6 +20,7 @@ export function createOllamaEmbeddingProvider(env: NodeJS.ProcessEnv = process.e
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ model, input: texts }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
       if (!res.ok) {
         throw new Error(`ollama embeddings request failed: ${res.status} ${res.statusText}`);

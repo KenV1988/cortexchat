@@ -13,5 +13,12 @@ Summary of what it requires:
   relax the test that enforces it.
 - Keep `packages/core` free of dependencies on other workspace packages.
 - Tests must not call live APIs. Secrets stay in `.env` only.
+- Local-first, Windows 11 first, Estonian and English equal, no silent
+  cloud fallback, no placeholder features (see "Permanent product
+  requirements" in `CLAUDE.md`).
+- Build every model prompt through the context assembler; keep slow work
+  (summaries, embeddings) in the job queue, off the reply path.
+- Network access stays off by default; never publish the Ollama port.
+- Follow `DEVELOPMENT-ROADMAP.md` and stay inside the current phase.
 - Make the smallest correct change, do not weaken tests, and report only
   verification that was actually run.

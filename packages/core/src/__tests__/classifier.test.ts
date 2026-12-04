@@ -71,11 +71,23 @@ describe('classify', () => {
     expect(result.category).toBe('complex_reasoning');
   });
 
-  it('classifies as long_context when the conversation is huge, overriding topical signals', () => {
-    const huge = 'a'.repeat(20_000 * 4); // ~20k tokens
+  it('classifies a single huge request as long_context, overriding topical signals', () => {
+    const huge = 'a'.repeat(20_000 * 4); // ~20k tokens in one message
     const result = classify(userMsg(`hello! ${huge}`));
     expect(result.category).toBe('long_context');
     expect(result.estimatedTokens).toBeGreaterThan(16_000);
+  });
+
+  // Regression: lifetime conversation size used to force every message of a
+  // long-running chat into "long_context", which no local model could serve.
+  it.each([16_000, 65_000, 100_000])('classifies by the latest message, not by %i tokens of earlier history', (historyTokens) => {
+    const history: Message[] = [];
+    for (let t = 0; t < historyTokens; t += 500) {
+      history.push({ role: 'user', content: 'q'.repeat(1000) }, { role: 'assistant', content: 'a'.repeat(1000) });
+    }
+    const result = classify([...history, { role: 'user', content: 'hello!' }]);
+    expect(result.category).toBe('greeting');
+    expect(result.estimatedTokens).toBeLessThan(10);
   });
 
   it('never throws and always returns a category for empty input', () => {

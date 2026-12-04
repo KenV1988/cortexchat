@@ -51,16 +51,23 @@ which model handled it and why.
 For a production server instead of dev mode:
 
 ```bash
-pnpm --filter @cortexchat/web exec next build
-pnpm --filter @cortexchat/web exec next start -p 3000
+pnpm --filter @cortexchat/web run build
+pnpm --filter @cortexchat/web start
 ```
+
+Both `pnpm dev` and `start` go through `apps/web/scripts/start.mjs`, which
+reads the `.env` file in the repository root and listens on this computer
+only (`127.0.0.1`).
 
 Or with Docker (bundles an Ollama sidecar automatically):
 
 ```bash
 docker compose up --build
-# then: docker exec -it cortexchat-ollama-1 ollama pull qwen2.5:0.5b
+# then: docker compose exec ollama ollama pull qwen2.5:0.5b
 ```
+
+The web port is published on `127.0.0.1` only and the Ollama port is not
+published at all (see [SECURITY.md](SECURITY.md)).
 
 ## 2. Desktop app (Windows / macOS / Linux)
 
@@ -82,11 +89,17 @@ or use Chrome/Edge for the install experience.
 Your phone needs to reach the server, so both must be on the same Wi-Fi
 network (or connected via a VPN like Tailscale).
 
-1. Start the server so it listens on your network, not just localhost:
+1. Allow the server to be reached from your network. This is off by
+   default and needs a password — add to `.env` and restart:
 
-   ```bash
-   pnpm --filter @cortexchat/web exec next start -p 3000 -H 0.0.0.0
    ```
+   CORTEXCHAT_NETWORK_ACCESS=true
+   CORTEXCHAT_ACCESS_PASSWORD=<a long passphrase, 12+ characters>
+   ```
+
+   The phone will show a sign-in page once. Read
+   [SECURITY.md](SECURITY.md) first: on plain Wi-Fi the connection is not
+   encrypted.
 
 2. Find the server machine's LAN address: `ip addr` (Linux),
    `ipconfig` (Windows), or System Settings → Wi-Fi (macOS). It looks like
@@ -131,5 +144,9 @@ away from home.
 | --- | --- |
 | Reply shows "fetch failed" | The routed model's provider is unreachable — usually Ollama isn't running (`ollama serve`) or the model isn't pulled (`ollama pull <id>`). |
 | "No configured provider has a model capable of…" | The request classified into a category none of your configured models cover (e.g. image/OCR/audio — not wired up yet, see README Known gaps) — or you have neither Ollama nor any API key set up. |
-| Phone can't reach the server | Server not started with `-H 0.0.0.0`, or the OS firewall is blocking port 3000, or phone and server are on different networks. |
+| Phone can't reach the server | Network access is not enabled in `.env` (`CORTEXCHAT_NETWORK_ACCESS` + `CORTEXCHAT_ACCESS_PASSWORD`), or the OS firewall is blocking port 3000, or phone and server are on different networks. |
+| "cortexchat only accepts connections addressed to this computer" | You opened the app by an address other than `localhost` while network access is off. Use `http://localhost:3000`, or enable network access. |
+| A long conversation's note says earlier messages were "sent as shortened excerpts" | Normal for a moment: the summary of older messages is built in the background and is used from the next message on. `/api/health` shows the background job counts. |
+| A reply is marked "Incomplete" | It was stopped, hit the model's length limit, or the model failed mid-reply. The part that arrived is kept; press Retry to generate it again. |
+| Pictures in a reply don't load | Remote images are blocked on purpose so a reply cannot send data to another server. |
 | Semantic memory seems dumb | Without `nomic-embed-text` pulled (or an OpenAI key), memory falls back to keyword matching — Settings → Memory still shows everything stored. |

@@ -101,7 +101,7 @@ per dollar.
 | F5 | Config-driven model registry (YAML) — add/remove/re-tier models with no code | ✅ |
 | F6 | Conversation persistence: history, rename, pin, folders, delete | ✅ |
 | F7 | Long-term memory: semantic (embedding) search with keyword fallback, importance scoring, recency-decay forgetting | ✅ |
-| F8 | Working-memory window with automatic summarization of trimmed context via the cheapest model | ✅ |
+| F8 | Context window that always fits the model, with background hierarchical summarization of older messages | ✅ |
 | F9 | Memory inspection UI: view, add, delete, export everything remembered | ✅ |
 | F10 | Routing transparency badge on every answer (model, tier, category, reasoning) | ✅ |
 | F11 | Dark/light theme, responsive mobile layout, PWA install on 4 platforms | ✅ |

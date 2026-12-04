@@ -66,10 +66,24 @@ export class OpenAICompatibleAdapter implements ProviderAdapter {
         yield { delta: '', done: true };
         return;
       }
-      const parsed = JSON.parse(payload) as {
+      let parsed: {
         choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>;
         usage?: { prompt_tokens?: number; completion_tokens?: number };
+        error?: { message?: string; code?: string | number } | string;
       };
+      try {
+        parsed = JSON.parse(payload) as typeof parsed;
+      } catch {
+        throw new Error(`${this.id} sent a malformed stream chunk`);
+      }
+      // Some OpenAI-compatible backends (OpenRouter in particular) report
+      // failures that happen after the HTTP 200 as an error object inside the
+      // stream. Surface it instead of ending with what looks like an empty or
+      // truncated success.
+      if (parsed.error) {
+        const detail = typeof parsed.error === 'string' ? parsed.error : (parsed.error.message ?? String(parsed.error.code ?? 'unknown error'));
+        throw new Error(`${this.id} stream error: ${detail}`);
+      }
       const choice = parsed.choices?.[0];
       const delta = choice?.delta?.content ?? '';
       const finishReason = choice?.finish_reason;

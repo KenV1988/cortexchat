@@ -77,18 +77,28 @@ escalation; omit them and it runs entirely offline against Ollama.
   OpenRouter today, all behind one `ProviderAdapter` interface. A new
   OpenAI-compatible endpoint (vLLM, llama.cpp server, LM Studio, ...) is a
   ~10 line adapter, not a new subsystem. See [ADR 0001](docs/adr/0001-provider-interface.md).
-- **Real streaming chat** — SSE-based streaming from every provider,
-  rendered incrementally with markdown + syntax highlighting.
+- **Real streaming chat** — streamed from every provider and rendered
+  incrementally with markdown + syntax highlighting. A reply can be
+  stopped or retried; whatever had arrived when a reply was stopped or
+  failed is kept and marked as incomplete.
 - **Persistence** — conversations, messages, and routing metadata in local
   SQLite (via Drizzle ORM); folders, pinning, rename, delete.
-- **Long-term memory** — semantic memory backed by embeddings (Ollama
-  first, OpenAI fallback, graceful keyword-search degradation with
-  neither configured), automatic importance scoring, recency-decayed
-  pruning, and a settings-page inspector for viewing/editing/exporting
-  everything stored. See [ADR 0003](docs/adr/0003-memory-design.md).
-- **Working memory + summarization** — a sliding context window that
-  auto-summarizes what falls out of budget using the cheapest configured
-  model, so long conversations compress instead of silently losing context.
+- **Long-term memory** — keyword and embedding search combined, so a
+  memory is found whether or not it has been embedded yet. Embeddings
+  (Ollama first; OpenAI only if you configured a key) are built in the
+  background and rebuilt if the embedding model changes; with no embedding
+  backend, keyword search still works. Importance scoring, recency-decayed
+  pruning, and a settings-page inspector for viewing, adding and deleting
+  what is stored. See [ADR 0003](docs/adr/0003-memory-design.md).
+- **Conversations of any length** — each prompt is assembled to fit the
+  context window the chosen model actually runs with: the most recent
+  messages word for word, older ones as a running summary. Summaries are
+  built in the background in small steps, so a long conversation never
+  blocks or breaks a reply, and nothing stored is deleted.
+- **Private by default** — the app answers only on this computer unless
+  you turn on password-protected network access, and
+  `CORTEXCHAT_LOCAL_ONLY=true` guarantees nothing is sent to a hosted
+  model. See [docs/SECURITY.md](docs/SECURITY.md).
 - **Config-driven model registry** — `config/models.yaml` is the single
   source of truth for which models exist, what tier and capabilities they
   have, and what they cost. Add, remove, or re-tier a model with a YAML
@@ -126,9 +136,14 @@ honest list of what's next and in what order.
   Routing such a request raises a typed `NoCapableModelError` rather than
   silently mishandling it. Wiring these up is the natural next milestone
   (see Roadmap).
-- **No authentication.** This is a single-user, self-hosted app for now.
-  Don't expose it to the open internet without putting it behind your own
-  auth (a reverse proxy with basic auth, Tailscale, etc).
+- **Single user, one password.** By default the app is reachable only
+  from the computer it runs on. Network access is opt-in and protected by
+  one shared password — there are no accounts and no built-in HTTPS, so
+  don't expose it directly to the open internet; use a private network
+  such as Tailscale. See [docs/SECURITY.md](docs/SECURITY.md).
+- **Not yet verified against a real Ollama in the latest phase.** The
+  current pipeline is covered by automated tests and a run against a
+  stand-in for Ollama; see [DEVELOPMENT-ROADMAP.md](DEVELOPMENT-ROADMAP.md).
 - **API keys live in `.env` only**, never in the database or the browser.
   The settings page shows configuration *status*, not an editable key
   form — that's a deliberate simplicity/security tradeoff for this
@@ -143,6 +158,8 @@ honest list of what's next and in what order.
 - [Tootenõuete dokument (eesti keeles)](docs/PRD.et.md)
 - [Running on web / desktop / Android / iOS](docs/RUNNING.md)
 - [Always-on: 24/7 server + phone access from anywhere](docs/ALWAYS-ON.md)
+- [Security model and network access](docs/SECURITY.md)
+- [Development roadmap](DEVELOPMENT-ROADMAP.md)
 - [Windows one-click installer](installers/windows/README.md) — a
   double-click `.bat` that installs Node, downloads cortexchat, builds it,
   and creates a Desktop shortcut
@@ -160,7 +177,7 @@ apps/web            Next.js chat UI + API routes (the only app so far)
 packages/core        Provider-agnostic types, the classifier, the router
 packages/providers    OpenAI / Anthropic / Ollama / OpenRouter adapters
 packages/db           SQLite schema + migrations (Drizzle ORM)
-packages/memory       Working memory, semantic memory, summarization
+packages/memory       Context assembly, summaries, long-term memory
 config/models.yaml    The model registry — the router's escalation ladder
 ```
 
@@ -174,8 +191,9 @@ interface, not by touching the router or the UI.
 ```bash
 pnpm install
 pnpm build          # build packages/* (required before `next dev` will resolve them)
-pnpm test           # 83 tests across every package, real SQLite + mocked HTTP, no live API calls
+pnpm test           # 208 tests across every package, real SQLite + mocked HTTP, no live API calls
 pnpm typecheck
+pnpm lint
 pnpm --filter @cortexchat/web dev
 ```
 
@@ -186,6 +204,10 @@ pnpm --filter @cortexchat/db run generate
 ```
 
 ## Roadmap
+
+The current plan, with status, acceptance criteria and known defects, is
+in [DEVELOPMENT-ROADMAP.md](DEVELOPMENT-ROADMAP.md). The original outline
+is kept below for context.
 
 Rough order, each phase assumed to land with the same bar (real, tested,
 running — not stubbed):

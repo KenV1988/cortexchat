@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { loadModelRegistry } from '../config.js';
-import type { Category } from '../types.js';
+import { Router } from '../router.js';
+import type { Category, Message } from '../types.js';
 
 const REGISTRY_PATH = new URL('../../../../config/models.yaml', import.meta.url).pathname;
 
@@ -72,5 +73,19 @@ describe('shipped config/models.yaml', () => {
     const tinyLocal = models.filter((m) => m.tier === 'tiny_local');
     expect(tinyLocal.length).toBeGreaterThan(0);
     expect(tinyLocal.every((m) => m.local && m.costPerMTokIn === 0 && m.costPerMTokOut === 0)).toBe(true);
+  });
+
+  // Regression for the "long conversation wall": with only local models
+  // available (no cloud key), a conversation of any length stays routable.
+  it.each([16_000, 65_000, 100_000])('keeps an Ollama-only install routable after %i tokens of history', (tokens) => {
+    const router = new Router(loadModelRegistry(REGISTRY_PATH), { isAvailable: (m) => m.provider === 'ollama' });
+    const history: Message[] = [];
+    for (let t = 0; t < tokens; t += 500) {
+      history.push({ role: 'user', content: 'q'.repeat(1000) }, { role: 'assistant', content: 'a'.repeat(1000) });
+    }
+    for (const prompt of ['hello!', 'what is the capital of Estonia?', 'fix this bug in my function']) {
+      const decision = router.route([...history, { role: 'user', content: prompt }]);
+      expect(decision.model.local).toBe(true);
+    }
   });
 });

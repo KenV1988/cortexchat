@@ -52,7 +52,11 @@ export interface Classification {
   confidence: number;
   /** Human-readable signals that drove the decision, surfaced in the UI for transparency. */
   signals: string[];
-  /** Rough token estimate of the conversation, used for context-window and long-context routing. */
+  /**
+   * Rough token estimate of the latest user message (the part of a request that
+   * cannot be trimmed). Conversation history is bounded separately by the
+   * context assembler and never drives routing.
+   */
   estimatedTokens: number;
 }
 
@@ -74,6 +78,12 @@ export interface ChatOptions {
   temperature?: number;
   maxTokens?: number;
   signal?: AbortSignal;
+  /**
+   * Context window (in tokens) the runtime should allocate for this call.
+   * Only meaningful for runtimes that size the window per request (Ollama's
+   * `num_ctx`); hosted APIs ignore it.
+   */
+  contextWindow?: number;
 }
 
 export interface StreamChunk {
@@ -113,6 +123,8 @@ export interface ProviderAdapter {
 /** Pluggable embedding backend for semantic memory and RAG. */
 export interface EmbeddingProvider {
   readonly id: string;
+  /** Embedding model name. Vectors from different models are not comparable, so this is stored with every vector. */
+  readonly model: string;
   readonly dimensions: number;
   isConfigured(): boolean;
   embed(texts: string[]): Promise<number[][]>;
@@ -142,6 +154,8 @@ export interface MemoryItem {
   content: string;
   /** Embedding vector, absent when no EmbeddingProvider is configured (degraded mode). */
   embedding?: number[];
+  /** `provider:model` that produced `embedding`. Absent on vectors written before this was tracked. */
+  embeddingModel?: string;
   createdAt: number;
   lastAccessedAt: number;
   /** Automatic importance score in [0,1], used for pruning low-value memories. */
@@ -156,12 +170,30 @@ export interface MemoryItem {
  * for a single user's memory store up to tens of thousands of items — no
  * external vector DB required to run locally.
  */
+export interface MemoryQuery {
+  /** The text being searched for (normally the latest user message). */
+  text: string;
+  /** Embedding of `text`, when an embedding provider is available. */
+  embedding?: number[];
+  /** `provider:model` that produced `embedding`; only vectors from the same model are compared against it. */
+  embeddingModel?: string;
+  limit: number;
+}
+
 export interface MemoryStore {
   upsert(item: MemoryItem): Promise<void>;
+  /**
+   * Hybrid retrieval: semantic search over items that have a comparable
+   * vector, combined with keyword search over every item. Items without an
+   * embedding (not indexed yet, or indexing failed) therefore stay
+   * discoverable, and retrieval still works with no embedding provider at all.
+   */
+  retrieve(query: MemoryQuery): Promise<MemoryItem[]>;
   /** Semantic search by a precomputed query embedding. Returns items sorted by similarity. */
   search(queryEmbedding: number[], limit: number): Promise<MemoryItem[]>;
-  /** Keyword fallback search used when no EmbeddingProvider is configured. */
+  /** Keyword search; works with no EmbeddingProvider configured. */
   searchByKeyword(query: string, limit: number): Promise<MemoryItem[]>;
+  get(id: string): Promise<MemoryItem | undefined>;
   all(): Promise<MemoryItem[]>;
   remove(id: string): Promise<void>;
   /** Deletes items scoring below the retention threshold; returns count removed. */

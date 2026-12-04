@@ -1,19 +1,48 @@
 # cortexchat — repository instructions
 
-Local-first AI chat app that routes each message to the cheapest capable
-model. Read `README.md` and `docs/ARCHITECTURE.md` before non-trivial work;
-the ADRs in `docs/adr/` explain the provider interface, routing strategy and
-memory design.
+Local-first personal AI assistant that routes each message to the cheapest
+capable model. Read `README.md`, `docs/ARCHITECTURE.md` and
+`DEVELOPMENT-ROADMAP.md` before non-trivial work; the ADRs in `docs/adr/`
+explain the provider interface, routing strategy and memory design, and
+`docs/SECURITY.md` is the threat model.
+
+## Permanent product requirements
+
+These hold for every change, in every phase. A change that breaks one is
+wrong even if its tests pass.
+
+- **Local-first.** Conversations, memories and documents stay on the user's
+  machine by default. Core features must work with no internet access once
+  the app and a local model are installed.
+- **Windows 11 is the primary operating system.** Linux and macOS must keep
+  working, but Windows behaviour decides.
+- **No mandatory paid API, subscription or cloud service.**
+- **Never fall back to a cloud provider silently.** A hosted model is used
+  only when the user configured its key, the reply is visibly marked as
+  cloud, and `CORTEXCHAT_LOCAL_ONLY` turns hosted models off entirely.
+  Background work (summaries, embeddings) never sends a locally answered
+  conversation to a hosted model.
+- **Estonian and English are equal.** Stopword lists, prompts, UI text and
+  tests cover both wherever technically possible.
+- **Adapt to the hardware.** Nothing assumes a GPU or a fixed amount of RAM
+  (see `localContextCap` in `apps/web/lib/server/providers.ts`).
+- **Preserve user data and working behaviour.** Migrations are additive;
+  nothing deletes or rewrites stored messages or memories.
+- **No placeholders or simulated capabilities.** A feature either works and
+  is verified, or it is listed as not done.
+- **No destructive action without explicit permission.**
+- **Report only what was verified.** Say what was run and what was not.
+- Prefer established, maintained dependencies over custom implementations.
 
 ## Layout
 
 ```
 apps/web             Next.js chat UI + API routes
 apps/desktop         Electron shell; NOT in the pnpm workspace, built only in CI
-packages/core        Types, classifier, router (no dependency on other packages)
+packages/core        Types, classifier, router, token estimates, context budget (no dependency on other packages)
 packages/providers   OpenAI / Anthropic / Ollama / OpenRouter adapters
-packages/db          SQLite schema + migrations (Drizzle ORM)
-packages/memory      Working memory, semantic memory, summarization
+packages/db          SQLite schema + migrations (Drizzle ORM), durable job queue
+packages/memory      Context assembler, recent-message window, hierarchical summarizer, memory store, embedding indexer
 config/models.yaml   Model registry — the router's escalation ladder
 installers/windows   One-click .bat installer and start/stop/autostart scripts
 ```
@@ -38,8 +67,17 @@ After changing `packages/db/src/schema.ts`, generate a migration:
 pnpm --filter @cortexchat/db run generate
 ```
 
-CI (`.github/workflows/ci.yml`) runs: package build, typecheck, test, web
-build, then a Docker image build. Match that before calling work done.
+CI (`.github/workflows/ci.yml`) runs: package build, lint, typecheck, test,
+web build, then a Docker image build. Match that before calling work done.
+
+ESLint uses the flat config in `eslint.config.mjs` at the repo root (ESLint
+9); there is no `.eslintrc`. `pnpm audit --prod` must report no known
+vulnerabilities.
+
+The web server is started through `apps/web/scripts/start.mjs` (`pnpm dev`,
+`pnpm start`, the Windows `.bat`, the Docker image), never by calling
+`next start` directly: the script loads the root `.env` and binds to
+127.0.0.1 unless network access was enabled with a password.
 
 ## Rules specific to this repo
 
@@ -52,7 +90,37 @@ build, then a Docker image build. Match that before calling work done.
   stores and embedders implement interfaces defined in `core`; `apps/web`
   (`lib/server/*.ts`) is the only place that wires implementations together.
 - **Routing stays deterministic.** The classifier and router are pure and
-  synchronous, with no model call and no network I/O.
+  synchronous, with no model call and no network I/O. The classifier looks
+  at the latest user message only — never at the size of the stored
+  conversation.
+- **Every prompt goes through the context assembler.** `assembleContext`
+  (`packages/memory`) with `planContextBudget` (`packages/core`) is the only
+  place a model prompt is built. It must fit the window the model actually
+  runs with (system text, summary, memories, documents, tool definitions,
+  recent messages and the reply reserve all counted). Recent messages are
+  one unbroken run ending at the latest message; anything left out is
+  summarized, excerpted or explicitly marked — never silently dropped.
+- **Local models are called with an explicit context window.** The Ollama
+  adapter uses the native `/api/chat` endpoint and sends `num_ctx`;
+  without it Ollama truncates the prompt silently.
+- **Nothing slow runs on the reply path.** Summarization and embedding are
+  jobs in the durable SQLite queue (`packages/db/src/jobQueue.ts`, wired in
+  `apps/web/lib/server/jobs.ts`); they are retried with backoff and resumed
+  after a restart. A failed job must never lose or hide stored data.
+- **A reply that was cut short is saved, not discarded,** with
+  `messages.status` set to `partial` or `error`.
+- **Memory retrieval is hybrid.** A memory without a vector (new, failed,
+  or embedded by a different model) must still be found by keyword.
+  Vectors are tagged with `provider:model`; never compare across models.
+- **Every API route validates its input** with a zod schema through
+  `readJson` and is wrapped in `route()` (`apps/web/lib/server/http.ts`),
+  so errors are sanitized in production. Request admission (Host, Origin,
+  content type, size, session) lives in `apps/web/lib/security/policy.ts`
+  and is applied by `apps/web/middleware.ts`; keep the policy pure and
+  unit-tested.
+- **The pipeline is testable without Next or a model.** `runChatTurn`
+  (`apps/web/lib/server/chatTurn.ts`) takes its dependencies as arguments;
+  `chatOrchestrator.ts` only wires singletons into it.
 - **Models are added in `config/models.yaml`,** not in code.
 - **Tests never call live APIs.** Mock HTTP as the existing tests do.
 - **Secrets live in `.env` only** (git-ignored). Never store API keys in the
@@ -62,7 +130,15 @@ build, then a Docker image build. Match that before calling work done.
   purpose to keep Electron out of normal installs.
 - Windows is a supported target (`installers/windows`, the desktop build).
   Check that script or path changes still work there.
-- The app has no authentication by design in this milestone; don't describe
-  it as safe to expose to the internet.
+- **Network access is off by default.** The app answers only on
+  localhost. Reaching it from another device requires
+  `CORTEXCHAT_NETWORK_ACCESS=true` plus `CORTEXCHAT_ACCESS_PASSWORD` (12+
+  characters). It is a single-user app with one shared password and no TLS
+  of its own; don't describe it as safe to expose directly to the
+  internet. Never publish the Ollama port.
+- **Every confirmed defect gets a regression test** that fails without the
+  fix. Never weaken or delete a test to make it pass.
+- **Stay inside the current roadmap phase** (`DEVELOPMENT-ROADMAP.md`) and
+  update that file's status section when a phase's work lands.
 - Keep `README.md` and `docs/` in sync when behaviour or commands change.
   `docs/PRD.et.md` is the Estonian version of `docs/PRD.md`.

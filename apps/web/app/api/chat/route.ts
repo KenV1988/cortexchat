@@ -1,40 +1,34 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { conversations, messages } from '@cortexchat/db';
-import type { Message } from '@cortexchat/core';
+import { z } from 'zod';
+import { conversations, listConversationMessages, messages } from '@cortexchat/db';
 import { getDb } from '../../../lib/server/db';
 import { streamAssistantReply, type ChatStreamEvent } from '../../../lib/server/chatOrchestrator';
+import { PublicError, publicErrorMessage, readJson, route } from '../../../lib/server/http';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
-interface ChatRequestBody {
-  conversationId?: string;
-  message: string;
-}
+const MAX_MESSAGE_CHARS = 400_000;
+
+const bodySchema = z
+  .object({
+    conversationId: z.string().min(1).max(100).optional(),
+    message: z.string().max(MAX_MESSAGE_CHARS).optional(),
+    /** Generate a new reply to the last user message (replacing an interrupted or unwanted reply). */
+    regenerate: z.boolean().optional(),
+  })
+  .strict()
+  .refine((b) => (b.regenerate ? Boolean(b.conversationId) && b.message === undefined : Boolean(b.message?.trim())), {
+    message: 'send either a non-empty "message", or "regenerate": true with a "conversationId"',
+  });
 
 function encodeEvent(event: ChatStreamEvent): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(event) + '\n');
 }
 
-export async function POST(req: Request): Promise<Response> {
-  try {
-    return await handleChat(req);
-  } catch (err) {
-    // Surface the real failure to the UI instead of an opaque 500 — this is
-    // a self-hosted, single-user app, so exposing the error detail (and
-    // logging it server-side too) is the right tradeoff for debuggability.
-    console.error('chat request failed:', err);
-    const detail = err instanceof Error ? `${err.message}\n${err.stack ?? ''}` : String(err);
-    return Response.json({ error: detail }, { status: 500 });
-  }
-}
-
-async function handleChat(req: Request): Promise<Response> {
-  const body = (await req.json()) as ChatRequestBody;
-  if (!body.message || typeof body.message !== 'string') {
-    return Response.json({ error: 'message is required' }, { status: 400 });
-  }
-
+export const POST = route('api/chat', async (req: Request): Promise<Response> => {
+  const body = await readJson(req, bodySchema);
   const db = getDb();
   const now = Date.now();
   let conversationId = body.conversationId;
@@ -43,51 +37,82 @@ async function handleChat(req: Request): Promise<Response> {
     conversationId = randomUUID();
     await db.insert(conversations).values({
       id: conversationId,
-      title: body.message.slice(0, 60),
+      title: (body.message ?? '').trim().slice(0, 60) || 'New chat',
       createdAt: now,
       updatedAt: now,
     });
   } else {
     const existing = await db.select().from(conversations).where(eq(conversations.id, conversationId));
-    if (existing.length === 0) {
-      return Response.json({ error: 'conversation not found' }, { status: 404 });
-    }
+    if (existing.length === 0) throw new PublicError('conversation not found', 404);
   }
 
-  const userMessageId = randomUUID();
-  await db.insert(messages).values({
-    id: userMessageId,
-    conversationId,
-    role: 'user',
-    content: body.message,
-    createdAt: now,
-  });
+  if (body.regenerate) {
+    // Retry: drop the reply being replaced (the person asked for a new one)
+    // and answer the same user message again.
+    const rows = listConversationMessages(db, conversationId);
+    const last = rows[rows.length - 1];
+    if (last?.role === 'assistant') {
+      await db.delete(messages).where(eq(messages.id, last.id));
+    } else if (last?.role !== 'user') {
+      throw new PublicError('There is no message to retry.', 409);
+    }
+  } else {
+    await db.insert(messages).values({
+      id: randomUUID(),
+      conversationId,
+      role: 'user',
+      content: body.message!,
+      createdAt: now,
+    });
+  }
 
-  const priorRows = await db.select().from(messages).where(eq(messages.conversationId, conversationId));
-  const history: Message[] = priorRows
-    .sort((a, b) => a.createdAt - b.createdAt)
-    .map((r) => ({ role: r.role as Message['role'], content: r.content }));
+  // Cancellation: the browser aborting the request (Stop button, closed
+  // tab) and the response stream being cancelled both stop the model call.
+  const abort = new AbortController();
+  const stop = () => abort.abort();
+  if (req.signal.aborted) stop();
+  req.signal.addEventListener('abort', stop, { once: true });
 
   const finalConversationId = conversationId;
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      try {
-        for await (const event of streamAssistantReply(finalConversationId, history)) {
+      let open = true;
+      const send = (event: ChatStreamEvent) => {
+        if (!open) return;
+        try {
           controller.enqueue(encodeEvent(event));
+        } catch {
+          open = false; // client went away; keep draining so the partial reply is still saved
+        }
+      };
+      try {
+        for await (const event of streamAssistantReply(finalConversationId, abort.signal)) {
+          send(event);
         }
       } catch (err) {
-        controller.enqueue(encodeEvent({ type: 'error', message: err instanceof Error ? err.message : 'unknown error' }));
+        send({ type: 'error', message: publicErrorMessage(err, 'api/chat stream') });
       } finally {
-        controller.close();
+        req.signal.removeEventListener('abort', stop);
+        if (open) {
+          try {
+            controller.close();
+          } catch {
+            // already closed by cancellation
+          }
+        }
       }
+    },
+    cancel() {
+      stop();
     },
   });
 
   return new Response(stream, {
     headers: {
       'Content-Type': 'application/x-ndjson; charset=utf-8',
-      'Cache-Control': 'no-cache',
+      'Cache-Control': 'no-store',
+      'X-Accel-Buffering': 'no',
       'X-Conversation-Id': conversationId,
     },
   });
-}
+});

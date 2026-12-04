@@ -1,8 +1,11 @@
 import { getModels, getOllamaStatus, getProviders, isAvailableWith } from '../../../lib/server/providers';
 
-export const runtime = 'nodejs';
+import { route } from '../../../lib/server/http';
 
-export async function GET(req: Request): Promise<Response> {
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export const GET = route('api/providers', async (req: Request): Promise<Response> => {
   const url = new URL(req.url);
   const discover = url.searchParams.get('discover') === 'true';
 
@@ -30,4 +33,4 @@ export async function GET(req: Request): Promise<Response> {
   }));
 
   return Response.json({ providers: providerStatus, models: modelStatus });
-}
+});

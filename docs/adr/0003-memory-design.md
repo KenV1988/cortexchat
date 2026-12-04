@@ -71,3 +71,28 @@ loop.
 - The 90-day half-life and score weights (`packages/memory/src/scoring.ts`)
   are guesses, not tuned against real usage data; they're isolated in one
   file specifically so they're easy to revisit.
+
+## Addendum (2026-12, Phase 1 repair)
+
+Three parts of the original design did not hold up and were replaced; the
+layering above is unchanged.
+
+- **Retrieval is hybrid, not either/or.** Using vector search whenever an
+  embedding backend existed made every memory without a vector (anything
+  added by hand, anything whose embedding failed) unfindable. `retrieve()`
+  now ranks by keyword and by vector and fuses the rankings (reciprocal
+  rank fusion). Missing vectors are built by a background job; each vector
+  records the model that produced it, and a model change triggers a
+  batch-by-batch reindex.
+- **Summaries are their own table, built incrementally.** Summarizing
+  "whatever was trimmed" in one request overflowed the summarizing model on
+  long conversations. `ConversationSummarizer` works in bounded chunks with
+  a checkpoint per chunk and hierarchical roll-ups
+  (`conversation_summaries`), in the durable job queue. The latest summary
+  is still mirrored into a `summary`-kind memory item so it stays visible
+  in Settings.
+- **The context window is assembled from a budget.** `buildWorkingMemory`'s
+  "half the context window" rule is replaced by `planContextBudget` +
+  `assembleContext`, which account for every part of the prompt and never
+  leave a gap in the recent messages.
+

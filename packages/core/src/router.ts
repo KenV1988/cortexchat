@@ -41,13 +41,26 @@ export interface RouterOptions {
   isAvailable: (model: ModelInfo) => boolean;
 }
 
+export interface RouteOptions {
+  /**
+   * Smallest context window (in tokens) that can hold the parts of this
+   * request that cannot be trimmed: system instructions, the latest user
+   * message and the reply reserve. Models that fit are preferred; if none
+   * fits, the router still picks one and says so, and the context assembler
+   * condenses the input — a request is never refused for being long.
+   */
+  minContextWindow?: number;
+}
+
+const byCost = (a: ModelInfo, b: ModelInfo) => a.costPerMTokIn + a.costPerMTokOut - (b.costPerMTokIn + b.costPerMTokOut);
+
 export class Router {
   constructor(
     private readonly models: ModelInfo[],
     private readonly options: RouterOptions,
   ) {}
 
-  route(messages: Message[]): RoutingDecision {
+  route(messages: Message[], routeOptions: RouteOptions = {}): RoutingDecision {
     const classification = classify(messages);
     const reasoning: string[] = [
       `classified as "${classification.category}" (confidence ${classification.confidence.toFixed(2)}): ${classification.signals.join('; ')}`,
@@ -68,51 +81,78 @@ export class Router {
       }
     }
 
-    // Long-context and document-analysis requests additionally need a model
-    // whose context window actually fits the conversation.
-    const minContextWindow =
-      classification.category === 'long_context' || classification.category === 'document_analysis'
-        ? classification.estimatedTokens
-        : 0;
+    // What the request itself needs to fit. Lifetime conversation history is
+    // NOT part of this: it is summarized and trimmed to whatever window the
+    // chosen model has, so it can never make a request unroutable.
+    const minContextWindow = Math.max(routeOptions.minContextWindow ?? 0, 0);
 
-    const capable = this.models.filter(
-      (m) => m.capabilities.includes(classification.category) && m.contextWindow >= minContextWindow,
-    );
-
-    if (capable.length === 0) {
+    const declaring = this.models.filter((m) => m.capabilities.includes(classification.category));
+    if (declaring.length === 0) {
       throw new NoCapableModelError(classification.category);
     }
 
-    // Walk tiers upward from requiredTier until we find a *configured* model.
-    let chosen: ModelInfo | undefined;
-    for (let i = tierIndex(requiredTier); i < TIER_ORDER.length; i++) {
-      const tier = TIER_ORDER[i];
-      const atThisTier = capable
-        .filter((m) => m.tier === tier && this.options.isAvailable(m))
-        .sort((a, b) => a.costPerMTokIn + a.costPerMTokOut - (b.costPerMTokIn + b.costPerMTokOut));
-      if (atThisTier.length > 0) {
-        chosen = atThisTier[0];
-        if (tier !== requiredTier) {
-          reasoning.push(
-            `no configured model available at required tier "${requiredTier}", escalated further to "${tier}"`,
-          );
-          escalated = true;
-        }
-        break;
-      }
+    let pool = declaring.filter((m) => this.options.isAvailable(m));
+
+    // "long_context" describes the size of the input, not a skill. When no
+    // model tagged for it is usable (typically: cloud models not configured),
+    // any usable model can still answer — the one with the largest window
+    // loses the least — instead of failing a request that is merely long.
+    let sizeFallback = false;
+    if (pool.length === 0 && classification.category === 'long_context') {
+      pool = this.models.filter((m) => this.options.isAvailable(m));
+      sizeFallback = pool.length > 0;
     }
 
-    // Last resort: any configured capable model at all, even below the
-    // required tier, is better than failing the request outright.
-    if (!chosen) {
-      const anyConfigured = capable
-        .filter((m) => this.options.isAvailable(m))
-        .sort((a, b) => tierIndex(a.tier) - tierIndex(b.tier));
-      chosen = anyConfigured[0];
-      if (chosen) {
+    if (pool.length === 0) {
+      throw new NoCapableModelError(classification.category);
+    }
+
+    const fitting = pool.filter((m) => m.contextWindow >= minContextWindow);
+    const candidates = fitting.length > 0 ? fitting : pool;
+    if (fitting.length === 0 && minContextWindow > 0) {
+      reasoning.push(
+        `no available model has a context window of ~${minContextWindow} tokens; the input will be condensed to fit the model chosen`,
+      );
+    }
+
+    let chosen: ModelInfo | undefined;
+
+    if (sizeFallback || fitting.length === 0) {
+      // Size is the binding constraint: take the largest window, breaking ties toward the stronger tier.
+      chosen = [...candidates].sort(
+        (a, b) => b.contextWindow - a.contextWindow || tierIndex(b.tier) - tierIndex(a.tier) || byCost(a, b),
+      )[0];
+      if (chosen && sizeFallback) {
         reasoning.push(
-          `no configured model met the required tier; falling back to the best available configured model ("${chosen.tier}")`,
+          `no available model is tagged for "long_context"; using the available model with the largest context window`,
         );
+      }
+    } else {
+      // Walk tiers upward from requiredTier until we find an available model.
+      for (let i = tierIndex(requiredTier); i < TIER_ORDER.length; i++) {
+        const tier = TIER_ORDER[i];
+        const atThisTier = candidates.filter((m) => m.tier === tier).sort(byCost);
+        if (atThisTier.length > 0) {
+          chosen = atThisTier[0];
+          if (tier !== requiredTier) {
+            reasoning.push(
+              `no configured model available at required tier "${requiredTier}", escalated further to "${tier}"`,
+            );
+            escalated = true;
+          }
+          break;
+        }
+      }
+
+      // Last resort: an available capable model below the required tier is
+      // better than failing the request outright.
+      if (!chosen) {
+        chosen = [...candidates].sort((a, b) => tierIndex(b.tier) - tierIndex(a.tier) || byCost(a, b))[0];
+        if (chosen) {
+          reasoning.push(
+            `no configured model met the required tier; falling back to the best available configured model ("${chosen.tier}")`,
+          );
+        }
       }
     }
 

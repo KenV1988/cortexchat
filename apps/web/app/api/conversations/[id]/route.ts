@@ -1,36 +1,46 @@
 import { eq } from 'drizzle-orm';
-import { conversations, messages } from '@cortexchat/db';
+import { z } from 'zod';
+import { conversations, folders, listConversationMessages } from '@cortexchat/db';
 import { getDb } from '../../../../lib/server/db';
+import { PublicError, readJson, route } from '../../../../lib/server/http';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
 interface RouteContext {
   params: Promise<{ id: string }>;
 }
 
-export async function GET(_req: Request, context: RouteContext): Promise<Response> {
+export const GET = route('api/conversations/[id]', async (_req: Request, context: RouteContext): Promise<Response> => {
   const { id } = await context.params;
   const db = getDb();
 
   const [conversation] = await db.select().from(conversations).where(eq(conversations.id, id));
-  if (!conversation) return Response.json({ error: 'not found' }, { status: 404 });
+  if (!conversation) throw new PublicError('not found', 404);
 
-  const rows = await db.select().from(messages).where(eq(messages.conversationId, id));
-  const sorted = rows.sort((a, b) => a.createdAt - b.createdAt);
+  return Response.json({ conversation, messages: listConversationMessages(db, id) });
+});
 
-  return Response.json({ conversation, messages: sorted });
-}
+const patchSchema = z
+  .object({
+    title: z.string().trim().min(1).max(200).optional(),
+    pinned: z.boolean().optional(),
+    folderId: z.string().min(1).max(100).nullable().optional(),
+  })
+  .strict();
 
-interface PatchBody {
-  title?: string;
-  pinned?: boolean;
-  folderId?: string | null;
-}
-
-export async function PATCH(req: Request, context: RouteContext): Promise<Response> {
+export const PATCH = route('api/conversations/[id]', async (req: Request, context: RouteContext): Promise<Response> => {
   const { id } = await context.params;
-  const body = (await req.json()) as PatchBody;
+  const body = await readJson(req, patchSchema, 16 * 1024);
   const db = getDb();
+
+  const [conversation] = await db.select().from(conversations).where(eq(conversations.id, id));
+  if (!conversation) throw new PublicError('not found', 404);
+
+  if (body.folderId) {
+    const [folder] = await db.select().from(folders).where(eq(folders.id, body.folderId));
+    if (!folder) throw new PublicError('folder not found', 404);
+  }
 
   const update: Partial<typeof conversations.$inferInsert> = { updatedAt: Date.now() };
   if (body.title !== undefined) update.title = body.title;
@@ -39,11 +49,11 @@ export async function PATCH(req: Request, context: RouteContext): Promise<Respon
 
   await db.update(conversations).set(update).where(eq(conversations.id, id));
   return Response.json({ ok: true });
-}
+});
 
-export async function DELETE(_req: Request, context: RouteContext): Promise<Response> {
+export const DELETE = route('api/conversations/[id]', async (_req: Request, context: RouteContext): Promise<Response> => {
   const { id } = await context.params;
   const db = getDb();
   await db.delete(conversations).where(eq(conversations.id, id));
   return Response.json({ ok: true });
-}
+});

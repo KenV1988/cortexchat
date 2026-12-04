@@ -5,14 +5,14 @@
   "type": "module",
   "scripts": {
     "predev": "pnpm --filter @cortexchat/core --filter @cortexchat/providers --filter @cortexchat/db --filter @cortexchat/memory run build",
-    "dev": "next dev",
+    "dev": "node scripts/start.mjs dev",
     "prebuild": "pnpm --filter @cortexchat/core --filter @cortexchat/providers --filter @cortexchat/db --filter @cortexchat/memory run build",
     "build": "next build",
-    "start": "next start",
+    "start": "node scripts/start.mjs",
     "clean": "rm -rf .next",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "lint": "next lint"
+    "lint": "eslint ."
   },
   "dependencies": {
     "@cortexchat/core": "workspace:*",
@@ -20,21 +20,22 @@
     "@cortexchat/memory": "workspace:*",
     "@cortexchat/providers": "workspace:*",
     "better-sqlite3": "^11.5.0",
-    "drizzle-orm": "^0.36.1",
+    "drizzle-orm": "^0.45.2",
     "highlight.js": "^11.10.0",
-    "next": "^15.0.3",
+    "next": "^15.5.29",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "react-markdown": "^9.0.1",
     "rehype-highlight": "^7.0.1",
     "remark-gfm": "^4.0.0",
-    "server-only": "^0.0.1"
+    "server-only": "^0.0.1",
+    "zod": "^4.6.6"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.0.0",
     "@types/react": "^19.0.1",
     "@types/react-dom": "^19.0.2",
-    "sharp": "^0.35.3",
+    "sharp": "^0.35.6",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.6.3",
     "vitest": "^2.1.4"

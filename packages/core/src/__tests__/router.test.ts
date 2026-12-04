@@ -99,4 +99,61 @@ describe('Router', () => {
     const decision = router.route(userMsg('mmk'));
     expect(decision.escalated).toBe(true);
   });
+
+  // ---- Regression: long conversations (previously unroutable past ~16k tokens) ----
+
+  function longHistory(tokens: number): Message[] {
+    const history: Message[] = [];
+    for (let t = 0; t < tokens; t += 500) {
+      history.push({ role: 'user', content: 'q'.repeat(1000) }, { role: 'assistant', content: 'a'.repeat(1000) });
+    }
+    return history;
+  }
+
+  it.each([16_000, 65_000, 100_000])('routes a greeting after %i tokens of history to the tiny local model', (tokens) => {
+    const router = new Router(MODELS, { isAvailable: (m) => m.local });
+    const decision = router.route([...longHistory(tokens), { role: 'user', content: 'hello!' }]);
+    expect(decision.category).toBe('greeting');
+    expect(decision.model.id).toBe('tiny-local');
+  });
+
+  it('answers a single over-long request locally when no long-context model is available, and says so', () => {
+    const router = new Router(MODELS, { isAvailable: (m) => m.local });
+    const decision = router.route(userMsg('x'.repeat(80_000)));
+    expect(decision.category).toBe('long_context');
+    expect(decision.model.local).toBe(true);
+    expect(decision.reasoning.join(' ')).toMatch(/largest context window/);
+  });
+
+  it('still prefers a model tagged for long_context when one is available', () => {
+    const router = new Router(MODELS, { isAvailable: () => true });
+    expect(router.route(userMsg('x'.repeat(80_000))).model.id).toBe('open-cloud-cheap');
+  });
+
+  it('prefers a model whose window fits the request over a cheaper one that does not', () => {
+    const models: ModelInfo[] = [
+      { ...MODELS[1]!, id: 'small-window', contextWindow: 4096 },
+      { ...MODELS[1]!, id: 'big-window', contextWindow: 32768, costPerMTokIn: 1, costPerMTokOut: 1 },
+    ];
+    const router = new Router(models, { isAvailable: () => true });
+    expect(router.route(userMsg('fix this bug in my function'), { minContextWindow: 10_000 }).model.id).toBe('big-window');
+    expect(router.route(userMsg('fix this bug in my function'), { minContextWindow: 2_000 }).model.id).toBe('small-window');
+  });
+
+  it('never refuses a request for being too long: with no fitting model it picks the largest window and explains', () => {
+    const router = new Router(MODELS, { isAvailable: (m) => m.local });
+    const decision = router.route(userMsg('fix this bug in my function'), { minContextWindow: 500_000 });
+    expect(decision.model.id).toBe('medium-local');
+    expect(decision.reasoning.join(' ')).toMatch(/will be condensed/);
+  });
+
+  it('falls back to the strongest available model below the required tier, not the weakest', () => {
+    // complex_reasoning needs open_cloud; only the two local tiers are available here.
+    const models = MODELS.map((m) => (m.local ? { ...m, capabilities: [...m.capabilities, 'complex_reasoning' as const] } : m));
+    const router = new Router(models, { isAvailable: (m) => m.local });
+    const long = 'Explain in depth '.repeat(20) + 'why democracies sometimes elect authoritarian leaders and what structural factors contribute to it';
+    const decision = router.route(userMsg(long));
+    expect(decision.category).toBe('complex_reasoning');
+    expect(decision.model.id).toBe('medium-local');
+  });
 });

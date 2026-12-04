@@ -33,6 +33,10 @@ ENV DATABASE_PATH=/app/data/cortexchat.sqlite
 ENV DB_MIGRATIONS_DIR=/app/packages/db/drizzle
 ENV MODEL_REGISTRY_PATH=/app/config/models.yaml
 ENV PORT=3000
+# Inside a container the server has to listen on the container's interface;
+# which host interface the port is published on (loopback by default) is
+# decided by docker-compose.yml / `docker run -p`. Request checks still apply.
+ENV CORTEXCHAT_BIND_HOST=0.0.0.0
 
 RUN groupadd --system cortexchat && useradd --system --gid cortexchat --create-home cortexchat
 COPY --from=builder /app /app
@@ -43,4 +47,4 @@ WORKDIR /app/apps/web
 EXPOSE 3000
 VOLUME ["/app/data"]
 
-CMD ["pnpm", "start", "--", "-p", "3000"]
+CMD ["node", "scripts/start.mjs"]

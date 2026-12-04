@@ -1,8 +1,13 @@
 services:
   web:
     build: .
+    # Published on this computer's loopback interface only: other devices on
+    # your network cannot connect. To allow them, set CORTEXCHAT_PUBLISH_ADDR=0.0.0.0
+    # together with CORTEXCHAT_NETWORK_ACCESS=true and a CORTEXCHAT_ACCESS_PASSWORD
+    # in .env (see docs/SECURITY.md) — the app refuses to start network mode
+    # without a password.
     ports:
-      - '3000:3000'
+      - '${CORTEXCHAT_PUBLISH_ADDR:-127.0.0.1}:3000:3000'
     environment:
       - DATABASE_PATH=/app/data/cortexchat.sqlite
       - OLLAMA_BASE_URL=http://ollama:11434
@@ -10,7 +15,12 @@ services:
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
       - EMBEDDING_PROVIDER=${EMBEDDING_PROVIDER:-auto}
-      - SESSION_SECRET=${SESSION_SECRET:-change-me-to-a-random-string}
+      - CORTEXCHAT_LOCAL_ONLY=${CORTEXCHAT_LOCAL_ONLY:-}
+      - CORTEXCHAT_NETWORK_ACCESS=${CORTEXCHAT_NETWORK_ACCESS:-}
+      - CORTEXCHAT_ACCESS_PASSWORD=${CORTEXCHAT_ACCESS_PASSWORD:-}
+      - CORTEXCHAT_ALLOWED_HOSTS=${CORTEXCHAT_ALLOWED_HOSTS:-}
+      - SESSION_SECRET=${SESSION_SECRET:-}
+      - OLLAMA_NUM_CTX=${OLLAMA_NUM_CTX:-}
     volumes:
       - cortexchat-data:/app/data
     depends_on:
@@ -21,10 +31,13 @@ services:
   # OLLAMA_BASE_URL elsewhere, or leave it unreachable) if you'd rather run
   # Ollama on the host or skip local inference entirely. cortexchat degrades
   # gracefully to cloud-only routing when Ollama isn't reachable.
+  #
+  # No port is published: the web service reaches Ollama over the internal
+  # compose network, and Ollama's API has no authentication, so exposing it
+  # would let anything that can reach this machine use (or delete) your
+  # models. To pull a model: docker compose exec ollama ollama pull llama3.2:3b
   ollama:
     image: ollama/ollama:latest
-    ports:
-      - '11434:11434'
     volumes:
       - ollama-data:/root/.ollama
     restart: unless-stopped

@@ -26,6 +26,11 @@ export function MessageBubble({ message, reasoning }: Props) {
             {message.content || (isUser ? '' : '…')}
           </ReactMarkdown>
         </div>
+        {!isUser && message.status && !message.pending && (
+          <p className="mt-1 px-1 text-xs text-[var(--text-muted)]">
+            {message.status === 'error' ? 'Interrupted by an error — this reply is incomplete.' : 'Incomplete reply.'}
+          </p>
+        )}
         {!isUser && message.model && (
           <RoutingBadge
             model={message.model}

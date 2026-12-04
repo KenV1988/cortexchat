@@ -6,6 +6,7 @@ const DIMENSIONS = 1536;
 export function createOpenAIEmbeddingProvider(env: NodeJS.ProcessEnv = process.env): EmbeddingProvider {
   return {
     id: 'openai',
+    model: MODEL,
     dimensions: DIMENSIONS,
     isConfigured: () => Boolean(env.OPENAI_API_KEY),
     async embed(texts: string[]): Promise<number[][]> {
@@ -16,6 +17,7 @@ export function createOpenAIEmbeddingProvider(env: NodeJS.ProcessEnv = process.e
         method: 'POST',
         headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
         body: JSON.stringify({ model: MODEL, input: texts }),
+        signal: AbortSignal.timeout(60_000),
       });
       if (!res.ok) {
         throw new Error(`openai embeddings request failed: ${res.status} ${res.statusText}`);

@@ -1,24 +1,33 @@
 import { conversations } from '@cortexchat/db';
+import { loadSecurityConfig } from '../../../lib/security/config';
 import { getDb } from '../../../lib/server/db';
-import { getModels, getProviders } from '../../../lib/server/providers';
+import { getJobQueue } from '../../../lib/server/jobs';
+import { getEmbeddingResolution } from '../../../lib/server/memory';
+import { getModels, getProviders, isLocalOnly, localContextCap } from '../../../lib/server/providers';
 
 export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
 
-function errorDetail(err: unknown): string {
-  return err instanceof Error ? `${err.message}\n${err.stack ?? ''}` : String(err);
+/** In production only the error message is reported; stack traces and paths stay in the server log. */
+function errorDetail(err: unknown, context: string): string {
+  console.error(`[api/health] ${context}:`, err);
+  if (process.env.NODE_ENV === 'production') return err instanceof Error ? err.name : 'error';
+  return err instanceof Error ? err.message : String(err);
 }
 
 /**
  * Self-diagnosis endpoint: open /api/health in a browser and every
- * subsystem reports ok or its actual error. Exists so a self-hosting user
+ * subsystem reports ok or what is wrong. Exists so a self-hosting user
  * can screenshot one page instead of digging through server logs.
  */
 export async function GET(): Promise<Response> {
+  const security = loadSecurityConfig();
   const checks: Record<string, unknown> = {
     node: process.version,
     platform: process.platform,
-    cwd: process.cwd(),
-    databasePath: process.env.DATABASE_PATH ?? './data/cortexchat.sqlite (default)',
+    access: security.networkAccess ? 'network (password required)' : 'this computer only',
+    cloudModels: isLocalOnly() ? 'disabled (CORTEXCHAT_LOCAL_ONLY)' : 'allowed when a provider key is configured',
+    localContextWindow: `${localContextCap()} tokens`,
   };
 
   try {
@@ -26,7 +35,7 @@ export async function GET(): Promise<Response> {
     await db.select().from(conversations).limit(1);
     checks.database = 'ok';
   } catch (err) {
-    checks.database = `ERROR: ${errorDetail(err)}`;
+    checks.database = `ERROR: ${errorDetail(err, 'database')}`;
   }
 
   try {
@@ -36,7 +45,19 @@ export async function GET(): Promise<Response> {
       configured: p.isConfigured(),
     }));
   } catch (err) {
-    checks.modelRegistry = `ERROR: ${errorDetail(err)}`;
+    checks.modelRegistry = `ERROR: ${errorDetail(err, 'model registry')}`;
+  }
+
+  try {
+    checks.backgroundJobs = getJobQueue().counts();
+  } catch (err) {
+    checks.backgroundJobs = `ERROR: ${errorDetail(err, 'jobs')}`;
+  }
+
+  try {
+    checks.embeddings = (await getEmbeddingResolution()).reason;
+  } catch (err) {
+    checks.embeddings = `ERROR: ${errorDetail(err, 'embeddings')}`;
   }
 
   const ollamaBase = (process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434').replace(/\/$/, '');

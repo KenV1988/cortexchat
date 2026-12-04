@@ -31,7 +31,12 @@ Nothing else is touched — no registry entries, no services.
 - [Ollama](https://ollama.com) + `ollama pull qwen2.5:0.5b` for free local
   models.
 - A free [OpenRouter key](https://openrouter.ai/keys) in
-  `%LOCALAPPDATA%\cortexchat\.env` for the big free cloud models.
+  `%LOCALAPPDATA%\cortexchat\.env` for the big free cloud models — or
+  `CORTEXCHAT_LOCAL_ONLY=true` in the same file to keep everything on
+  this PC.
+
+cortexchat only answers on this PC (`localhost`). To use it from a phone
+or another computer, see `docs/SECURITY.md` ("Turning on network access").
 
 A signed native `cortexchat-Setup.exe` (no console window, proper
 installer UX) is built by the `Windows installer` GitHub Actions workflow —

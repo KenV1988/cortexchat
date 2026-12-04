@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import type { ClientMessage } from '../lib/client/types';
+import { runTurn, type StreamEvent, type TurnOutcome } from '../lib/client/chatStream';
 import { Composer } from './Composer';
 import { MessageBubble } from './MessageBubble';
 
@@ -11,118 +12,117 @@ interface Props {
   initialMessages?: ClientMessage[];
 }
 
-type StreamEvent =
-  | { type: 'meta'; routing: { model: string; provider: string; category: string; tier: string; confidence: number; escalated: boolean; reasoning: string[] } }
-  | { type: 'delta'; text: string }
-  | { type: 'done'; messageId: string; usage?: { promptTokens: number; completionTokens: number } }
-  | { type: 'error'; message: string };
-
-const PENDING_ID = '__pending__';
+const newId = () => crypto.randomUUID();
 
 export function ChatWindow({ conversationId, initialMessages = [] }: Props) {
   const [messages, setMessages] = useState<ClientMessage[]>(initialMessages);
   const [streaming, setStreaming] = useState(false);
   const [reasoning, setReasoning] = useState<Record<string, string[]>>({});
   const [error, setError] = useState<string | undefined>();
+  const [notice, setNotice] = useState<string | undefined>();
   const router = useRouter();
   const convIdRef = useRef(conversationId);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages]);
 
-  async function send(text: string) {
+  // Leaving the page stops the request; the server keeps whatever had arrived.
+  useEffect(() => () => abortRef.current?.abort(), []);
+
+  const last = messages[messages.length - 1];
+  const canRetry = !streaming && messages.length > 0 && (last?.role === 'user' || last?.status !== undefined || error !== undefined);
+
+  async function run(body: { message?: string; regenerate?: boolean }) {
+    if (abortRef.current) return; // one turn at a time
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const pendingId = newId();
+    const startedNewConversation = !convIdRef.current;
+
     setError(undefined);
-    setMessages((prev) => [...prev, { id: crypto.randomUUID(), role: 'user', content: text }]);
+    setNotice(undefined);
     setStreaming(true);
+    setMessages((prev) => [...prev, { id: pendingId, role: 'assistant', content: '', pending: true }]);
 
-    const res = await fetch('/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId: convIdRef.current, message: text }),
-    });
+    const update = (patch: (m: ClientMessage) => ClientMessage) =>
+      setMessages((prev) => prev.map((m) => (m.id === pendingId ? patch(m) : m)));
 
-    if (!res.ok || !res.body) {
-      let detail = '';
-      try {
-        const text = await res.text();
-        try {
-          detail = (JSON.parse(text) as { error?: string }).error ?? text;
-        } catch {
-          detail = text;
+    const onEvent = (event: StreamEvent) => {
+      if (event.type === 'meta') {
+        const r = event.routing;
+        update((m) => ({ ...m, model: r.model, provider: r.provider, category: r.category, tier: r.tier, escalated: r.escalated }));
+        setReasoning((prev) => ({ ...prev, [pendingId]: r.reasoning }));
+      } else if (event.type === 'context') {
+        if (event.notes.length > 0) {
+          setReasoning((prev) => ({ ...prev, [pendingId]: [...(prev[pendingId] ?? []), ...event.notes] }));
         }
-      } catch {
-        // body unreadable; status alone will have to do
+      } else if (event.type === 'delta') {
+        update((m) => ({ ...m, content: m.content + event.text }));
       }
-      setError(`Request failed (${res.status})${detail ? `: ${detail.slice(0, 600)}` : ''}`);
+    };
+
+    let outcome: TurnOutcome;
+    try {
+      outcome = await runTurn({
+        body: { conversationId: convIdRef.current, ...body },
+        signal: controller.signal,
+        onEvent,
+        onConversationId: (id) => {
+          convIdRef.current = id;
+        },
+      });
+    } catch (err) {
+      // runTurn does not throw; this only guards against a bug in a callback.
+      outcome = { kind: 'error', message: err instanceof Error ? err.message : 'unexpected error' };
+    } finally {
+      // Runs on every path, so the composer can never stay locked.
+      abortRef.current = null;
       setStreaming(false);
-      return;
     }
 
-    const newConversationId = res.headers.get('X-Conversation-Id');
-    const isNewConversation = !convIdRef.current && newConversationId;
-    if (newConversationId) convIdRef.current = newConversationId;
+    const status: ClientMessage['status'] =
+      outcome.kind === 'complete' ? undefined : outcome.kind === 'error' ? 'error' : 'partial';
 
-    setMessages((prev) => [...prev, { id: PENDING_ID, role: 'assistant', content: '' }]);
+    // Finalize the pending bubble: keep any text that arrived, drop it if empty.
+    setMessages((prev) =>
+      prev.flatMap((m) => {
+        if (m.id !== pendingId) return [m];
+        if (!m.content) return [];
+        const { pending: _pending, status: _status, ...rest } = m;
+        return [{ ...rest, ...(status ? { status } : {}) }];
+      }),
+    );
 
-    const reader = res.body.getReader();
-    const decoder = new TextDecoder();
-    let buffer = '';
+    if (outcome.kind === 'error') setError(outcome.message);
+    else if (outcome.kind === 'partial') setNotice(outcome.note);
+    else if (outcome.kind === 'stopped') setNotice('Stopped. Whatever had been written so far is kept.');
+    else if (outcome.note) setNotice(outcome.note);
 
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() ?? '';
-
-      for (const line of lines) {
-        if (!line.trim()) continue;
-        const event = JSON.parse(line) as StreamEvent;
-        applyEvent(event);
-      }
-    }
-
-    setStreaming(false);
-    if (isNewConversation && newConversationId) {
-      router.replace(`/c/${newConversationId}`);
+    // After an error stay on this view, so the message and Retry remain visible.
+    if (startedNewConversation && convIdRef.current && outcome.kind !== 'error') {
+      router.replace(`/c/${convIdRef.current}`);
     }
   }
 
-  function applyEvent(event: StreamEvent) {
-    if (event.type === 'meta') {
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === PENDING_ID
-            ? { ...m, model: event.routing.model, provider: event.routing.provider, category: event.routing.category, tier: event.routing.tier, escalated: event.routing.escalated }
-            : m,
-        ),
-      );
-      setReasoning((prev) => ({ ...prev, [PENDING_ID]: event.routing.reasoning }));
-    } else if (event.type === 'delta') {
-      setMessages((prev) => prev.map((m) => (m.id === PENDING_ID ? { ...m, content: m.content + event.text } : m)));
-    } else if (event.type === 'done') {
-      setMessages((prev) => prev.map((m) => (m.id === PENDING_ID ? { ...m, id: event.messageId } : m)));
-      setReasoning((prev) => {
-        const { [PENDING_ID]: r, ...rest } = prev;
-        return r ? { ...rest, [event.messageId]: r } : rest;
-      });
-    } else if (event.type === 'error') {
-      setError(event.message);
-      // Finalize (or drop, if empty) the pending bubble so its sentinel id is
-      // freed — otherwise the next send would create a duplicate React key.
-      setMessages((prev) =>
-        prev.flatMap((m) =>
-          m.id === PENDING_ID ? (m.content ? [{ ...m, id: crypto.randomUUID() }] : []) : [m],
-        ),
-      );
-      setReasoning((prev) => {
-        const { [PENDING_ID]: _dropped, ...rest } = prev;
-        return rest;
-      });
-    }
+  function send(text: string) {
+    if (streaming) return;
+    setMessages((prev) => [...prev, { id: newId(), role: 'user', content: text }]);
+    void run({ message: text });
+  }
+
+  function retry() {
+    if (streaming || !convIdRef.current) return;
+    // The server replaces the last reply; mirror that here.
+    setMessages((prev) => (prev[prev.length - 1]?.role === 'assistant' ? prev.slice(0, -1) : prev));
+    void run({ regenerate: true });
+  }
+
+  function stop() {
+    abortRef.current?.abort();
   }
 
   return (
@@ -138,10 +138,25 @@ export function ChatWindow({ conversationId, initialMessages = [] }: Props) {
           {messages.map((m) => (
             <MessageBubble key={m.id} message={m} reasoning={reasoning[m.id]} />
           ))}
-          {error && <p className="text-sm text-red-500">{error}</p>}
+          <div aria-live="polite">
+            {error && (
+              <p role="alert" className="text-sm text-red-500">
+                {error}
+              </p>
+            )}
+            {notice && !error && <p className="text-sm text-[var(--text-muted)]">{notice}</p>}
+            {canRetry && convIdRef.current && (
+              <button
+                onClick={retry}
+                className="mt-2 rounded-md border border-[var(--border)] px-3 py-1 text-sm hover:bg-[var(--bg-subtle)]"
+              >
+                Retry
+              </button>
+            )}
+          </div>
         </div>
       </div>
-      <Composer onSend={send} disabled={streaming} />
+      <Composer onSend={send} onStop={stop} streaming={streaming} />
     </div>
   );
 }

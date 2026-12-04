@@ -110,7 +110,7 @@ maksimaalne intelligentsus vati ja euro kohta.
 | F5 | Seadistuspõhine mudeliregister (YAML) — mudeleid saab lisada/eemaldada/ümber järjestada ilma koodita | ✅ |
 | F6 | Vestluste püsisalvestus: ajalugu, ümbernimetamine, kinnitamine, kaustad, kustutamine | ✅ |
 | F7 | Pikaajaline mälu: semantiline (vektoresitusega) otsing märksõna-varuvariandiga, olulisuse hindamine, ajapõhine unustamine | ✅ |
-| F8 | Töömälu aken koos aknast välja jäänud konteksti automaatse kokkuvõtmisega odavaima mudeli abil | ✅ |
+| F8 | Kontekstiaken, mis mahub alati mudeli aknasse, koos vanemate sõnumite hierarhilise kokkuvõtmisega taustal | ✅ |
 | F9 | Mälu haldusliides: vaata, lisa, kustuta, ekspordi kõik meelde jäetu | ✅ |
 | F10 | Marsruutimise läbipaistvusmärgis iga vastuse juures (mudel, aste, kategooria, põhjendus) | ✅ |
 | F11 | Tume/hele teema, mobiilisõbralik paigutus, PWA paigaldus 4 platvormil | ✅ |

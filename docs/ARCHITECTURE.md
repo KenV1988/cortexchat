@@ -35,34 +35,54 @@ place that wires a specific choice of each together (`lib/server/*.ts`).
 
 ## Request lifecycle
 
-1. Browser POSTs `{ conversationId?, message }` to `/api/chat`.
-2. The route handler persists the user message, loads full history from
-   SQLite, and calls `streamAssistantReply()` (`apps/web/lib/server/chatOrchestrator.ts`) —
-   the one place every subsystem actually composes.
-3. **Routing**: `Router.route(history)` (`packages/core/src/router.ts`)
-   runs the classifier (`packages/core/src/classifier.ts`), determines the
-   minimum tier the category requires, escalates on low confidence or an
-   unmet context-window requirement, and picks the cheapest *configured*
-   model at-or-above that tier from `config/models.yaml`. This step is
-   pure and synchronous — no network I/O, fully unit-tested.
-4. **Working memory**: `buildWorkingMemory()` (`packages/memory`) trims the
-   conversation to fit half the chosen model's context window, preserving
-   the system message and the most recent turns.
-5. **Long-term memory retrieval**: the latest user message is embedded
-   (if an `EmbeddingProvider` is configured) or matched by keyword, and
-   relevant `MemoryItem`s are injected as an extra system message.
+0. **Admission**: `apps/web/middleware.ts` applies the request policy
+   (`lib/security/policy.ts`) — Host, Origin, content type, body size and,
+   in network mode, the session cookie — before any route runs. See
+   [SECURITY.md](SECURITY.md).
+1. Browser POSTs `{ conversationId?, message }` (or `{ conversationId,
+   regenerate: true }` for Retry) to `/api/chat`. The body is validated
+   against a schema.
+2. The route handler persists the user message and calls
+   `streamAssistantReply()` (`apps/web/lib/server/chatOrchestrator.ts`),
+   which wires the process singletons into `runChatTurn()`
+   (`lib/server/chatTurn.ts`) — the pipeline itself, with every dependency
+   injected so it is tested without Next, a network or a model.
+3. **Routing**: `Router.route(history, { minContextWindow })`
+   (`packages/core/src/router.ts`) runs the classifier on the **latest
+   user message only**, determines the minimum tier the category requires,
+   escalates on low confidence, and picks the cheapest *available* model
+   at or above that tier from `config/models.yaml`. The size of the stored
+   conversation plays no part: what is sent is bounded in the next step.
+   Pure and synchronous — no network I/O.
+4. **Memory retrieval**: `SqliteMemoryStore.retrieve()` combines a keyword
+   ranking with a vector ranking (when a query embedding is available) by
+   reciprocal rank fusion, so memories without a vector are still found.
+5. **Context assembly**: `assembleContext()` (`packages/memory`) builds
+   the prompt from a budget computed by `planContextBudget()`
+   (`packages/core`): system text, conversation summary, memories,
+   document excerpts, tool definitions, recent messages and the reply
+   reserve all count against the window the model actually runs with. For
+   local models that window is capped by installed RAM
+   (`localContextCap`) and sent to Ollama as `num_ctx`. Recent messages
+   are one unbroken run ending at the latest; older ones are represented
+   by the stored summary, or by short excerpts until a summary exists;
+   every omission is marked in the prompt and reported to the UI.
 6. **Generation**: the resolved `ProviderAdapter.chat()` streams
-   `StreamChunk`s back through the orchestrator, which re-emits them as
-   NDJSON events (`meta` → `delta`* → `done`, or `error`) over the HTTP
-   response body. The client (`components/ChatWindow.tsx`) parses this
-   stream incrementally.
-7. **Persistence**: the assistant's full text and routing metadata
-   (model/provider/category/tier/escalated) are written to `messages` once
-   the stream completes.
-8. **Archival**: whatever `buildWorkingMemory` trimmed is summarized (using
-   the cheapest configured model, not necessarily the one that answered)
-   and stored as a `summary`-kind `MemoryItem`, best-effort — a failed
-   summarization never fails the turn that already succeeded.
+   `StreamChunk`s, re-emitted as NDJSON events (`meta` → `context` →
+   `delta`* → `done` | `error` | `stopped`). The call is cancelled when
+   the user presses Stop or when the model produces nothing for
+   `CORTEXCHAT_STALL_TIMEOUT_MS`. The client (`lib/client/chatStream.ts`)
+   turns every possible ending into one definite outcome.
+7. **Persistence**: the assistant's text and routing metadata are written
+   to `messages`. A reply that was stopped, cut off or failed mid-way is
+   still saved, with `status` `partial` or `error`.
+8. **Background work**: if messages fell outside the window without a
+   summary, a summarization job is queued — never run inside the request.
+   Jobs (`packages/db/src/jobQueue.ts`, handlers in `lib/server/jobs.ts`)
+   live in SQLite, retry with backoff and resume after a restart.
+   `ConversationSummarizer` works in bounded chunks with a checkpoint per
+   chunk and rolls summaries up hierarchically; each row records the
+   messages it covers. A second job type builds missing embeddings.
 
 ## The router in detail
 
@@ -91,17 +111,24 @@ mechanical summary.
 See [ADR 0003](adr/0003-memory-design.md). Three layers, each independently
 optional/degradable:
 
-- **Working memory** — a sliding window over the current conversation,
-  pure and synchronous, always available.
-- **Semantic memory** — `SqliteMemoryStore` (`packages/memory`) does
-  brute-force cosine similarity over embeddings stored as JSON in SQLite.
-  Genuinely correct and fast enough for one user's memory (tens of
-  thousands of items, low single-digit milliseconds) — not a stub pending
-  a "real" vector DB. Swap in `sqlite-vec`, pgvector, or Qdrant behind the
-  same `MemoryStore` interface if/when volume actually demands it.
-- **Keyword fallback** — when no `EmbeddingProvider` resolves (no Ollama,
-  no OpenAI key), semantic search transparently degrades to SQL `LIKE`
-  matching rather than silently returning nothing or throwing.
+- **Recent window** — `selectRecentWindow()`: the newest messages, word
+  for word, as one contiguous run. Pure and synchronous.
+- **Conversation summaries** — the `conversation_summaries` table:
+  level-0 rows summarize consecutive chunks of messages, higher levels
+  merge them. Built by background jobs; the messages themselves are never
+  modified or deleted.
+- **Long-term memory** — `SqliteMemoryStore` (`packages/memory`) ranks by
+  keyword overlap and by cosine similarity over embeddings stored as JSON
+  in SQLite, and fuses the two rankings. A full scan, which is correct and
+  fast enough for one user's memory (tens of thousands of items); swap in
+  FTS5/`sqlite-vec` behind the same `MemoryStore` interface when volume
+  demands it. Each vector is tagged with the model that produced it;
+  vectors from another model are ignored until the background indexer
+  (`indexPendingEmbeddings`) has rebuilt them.
+- **Keyword-only mode** — when no `EmbeddingProvider` resolves (no Ollama
+  embedding model, or local-only mode without one), retrieval uses the
+  keyword ranking alone (Estonian and English stopwords) rather than
+  returning nothing or throwing.
 
 Importance scoring (`scoreMemoryItem`) and recency decay (`decayedScore`)
 are simple, deterministic, and unit-tested — a preference or goal starts
@@ -135,5 +162,9 @@ dependencies where feasible: `packages/db` and `packages/memory` run
 migrations against a real (temp-file) SQLite database rather than mocking
 the ORM; `packages/providers` mocks only the network boundary (`fetch`)
 and exercises the actual SSE-parsing and request-shaping code; the router
-and classifier are pure functions tested with plain assertions. 83 tests,
-no live API calls, deterministic, fast (~3s for the whole monorepo).
+and classifier are pure functions tested with plain assertions. The chat
+pipeline (`runChatTurn`) is tested with a scripted model against real
+SQLite, including conversations of 16k, 65k and 100k tokens, cancelled
+and failed streams; the request policy is tested as a pure function. 208
+tests, no live API calls, deterministic. Every fixed defect has a
+regression test.

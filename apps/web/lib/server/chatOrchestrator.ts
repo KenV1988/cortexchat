@@ -1,166 +1,102 @@
 import 'server-only';
-import { randomUUID } from 'node:crypto';
-import { NoCapableModelError, type Message, type RoutingDecision } from '@cortexchat/core';
-import { buildWorkingMemory, summarizeAndStore } from '@cortexchat/memory';
-import { messages as messagesTable, conversations as conversationsTable } from '@cortexchat/db';
-import { eq } from 'drizzle-orm';
+import type { MemoryItem } from '@cortexchat/core';
+import { embeddingModelKey } from '@cortexchat/memory';
 import { getDb } from './db';
-import { cheapestAvailableModel, getProviderFor, getRouter } from './providers';
-import { getEmbeddingResolution, getMemoryStore } from './memory';
-import { collectChat } from './collect';
+import { runChatTurn, type ChatStreamEvent, type ChatTurnDeps } from './chatTurn';
+import { enqueueSummarization } from './jobs';
+import { getEmbeddingProviderIfReady, getMemoryStore, getSummarizer, invalidateEmbeddingResolution } from './memory';
+import { getProviderFor, getRouter, isLocalOnly } from './providers';
 
-const SETUP_GUIDANCE =
-  'To get answers, do one of these (both are free): ' +
-  '(1) Install Ollama from https://ollama.com, then run: ollama pull qwen2.5:0.5b — or ' +
-  '(2) create a free API key at https://openrouter.ai/keys (no payment method needed) and put it in the .env file as OPENROUTER_API_KEY, then restart cortexchat. ' +
-  'Open /api/health to see exactly what is and isn\'t set up.';
+export type { ChatStreamEvent } from './chatTurn';
 
-export type ChatStreamEvent =
-  | { type: 'meta'; routing: { model: string; provider: string; category: string; tier: string; confidence: number; escalated: boolean; reasoning: string[] } }
-  | { type: 'delta'; text: string }
-  | { type: 'done'; messageId: string; usage?: { promptTokens: number; completionTokens: number } }
-  | { type: 'error'; message: string };
+const LOCAL_SETUP = 'Install Ollama from https://ollama.com, then run: ollama pull qwen2.5:0.5b';
 
-const SYSTEM_PROMPT: Message = {
-  role: 'system',
-  content:
-    'You are cortexchat, an open-source, local-first AI assistant. Be direct and helpful. If you are unsure of something time-sensitive, say so instead of guessing.',
-};
+/** What to do when no model can answer. In local-only mode a cloud key is not offered as a way out. */
+export function setupGuidance(localOnly: boolean = isLocalOnly()): string {
+  return localOnly
+    ? `To get answers: ${LOCAL_SETUP}. (Local-only mode is on, so hosted models are not used.) Open /api/health to see exactly what is and isn't set up.`
+    : `To get answers, do one of these (both are free): (1) ${LOCAL_SETUP} — or ` +
+        '(2) create a free API key at https://openrouter.ai/keys (no payment method needed) and put it in the .env file as OPENROUTER_API_KEY, then restart cortexchat. ' +
+        "Open /api/health to see exactly what is and isn't set up.";
+}
 
-const MAX_WORKING_MEMORY_TOKENS = 32_000;
-const RESPONSE_TOKEN_RESERVE = 2_000;
-const MEMORY_RESULTS_LIMIT = 5;
+const SYSTEM_PROMPT =
+  'You are cortexchat, an open-source, local-first AI assistant. Be direct and helpful. ' +
+  'Reply in the language the user writes in. If you are unsure of something time-sensitive, say so instead of guessing.';
 
-async function buildMemoryContextMessage(latestUserContent: string, conversationId: string): Promise<Message | undefined> {
+const MEMORY_RESULTS_LIMIT = 6;
+/** A query embedding slower than this is abandoned for the turn; keyword search answers instead. */
+const QUERY_EMBED_TIMEOUT_MS = 4000;
+
+function stallTimeoutMs(): number {
+  const configured = Number(process.env.CORTEXCHAT_STALL_TIMEOUT_MS);
+  // Generous by default: a local model's first token can take a while when
+  // the model has to be loaded from disk on a CPU-only machine.
+  return Number.isFinite(configured) && configured >= 1000 ? configured : 180_000;
+}
+
+async function retrieveMemories(query: string): Promise<MemoryItem[]> {
   const store = getMemoryStore();
-  const { provider: embeddingProvider } = await getEmbeddingResolution();
+  const provider = getEmbeddingProviderIfReady();
 
-  const results = embeddingProvider
-    ? await store.search((await embeddingProvider.embed([latestUserContent]))[0] ?? [], MEMORY_RESULTS_LIMIT)
-    : await store.searchByKeyword(latestUserContent, MEMORY_RESULTS_LIMIT);
+  if (provider) {
+    try {
+      const [embedding] = await Promise.race([
+        provider.embed([query.slice(0, 8000)]),
+        new Promise<never>((_, reject) => setTimeout(() => reject(new Error('query embedding timed out')), QUERY_EMBED_TIMEOUT_MS)),
+      ]);
+      if (embedding?.length) {
+        return store.retrieve({ text: query, embedding, embeddingModel: embeddingModelKey(provider), limit: MEMORY_RESULTS_LIMIT });
+      }
+    } catch {
+      // Embedding backend went away mid-session: fall through to keyword
+      // search for this turn and re-probe before the next one.
+      invalidateEmbeddingResolution();
+    }
+  }
+  return store.retrieve({ text: query, limit: MEMORY_RESULTS_LIMIT });
+}
 
-  // This conversation's own summary is the compressed form of messages that
-  // were trimmed out of the working window — always re-inject it (not just
-  // when it happens to rank in the search results), or long conversations
-  // silently lose their beginning.
-  const ownSummary = (await store.all()).find(
-    (r) => r.id === `summary:${conversationId}` && !results.some((x) => x.id === r.id),
-  );
-  const relevant = [...(ownSummary ? [ownSummary] : []), ...results];
-  if (relevant.length === 0) return undefined;
-
+async function buildDeps(): Promise<ChatTurnDeps> {
+  const router = await getRouter();
   return {
-    role: 'system',
-    content: `Relevant memory from prior interactions:\n${relevant.map((r) => `- (${r.kind}) ${r.content}`).join('\n')}`,
+    db: getDb(),
+    route: (messages, options) => router.route(messages, options),
+    chat: (model, params) => getProviderFor(model).chat(params),
+    retrieveMemories,
+    getSummary: (conversationId, ordered) => {
+      const summarizer = getSummarizer();
+      const active = summarizer.activeSummary(conversationId);
+      if (active.text) {
+        return { text: active.text, coversThroughIndex: summarizer.coveredThroughIndex(conversationId, ordered) };
+      }
+      return { text: '', coversThroughIndex: -1 };
+    },
+    enqueueSummarization,
+    systemPrompt: SYSTEM_PROMPT,
+    setupGuidance: setupGuidance(),
+    stallTimeoutMs: stallTimeoutMs(),
   };
 }
 
 /**
- * Orchestrates one assistant turn end-to-end: routes the request, assembles
- * working memory + relevant long-term memory, streams the model's reply,
- * persists it, and archives anything trimmed out of the context window.
- * This is the one place all of cortexchat's subsystems (router, memory,
- * providers, db) actually compose.
+ * Wires the chat pipeline (chatTurn.ts) to this process's singletons:
+ * database, router, provider adapters, memory and the job queue.
  */
-export async function* streamAssistantReply(conversationId: string, history: Message[]): AsyncGenerator<ChatStreamEvent> {
-  const router = await getRouter();
+export async function* streamAssistantReply(conversationId: string, signal?: AbortSignal): AsyncGenerator<ChatStreamEvent> {
+  const deps = await buildDeps();
 
-  let routing: RoutingDecision;
-  try {
-    routing = router.route(history);
-  } catch (err) {
-    if (err instanceof NoCapableModelError) {
-      yield { type: 'error', message: `No AI model is available right now. ${SETUP_GUIDANCE}` };
-    } else {
-      yield { type: 'error', message: err instanceof Error ? err.message : 'routing failed' };
-    }
-    return;
+  // A summary written by an older version lives only as a memory item, with
+  // no record of how far it reaches. Keep using it (as context whose
+  // coverage is unknown) until the new summarizer has covered the conversation.
+  const legacy = await getMemoryStore().get(`summary:${conversationId}`);
+  if (legacy) {
+    const inner = deps.getSummary;
+    deps.getSummary = (id, ordered) => {
+      const current = inner(id, ordered);
+      return current.text ? current : { text: legacy.content, coversThroughIndex: -1 };
+    };
   }
 
-  yield {
-    type: 'meta',
-    routing: {
-      model: routing.model.id,
-      provider: routing.model.provider,
-      category: routing.category,
-      tier: routing.tier,
-      confidence: routing.confidence,
-      escalated: routing.escalated,
-      reasoning: routing.reasoning,
-    },
-  };
-
-  const budget = Math.min(routing.model.contextWindow * 0.5, MAX_WORKING_MEMORY_TOKENS) - RESPONSE_TOKEN_RESERVE;
-  const working = buildWorkingMemory(history, Math.max(budget, 1000));
-
-  const latestUser = [...history].reverse().find((m) => m.role === 'user');
-  const memoryMessage = latestUser ? await buildMemoryContextMessage(latestUser.content, conversationId) : undefined;
-
-  const finalMessages: Message[] = [SYSTEM_PROMPT, ...(memoryMessage ? [memoryMessage] : []), ...working.included];
-
-  const adapter = getProviderFor(routing.model);
-  let fullText = '';
-  let usage: { promptTokens: number; completionTokens: number } | undefined;
-
-  try {
-    for await (const chunk of adapter.chat({ model: routing.model.id, messages: finalMessages })) {
-      if (chunk.delta) {
-        fullText += chunk.delta;
-        yield { type: 'delta', text: chunk.delta };
-      }
-      if (chunk.usage) usage = chunk.usage;
-    }
-  } catch (err) {
-    const raw = err instanceof Error ? err.message : 'chat request failed';
-    // undici's generic "fetch failed" against a local model means the Ollama
-    // daemon disappeared between the availability probe and the call —
-    // translate it into something a person can act on.
-    const message =
-      routing.model.local && /fetch failed|ECONNREFUSED|ETIMEDOUT/i.test(raw)
-        ? `Couldn't reach Ollama to run ${routing.model.id}. Make sure Ollama is running, or ${SETUP_GUIDANCE}`
-        : raw;
-    yield { type: 'error', message };
-    return;
-  }
-
-  const messageId = randomUUID();
-  const now = Date.now();
-  const db = getDb();
-
-  await db.insert(messagesTable).values({
-    id: messageId,
-    conversationId,
-    role: 'assistant',
-    content: fullText,
-    model: routing.model.id,
-    provider: routing.model.provider,
-    category: routing.category,
-    tier: routing.tier,
-    escalated: routing.escalated,
-    createdAt: now,
-  });
-  await db.update(conversationsTable).set({ updatedAt: now }).where(eq(conversationsTable.id, conversationId));
-
-  yield { type: 'done', messageId, ...(usage ? { usage } : {}) };
-
-  if (working.trimmed.length > 0) {
-    const summarizerModel = await cheapestAvailableModel();
-    if (summarizerModel) {
-      const summarizerAdapter = getProviderFor(summarizerModel);
-      const { provider: embeddingProvider } = await getEmbeddingResolution();
-      // Intentionally not awaited by the caller of this generator — summarization
-      // shouldn't hold up the response the user is already reading — but we do
-      // await it here so the generator's own lifetime covers it (no dangling
-      // work after the request handler returns, which some runtimes kill).
-      await summarizeAndStore({
-        trimmed: working.trimmed,
-        conversationId,
-        store: getMemoryStore(),
-        summarize: (msgs) => collectChat(summarizerAdapter, { model: summarizerModel.id, messages: msgs }),
-        ...(embeddingProvider ? { embeddingProvider } : {}),
-      }).catch(() => {
-        // Best-effort: a failed summarization must never break the chat turn that already succeeded.
-      });
-    }
-  }
+  yield* runChatTurn(deps, { conversationId, ...(signal ? { signal } : {}) });
 }

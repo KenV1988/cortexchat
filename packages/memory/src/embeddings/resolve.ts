@@ -7,6 +7,11 @@ export interface EmbeddingResolution {
   reason: string;
 }
 
+/** Identity of the embedding space a provider writes into: vectors are only comparable within one key. */
+export function embeddingModelKey(provider: EmbeddingProvider): string {
+  return `${provider.id}:${provider.model}`;
+}
+
 /**
  * Resolves which embedding backend semantic memory should use, in the
  * local-first order the project's whole design favors: try Ollama first
@@ -17,6 +22,12 @@ export interface EmbeddingResolution {
  */
 export async function resolveEmbeddingProvider(env: NodeJS.ProcessEnv = process.env): Promise<EmbeddingResolution> {
   const forced = env.EMBEDDING_PROVIDER;
+  // Local-only mode: memory text must never be sent to a hosted embedding API.
+  const localOnly = /^(1|true|yes|on)$/i.test(env.CORTEXCHAT_LOCAL_ONLY ?? '');
+
+  if (forced === 'openai' && localOnly) {
+    return { provider: undefined, reason: 'EMBEDDING_PROVIDER=openai is ignored because CORTEXCHAT_LOCAL_ONLY is on — keyword-only memory' };
+  }
 
   if (forced === 'openai') {
     const openai = createOpenAIEmbeddingProvider(env);
@@ -44,7 +55,7 @@ export async function resolveEmbeddingProvider(env: NodeJS.ProcessEnv = process.
   }
 
   const openai = createOpenAIEmbeddingProvider(env);
-  if (openai.isConfigured()) {
+  if (!localOnly && openai.isConfigured()) {
     return { provider: openai, reason: 'auto-selected OpenAI (Ollama unreachable, OPENAI_API_KEY present)' };
   }
 

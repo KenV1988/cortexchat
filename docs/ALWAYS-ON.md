@@ -30,6 +30,9 @@ from anywhere — for €0.
 Restart cortexchat after editing `.env`. Sanity check: open
 `http://localhost:3000/api/health` — it shows exactly what's available.
 
+Prefer to keep everything on your own machine? Skip step 1 and set
+`CORTEXCHAT_LOCAL_ONLY=true` in `.env`: hosted models are then never used.
+
 ## The always-on side (Windows PC as your server)
 
 1. Run `enable-autostart.bat` (in
@@ -39,7 +42,18 @@ Restart cortexchat after editing `.env`. Sanity check: open
 2. **Stop the PC from sleeping** (otherwise the server dies when the
    screen does): Settings → System → Power → *Make my device sleep
    after* → **Never** (when plugged in).
-3. Windows Firewall will ask once to allow Node.js — click Allow.
+3. **Turn on network access with a password.** By default cortexchat
+   only answers on the PC itself, so a phone cannot connect. Add these
+   two lines to `%LOCALAPPDATA%\cortexchat\.env` and restart:
+
+   ```
+   CORTEXCHAT_NETWORK_ACCESS=true
+   CORTEXCHAT_ACCESS_PASSWORD=<a long passphrase, 12+ characters>
+   ```
+
+   cortexchat refuses to start in network mode without the password. Each
+   device signs in once and stays signed in for 30 days.
+4. Windows Firewall will ask once to allow Node.js — click Allow.
 
 ## Access from Android, anywhere: Tailscale (free, private, no port-forwarding)
 
@@ -78,7 +92,12 @@ On any Linux server the whole setup is:
 
 ```bash
 git clone https://github.com/KenV1988/cortexchat.git && cd cortexchat
-echo "OPENROUTER_API_KEY=sk-or-v1-..." > .env
+cat > .env <<'ENV'
+OPENROUTER_API_KEY=sk-or-v1-...
+CORTEXCHAT_NETWORK_ACCESS=true
+CORTEXCHAT_ACCESS_PASSWORD=<a long passphrase, 12+ characters>
+CORTEXCHAT_PUBLISH_ADDR=0.0.0.0
+ENV
 docker compose up -d --build
 # + install Tailscale on the server and your phone, then use http://<tailscale-ip>:3000
 ```
@@ -91,6 +110,8 @@ from `docker-compose.yml`.)
 ## Security note
 
 Don't expose port 3000 to the open internet (no router port-forwarding,
-no public `0.0.0.0` on a VM without a firewall): cortexchat has no login
-system yet (see PRD §4). Tailscale sidesteps this entirely — the app is
-only reachable from your own devices.
+no public `0.0.0.0` on a VM without a firewall). Network mode is protected
+by one shared password, but cortexchat provides no HTTPS of its own and is
+not hardened for public exposure. Tailscale sidesteps this — the app is
+only reachable from your own devices, over an encrypted connection. The
+full picture is in [SECURITY.md](SECURITY.md).
