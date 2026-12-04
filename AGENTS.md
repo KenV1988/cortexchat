@@ -41,8 +41,24 @@ Summary of what it requires:
   only from the tool's actual output; process execution is not called a
   sandbox; MCP is local stdio only and untrusted; a scripted-model result
   is never evidence about a real model.
-- Follow `DEVELOPMENT-ROADMAP.md` (nine phases; Phase 4 is implemented,
-  Phase 5 is next) and stay inside the current phase. The real-hardware
+- Documents, vision, research and generated files (`docs/KNOWLEDGE.md`,
+  `docs/DOCUMENTS.md`, `docs/VISION.md`, `docs/RESEARCH.md`,
+  `docs/ARTIFACTS.md`, `docs/DATA-ANALYSIS.md`): documents are not
+  memories and nothing in a document becomes one; document and web text
+  reaches a prompt only as numbered evidence through the assembler's
+  `documents` section, and can grant nothing; citations are validated by
+  the application; a conversation reads only its own attachments, its
+  project's collections and the collections picked for the message; an
+  upload is typed by its bytes and parsed in the worker; internet research
+  needs the task's internet switch and a configured search service, is
+  refused in local-only mode, and fetches only through `SafeFetcher`;
+  generated files never contain macros or scripts and never overwrite an
+  earlier version; numbers in an analysis are computed by the application,
+  never by a model; a stand-in web or model result is never evidence about
+  the real internet or a real model.
+- Follow `DEVELOPMENT-ROADMAP.md` (nine phases; Phase 5 is built, Phase 6 —
+  the professional Windows desktop application with a modernised,
+  localised interface — is next) and stay inside the current phase. The real-hardware
   verification backlog does not block later phases.
 - Make the smallest correct change, do not weaken tests, and report only
   verification that was actually run.

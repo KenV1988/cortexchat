@@ -21,6 +21,14 @@ apps/web
   ├─ packages/agent       (tools, workspace guard, permission engine, task store, runner, MCP client)
   │    ├─ packages/core
   │    └─ packages/db
+  ├─ packages/documents   (type detection, parsers, isolated parsing, OCR, chunker, store, retrieval, folders)
+  │    ├─ packages/core
+  │    └─ packages/db
+  ├─ packages/research    (search providers, URL policy, SafeFetcher, page extraction, outbound check)
+  │    └─ packages/core
+  ├─ packages/artifacts   (file generators, validation, versioned store, exact data analysis)
+  │    ├─ packages/core
+  │    └─ packages/db
   ├─ packages/providers
   │    └─ packages/core
   ├─ packages/system      (Node built-ins only)
@@ -275,6 +283,92 @@ Design decisions:
 Full behaviour: [`AGENTS.md`](AGENTS.md), [`TOOLS.md`](TOOLS.md),
 [`PERMISSIONS.md`](PERMISSIONS.md).
 
+## Knowledge layer (Phase 5)
+
+Three packages, none of which imports a provider, the agent package or
+each other. `apps/web` wires them: `lib/server/knowledge.ts` (stores,
+pipeline, OCR, processing queue, document embeddings),
+`documentTurn.ts` (scope and evidence for a chat turn), `research.ts`
+(the research pipeline) and `appTools.ts` (the agent tools `kb_search`,
+`doc_read`, `data_analyze`, `artifact_create`, `web_search`,
+`web_fetch`). All three are loaded by Node rather than bundled
+(`NODE_LOADED` in `next.config.mjs`), because they use worker threads,
+WebAssembly and native modules.
+
+```
+upload / attachment / approved folder
+        │
+        ▼
+detect.ts            type from the bytes; programs, archives, unknown binary refused
+        ▼
+DocumentStore        file on disk under the data folder; row with status `queued`
+        ▼
+processing queue     in-process, one document at a time; status is the durable state
+        ▼
+isolated.ts          worker thread, time + memory limit ── parsers/* ── ocr.ts (own worker)
+        ▼
+chunker.ts           passages with locators (page / slide / sheet+range / lines / heading)
+        ▼
+document_chunks + document_fts (FTS5)      ──►  embeddings job (local model only, later)
+
+chat turn
+  TurnDocumentSource.scope()      attachments + project collections + picked collections
+        ▼
+  DocumentRetriever               keyword (stems, irregular forms, identifiers) + same-model vectors, fused
+        ▼
+  assembleContext `documents`     numbered evidence [S1]… inside the documents budget
+        ▼
+  model reply ──► checkCitations ──► message_sources (supplied / cited)
+```
+
+Design decisions:
+
+- **Separate from memory.** Documents have their own tables, store,
+  retriever and deletion. Memory extraction never reads them. The only
+  shared code is in `core`: stemming, the context budget and
+  `checkCitations`.
+- **Status is the queue.** Processing is in-process, but a document's
+  `status` row is the durable record; on start, anything `queued` or
+  `processing` is queued again. A cancelled or failed document has no
+  chunks.
+- **Parsing is isolated for availability, not security.** A worker thread
+  with resource limits ends a runaway parser. It is not a sandbox, and
+  `GET /api/system` reports when the memory limit is not in force.
+- **Scope before search.** The set of readable documents is computed
+  before any query and passed into the retriever; there is no unscoped
+  search.
+- **Evidence has one door.** Document passages, OCR text and web pages
+  all reach a prompt as numbered excerpts through the assembler. Agent
+  steps receive them as tool results through `fitTranscript`.
+- **Pictures are a routing requirement, not a category.** A turn with an
+  image attachment passes `requirement` to the router (the model's vision
+  feature and the adapter's `supports.images`). The classifier's
+  `image_understanding`, `ocr` and `audio` categories are still listed as
+  not routable on their own in the registry test; audio remains
+  unavailable.
+- **Research is an agent task with a fixed pipeline.** `runResearch` uses
+  the task store, steps and limits of `packages/agent`, but the model is
+  never given free tools: it plans queries and writes the report; the
+  application searches, fetches, extracts and validates citations.
+- **One fetcher.** Every outside address goes through `SafeFetcher`; the
+  URL policy is pure and unit-tested, and the connection is pinned to the
+  address that was checked.
+- **Files are compiled, not written by a model.** A generator takes a
+  zod-validated specification; `validate.ts` reopens the result with
+  independent readers; the store never overwrites.
+- **Arithmetic belongs to the application.** `analysis/*` computes with
+  exact decimals from a structured request.
+
+Execution places for programs (`packages/agent/src/execution.ts`) are
+described in [`SECURITY.md`](SECURITY.md): built-in, local process (not
+confined), network-isolated process (Linux only, probed at start), and a
+reserved remote container with no implementation.
+
+Full behaviour: [`KNOWLEDGE.md`](KNOWLEDGE.md),
+[`DOCUMENTS.md`](DOCUMENTS.md), [`VISION.md`](VISION.md),
+[`RESEARCH.md`](RESEARCH.md), [`ARTIFACTS.md`](ARTIFACTS.md),
+[`DATA-ANALYSIS.md`](DATA-ANALYSIS.md).
+
 ### Boundaries kept for later phases
 
 Nothing cloud-related was built. What keeps a later move possible: every
@@ -286,10 +380,15 @@ network dependency remain as they are.
 
 ## Known gaps / explicit non-goals of this milestone
 
-- **Multimodal capabilities are classified but not routable** — see
-  README. This is enforced by a test
-  (`packages/core/src/__tests__/registryIntegration.test.ts`) that fails
-  loudly if the registry and the documented gap list drift apart.
+- **The `image_understanding`, `ocr` and `audio` categories are not
+  routable on their own.** A test
+  (`packages/core/src/__tests__/registryIntegration.test.ts`) keeps that
+  list explicit. Since Phase 5 a picture is handled through an attachment
+  and a routing requirement (see the knowledge layer above), and OCR runs
+  in the application; audio is not available.
+- **Folder synchronisation is manual.** The `sync` flag stored with an
+  approved folder is not acted on by any timer or watcher.
+- **No image generation**, and no interface reserved for it.
 - **No standalone Docker trace output.** The Docker image ships the full
   monorepo (source + `node_modules`) rather than Next's minimal
   `output: 'standalone'` trace, because the app reads

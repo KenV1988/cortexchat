@@ -5,8 +5,12 @@ capable model. Read `README.md`, `docs/ARCHITECTURE.md` and
 `DEVELOPMENT-ROADMAP.md` before non-trivial work; the ADRs in `docs/adr/`
 explain the provider interface, routing strategy and memory design,
 `docs/MEMORY.md` describes long-term memory as built, `docs/AGENTS.md`,
-`docs/TOOLS.md` and `docs/PERMISSIONS.md` describe agent tasks, and
-`docs/SECURITY.md` is the threat model.
+`docs/TOOLS.md` and `docs/PERMISSIONS.md` describe agent tasks,
+`docs/KNOWLEDGE.md`, `docs/DOCUMENTS.md` and `docs/VISION.md` describe
+collections, file reading and pictures, `docs/RESEARCH.md` internet
+research, `docs/ARTIFACTS.md` and `docs/DATA-ANALYSIS.md` generated files
+and calculations, `docs/PHASE5-BENCHMARKS.md` what was measured for them,
+and `docs/SECURITY.md` is the threat model.
 
 ## Permanent product requirements
 
@@ -48,10 +52,13 @@ packages/providers   OpenAI / Anthropic / Ollama / llama.cpp / OpenRouter adapte
 packages/db          SQLite schema + migrations (Drizzle ORM), durable job queue, settings and model statistics stores
 packages/memory      Context assembler, recent-message window, hierarchical summarizer, memory store, ingestion gate, extraction validator, retriever, graph, projects, consolidation, export/import, embedding indexer, retrieval benchmark
 packages/agent       Agent tasks: tool registry and tools (files, search, math, programs, Git), workspace guard, permission engine, task store, runner (state machine, limits, verification), profiles, MCP stdio client, control benchmark — depends on core and db only
+packages/documents   File type detection from bytes, parsers (PDF, Office, OpenDocument, text, code, tables, images), isolated parsing in a worker thread, local OCR, chunker, document store, hybrid document retrieval, approved folders, benchmark — depends on core and db
+packages/research    Search providers (SearXNG, Brave), URL policy, SafeFetcher, page extraction, outbound-text check, source labels, benchmark — depends on core only
+packages/artifacts   Generated files (docx, xlsx, pptx, pdf, text formats, charts) with validation and a versioned store; exact data analysis; benchmark — depends on core and db
 packages/eval        Evaluation tasks, graders and runner (`pnpm eval`); developer tool, not used by the app
 config/models.yaml   Model catalog — descriptions and the hosted ladder; installed models are read live
 installers/windows   One-click .bat installer, start/stop/autostart scripts, diagnostics script
-scripts              verify-runtime.mjs (real-runtime check), dev/mock-ollama.mjs (stand-in for manual runs)
+scripts              verify-runtime.mjs (real-runtime check), dev/mock-ollama.mjs (stand-in model runtime), dev/mock-web.mjs (stand-in for the web), e2e/phase5.mjs + phase5-ui.cjs (end-to-end run on the built app)
 ```
 
 ## Commands
@@ -71,6 +78,10 @@ pnpm verify:runtime                    # real-runtime checks against the Ollama 
 pnpm bench:memory --all                # memory retrieval benchmark (no model); thresholds are fixed in packages/memory/src/benchmark
 pnpm bench:agent                       # agent control benchmark (scripted model); criteria are fixed in packages/agent/src/benchmark
 pnpm verify:runtime --app <url> --agent   # adds one small real agent task in a temporary folder
+pnpm bench:documents [--all]           # extraction, OCR, hostile files, keyword retrieval, citations (no model); criteria in packages/documents/src/benchmark
+pnpm bench:research                    # URL policy, fetch limits, page safety, providers (local fixtures, no internet, no model); criteria in packages/research/src/benchmark
+pnpm bench:artifacts                   # generated files reopened by independent readers, exact analysis; criteria in packages/artifacts/src/benchmark
+node scripts/e2e/phase5.mjs --ui       # end to end on the BUILT app (pnpm build + web build first); stand-in model runtime and web; --ui needs Playwright
 ```
 
 After changing `packages/db/src/schema.ts`, generate a migration:
@@ -252,7 +263,85 @@ The web server is started through `apps/web/scripts/start.mjs` (`pnpm dev`,
 - **Agent benchmark criteria are not relaxed to pass**
   (`packages/agent/src/benchmark`), and a scripted-model result is never
   described as what a real model can do.
+- **Documents are not memories.** They live in their own tables and
+  store (`packages/documents`), are searched by their own retriever and
+  are deleted on their own. Nothing in a document, a web page or a
+  generated file is extracted into memory, and nothing in them confirms,
+  supersedes or contradicts a memory.
+- **Evidence enters a prompt only through the assembler's `documents`
+  section** — document passages, OCR text and web pages alike — as
+  numbered excerpts under a data heading, inside the `documents` share of
+  `planContextBudget`. A whole document is never pasted into a prompt.
+- **Document scope is decided in one place:** `scope` in
+  `lib/server/documentTurn.ts` — the conversation's attachments, its
+  project's collections, the collections picked for the message. A hosted
+  model gets attachments and explicitly picked collections only.
+  Retrieval without a scope returns nothing; do not add a search path
+  around it.
+- **Citations are validated by the application.** `checkCitations`
+  (`packages/core`) removes any marker that does not refer to supplied
+  evidence before the reply is stored; `message_sources` records what was
+  supplied and what was cited. Say "supplied" and "cited", never "used"
+  or "verified".
+- **Untrusted content can grant nothing.** A document, an OCR result, a
+  web page, a search result and a file name are data. They cannot change
+  a setting, start a tool or widen a permission; after a task read
+  outside content, every write and program start needs a fresh approval.
+  The planted-instruction label is a warning for the reader, not a
+  defence — do not describe it as one.
+- **An upload is typed by its bytes and parsed in the worker.**
+  `detect.ts` decides the type; the extension only chooses among text
+  formats. Parsers run through `isolated.ts` (worker thread, time and
+  memory limit) and never on the request path. The worker is not a
+  sandbox; report `parseMemoryLimitEnforced()` truthfully. Nothing in a
+  file is executed: no macro, script, formula or external reference.
+- **OCR and document embeddings are local.** Language data comes from the
+  installed npm packages, never a download at run time; document text is
+  embedded only by the local embedding model. No handwriting recognition
+  is claimed.
+- **A picture is "seen" only when the app sent it.** The image
+  requirement in routing uses the model's reported vision feature and the
+  adapter's `supports.images`; no model names in code. A model that cannot
+  see is told so and the reply is marked; never download a vision model
+  without confirmation.
+- **Internet research needs three things:** the task's internet switch, a
+  search service the user configured, and `isLocalOnly()` false. There is
+  no default provider and no scraping of search-result pages. Offline
+  mode is application policy — never describe it as a firewall or as
+  machine-wide network isolation.
+- **Web addresses are fetched only through `SafeFetcher`**
+  (`packages/research`): URL policy on the address, every resolved address
+  and every redirect; the app's own ports always refused; size, time,
+  type and rate limits; robots.txt; no cookies, no JavaScript. Do not add
+  a `fetch` of a model- or page-supplied address anywhere else.
+- **Outgoing research text passes `checkOutbound`.** Secrets are refused;
+  text the task read privately is not sent without the user's approval of
+  exactly that text. The check is word-based and bounded — say so.
+- **Research limits are fixed** (`RESEARCH_LIMITS`): searches, sources and
+  rounds, with a ceiling. No unlimited mode. Source labels are a rule of
+  thumb about the address, not a verdict on the content.
+- **Generated files are built by the application from a validated
+  specification,** never from bytes a model wrote. They contain no macros
+  and no scripts, formulas pass `checkFormula`, each file is reopened and
+  checked before it is offered, and a stored file is never overwritten —
+  a new generation is a new version. Files are written only under the
+  app's own `artifacts/` folder and downloaded as attachments.
+- **Numbers in an analysis are computed by the application**
+  (`packages/artifacts/src/analysis`, exact decimals). A model chooses the
+  operation; it never does the arithmetic, and no generated code is run.
+  A missing column is an error, not a guess.
+- **`@cortexchat/documents`, `@cortexchat/research` and
+  `@cortexchat/artifacts` are webpack externals** (`NODE_LOADED` in
+  `apps/web/next.config.mjs`): they use worker threads, WebAssembly and
+  native modules and must be loaded by Node, not bundled.
+- **Image generation does not exist.** Do not add a button, a setting or
+  a sentence that implies it.
+- **Document, research and artifact benchmark criteria are not relaxed to
+  pass,** and a result against `mock-web.mjs` or `mock-ollama.mjs` is
+  never reported as evidence about the internet or a model
+  (`docs/PHASE5-BENCHMARKS.md`).
 - **Stay inside the current roadmap phase** (`DEVELOPMENT-ROADMAP.md`) and
   update that file's status section when a phase's work lands.
-- Keep `README.md` and `docs/` in sync when behaviour or commands change.
+- Keep `README.md`, `docs/` and the list of documents at the top of this
+  file in sync when behaviour or commands change.
   `docs/PRD.et.md` is the Estonian version of `docs/PRD.md`.

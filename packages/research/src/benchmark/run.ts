@@ -693,13 +693,16 @@ function htmlSection(): Check[] {
   // Malformed and oversized input must not throw or hang.
   const started = Date.now();
   let survived = true;
+  let deepText = '';
   try {
-    for (const bad of ['', '<', '<html', '<p>unclosed <b>tags <i>everywhere', '\u0000\u0001\u0002', `${'<div>'.repeat(20_000)}deep${'</div>'.repeat(20_000)}`, `<p>${'x'.repeat(3_000_000)}</p>`, '<script>while(true){}</script><p>after an endless loop that is never run</p>']) {
+    for (const bad of ['', '<', '<html', '<p>unclosed <b>tags <i>everywhere', '\u0000\u0001\u0002', `<p>${'x'.repeat(3_000_000)}</p>`, '<script>while(true){}</script><p>after an endless loop that is never run</p>']) {
       extractPage(bad, 'https://example.com/');
     }
+    deepText = extractPage(`${'<div>'.repeat(20_000)}text at the bottom of 20,000 nested elements${'</div>'.repeat(20_000)}`, 'https://example.com/').text;
   } catch {
     survived = false;
   }
+  checks.push({ name: 'a page nested 20,000 elements deep keeps its text', ok: deepText.includes('text at the bottom of 20,000 nested elements') });
   checks.push({ name: 'malformed, deeply nested and very large pages are handled without an error, and a script with an endless loop is never run', ok: survived && Date.now() - started < 20_000, detail: `${Date.now() - started} ms` });
   return checks;
 }

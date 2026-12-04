@@ -122,8 +122,11 @@ resolve to one thing for the check and another for the request (DNS
 rebinding).
 
 `CORTEXCHAT_RESEARCH_ALLOWED_PRIVATE_HOSTS` is the only exception: an
-exact `host:port` list for a service on your own network that research may
-read, such as your SearXNG instance. Leave it empty otherwise.
+exact `host:port` list of services on your own computer or network whose
+*pages* research may read — an internal wiki, for example. Leave it empty
+otherwise. Your SearXNG instance does not need to be listed: its address
+is something you configured, and search requests go to exactly that
+address and nowhere else.
 
 **Limits per request:** 15 seconds; 5 MB after decompression; 5 redirects;
 at least 1 second between requests to the same host; 4 requests at a time.

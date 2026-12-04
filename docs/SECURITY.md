@@ -18,11 +18,11 @@ This page says what it protects against, how, and what it does not cover.
 | Threat | Defence | Where |
 | --- | --- | --- |
 | **Another device on your network opens the app** | The server listens on `127.0.0.1` only. It listens on the network only when `CORTEXCHAT_NETWORK_ACCESS=true` **and** a password of 12+ characters is set; otherwise the launcher refuses to start. | `apps/web/scripts/start.mjs` |
-| **A website you visit sends requests to the app on localhost (CSRF)** | State-changing requests must carry this app's own `Origin` (or no browser origin at all) and `Sec-Fetch-Site: same-origin`. Bodies must be `application/json`, which a cross-site page cannot send without a CORS preflight the app never answers. The session cookie is `SameSite=Lax`, `HttpOnly`. | `apps/web/lib/security/policy.ts` |
+| **A website you visit sends requests to the app on localhost (CSRF)** | State-changing requests must carry this app's own `Origin` (or no browser origin at all) and `Sec-Fetch-Site: same-origin`. Bodies must be `application/json` — or `application/octet-stream` on the file-upload routes only — neither of which a cross-site page can send without a CORS preflight the app never answers. The session cookie is `SameSite=Lax`, `HttpOnly`. | `apps/web/lib/security/policy.ts` |
 | **DNS rebinding** (an attacker's domain re-pointed at 127.0.0.1) | The `Host` header must be `localhost`, `127.0.0.1` or `[::1]` — or, in network mode, one listed in `CORTEXCHAT_ALLOWED_HOSTS` when that is set. Anything else gets 403. | `policy.ts` |
 | **Unauthenticated access in network mode** | Every page and API call needs a signed session cookie (HMAC-SHA256, 30 days). Only the sign-in page is public. Wrong passwords are slowed down: after 5 failures, attempts are locked out for 30 s, doubling up to 15 min. Changing the password or `SESSION_SECRET` signs every device out. | `policy.ts`, `lib/security/session.ts`, `app/api/auth/login` |
 | **Model output or retrieved text leaking data** (e.g. a markdown image pointing at an attacker's server, carrying your text in its URL) | Content-Security-Policy: images, scripts and connections only from the app itself; the app cannot be framed by other sites. Remote images in replies therefore do not load. | `apps/web/next.config.mjs` |
-| **Malformed or oversized requests** | Every route validates its body against a schema (unknown fields rejected). Bodies over 1 MB (`CORTEXCHAT_MAX_BODY_BYTES`) are refused, measured on the bytes actually read. | `apps/web/lib/server/http.ts` |
+| **Malformed or oversized requests** | Every route validates its body against a schema (unknown fields rejected). Bodies over 1 MB (`CORTEXCHAT_MAX_BODY_BYTES`) are refused, measured on the bytes actually read; file uploads have their own limit (`CORTEXCHAT_MAX_UPLOAD_BYTES`, at most 50 MB). | `apps/web/lib/server/http.ts` |
 | **Internal details in error messages** | In production, unexpected errors return a generic message with a reference id; the full error goes to the server log only. `/api/health` reports status, not secrets or paths. | `http.ts` |
 | **Private text sent to a cloud service without you noticing** | Hosted models are used only if you configured a key; every cloud reply is labelled. `CORTEXCHAT_LOCAL_ONLY=true` disables hosted chat models and hosted embeddings entirely. Background summaries of a locally answered conversation are only ever made by a local model. | `apps/web/lib/server/providers.ts`, `jobs.ts`, `packages/memory/src/embeddings/resolve.ts` |
 | **A "local" runtime that is not actually local** (a mistyped or hostile `OLLAMA_BASE_URL` / `LLAMACPP_BASE_URL`) | The runtime address must be `http(s)`, without embedded credentials, and point at this computer. Any other host is refused — for chat, model management and memory indexing — unless you list it in `CORTEXCHAT_TRUSTED_RUNTIME_HOSTS`. | `packages/providers/src/urlPolicy.ts` |
@@ -60,15 +60,70 @@ it may be steered by text it reads.
 | A malicious MCP server | Local stdio only; never installed or started without approval; its descriptions and results are untrusted data; every tool call needs permission | The server process itself is unconfined and runs as the user |
 | The task claims work it did not do | The result page and stored memory are built from tool results; the model's summary is labelled unverified | — |
 
-**Isolation: there is none.** A program started by an agent task is an
-ordinary process under your account. It is not in a container, a Windows
-Job Object, AppContainer or a restricted token, and it is not cut off from
-the network or from files outside the workspace. cortexchat controls which
-program starts, with which arguments, and that you saw it first. Do not
-approve a program you would not run yourself. A real sandbox is planned
-with the desktop application (Phase 6).
+**Isolation: on Windows and macOS there is none.** A program started by
+an agent task is an ordinary process under your account. It is not in a
+container, a Windows Job Object, AppContainer or a restricted token, and
+it is not cut off from the network or from files outside the workspace.
+cortexchat controls which program starts, with which arguments, and that
+you saw it first. Do not approve a program you would not run yourself. A
+real sandbox is planned with the desktop application (Phase 6).
+
+**Where a program runs** (`packages/agent/src/execution.ts`; reported by
+`GET /api/system` under `agents.execution`):
+
+| Place | What it confines | Available |
+| --- | --- | --- |
+| Built-in tools | Run inside cortexchat; reach only paths the workspace guard returned; start no program | Always |
+| Local process | **Nothing.** An ordinary process under your account | Always |
+| Network-isolated process | The network only: the program starts in an empty network namespace and cannot open connections. **Files are not isolated** | Linux only, and only if a probe at start-up shows the system allows it. Not on Windows or macOS |
+| Remote container | — | Reserved name; no implementation; never selected |
+
+How the place is chosen: in offline mode a program that needs the network
+is refused; any other program runs network-isolated, or — where that is
+not available — **is not started at all**. After a task has read outside
+content, a program that does not need the network runs network-isolated
+when that is available, and otherwise as a local process (with a fresh
+approval either way). In every other case it is a local process.
+
+None of these is a sandbox, and the app does not call one so.
 
 Measurements of these controls: [`AGENT-BENCHMARKS.md`](AGENT-BENCHMARKS.md).
+
+## Documents, pictures and research (Phase 5)
+
+Files you upload, pictures, and web pages are all **untrusted content**:
+they may be malformed on purpose, and their text may be written to steer
+a model.
+
+| Threat | Defence | Limit |
+| --- | --- | --- |
+| A program or script disguised as a document (`invoice.pdf.exe`, a renamed executable) | The type is decided from the file's bytes; programs, installers, scripts recognised by content, archives and unknown binary data are refused and not stored | A file that really is a document of a supported type is accepted whatever it contains |
+| A file built to exhaust memory or time (zip bomb, deeply nested XML, a huge sheet, a parser loop) | Limits on entries, unpacked size, compression ratio, XML part size and depth, pages, rows, text; parsing in a separate worker thread with a time and memory limit | **A worker thread is not a sandbox** — it protects availability only. The memory limit is not in force when Node was started with a global heap option; `GET /api/system` says which |
+| Macros, scripts, formulas, embedded objects or external links in a document | Never run, evaluated or followed. Macro-enabled files are read as data | — |
+| A path inside an archive-based file escaping the store (`../..`) | Office and OpenDocument files are unpacked in memory only; entry names are never used as paths on disk | — |
+| A stored file running in the app's own origin when opened | Downloads are attachments with `nosniff` and a Content-Security-Policy that allows nothing; only PNG, JPEG, WebP, PDF and plain text may display inline; HTML, SVG and XML are always downloads | — |
+| **Prompt injection in a document, a picture's text or a web page** | Not solved by detection. Such text enters a prompt only as numbered evidence under a data heading, below the app's rules; it cannot grant a permission or start a tool. A research run has no tools beyond search and retrieval. In an agent task, once outside content was read, every write and program start needs a fresh approval and standing grants stop applying. A pattern scan adds a warning label, nothing more | A model can still be misled into writing something false, or into *asking* for a harmful step, which you then see |
+| Invented citations | Every marker is checked against the evidence actually supplied; unknown markers are removed before the reply is stored | A real citation does not prove the sentence matches its source |
+| One project's documents appearing in another conversation | Scope is computed before any search: attachments, the project's collections, collections picked for the message. No unscoped search exists | A conversation that may read a collection may read all of it |
+| Project documents sent to a cloud service unnoticed | With a hosted model only attachments and explicitly picked collections are supplied, and the reply says what was withheld. Document embeddings and OCR are local only | What you attach or pick for a hosted reply is sent to that service |
+| An approved folder exposing secrets | Drive roots, the home folder, system folders, the app's data and known secret folders cannot be approved; hidden entries, links, key files and `.env` files are never indexed | A list of names, not a secret detector: a password in `notes.txt` is indexed |
+| Deleted documents lingering | Deleting removes the file, all versions, text, passages, index entries, vectors, thumbnails and the source copies under earlier replies | A reply that quoted the document keeps its own text |
+| **Server-side request forgery** — a search result or a page sending the app to an internal address | http/https only; loopback, private, link-local, metadata and internal names refused, on the address, on every address it resolves to, and on every redirect; the connection is pinned to the checked address; the app's own port and the model runtime are always refused | Hosts you list in `CORTEXCHAT_RESEARCH_ALLOWED_PRIVATE_HOSTS` are readable |
+| A hostile web server (endless or huge response, redirect loop, binary download) | 15 s, 5 MB after decompression, 5 redirects, text-like content types only, per-host rate limit; no scripts run; no cookies or credentials sent | — |
+| Private data leaking into a search query | Secrets are refused. Text the task read from memory, documents or files is not sent unless you typed it or approve exactly that text; a research run leaves such a query out | **Word-based.** A private fact the model rewords is not recognised |
+| Research running when you did not want the internet used | Needs a configured search service, the internet switch for that task, and offline mode off; fixed limits on searches and sources | — |
+| A generated file carrying something executable | Built by the app from a validated specification: no macros, no scripts, no external references; formulas checked; reopened and validated before it is offered; never overwrites | The words and numbers a model put in the specification can be wrong |
+| Wrong arithmetic presented as fact | Calculations on tables are done by the application in exact decimals; a missing column is an error | The sentence a model writes around a figure is still the model's |
+
+**What offline mode does and does not do for research.** In local-only or
+Private offline mode the app refuses research and the web tools before
+any request is made. That is a rule inside the application. It is not a
+firewall and not machine-wide network isolation: it does not stop the
+operating system, Ollama or any other program from using the network.
+
+Measurements: [`PHASE5-BENCHMARKS.md`](PHASE5-BENCHMARKS.md). Details:
+[`DOCUMENTS.md`](DOCUMENTS.md), [`KNOWLEDGE.md`](KNOWLEDGE.md),
+[`RESEARCH.md`](RESEARCH.md), [`ARTIFACTS.md`](ARTIFACTS.md).
 
 ## Local-only and Private offline
 
@@ -87,16 +142,20 @@ the internet, and it cannot stop Ollama itself from contacting its own
 servers — set `OLLAMA_NO_CLOUD=1` for Ollama if you want that off at the
 source (the Docker setup does).
 
-Models run with whatever permissions the app gives them. There are no
-tools yet, so a model can only produce text; when tools arrive
-(roadmap Phase 4) they must be granted by the permission system, never by
-model output, a stored memory or a mode.
+Models run with whatever permissions the app gives them. Tools are
+granted by the permission system, never by model output, a stored memory,
+a document, a web page or a mode.
 
 For agent tasks, local-only mode also means: a task cannot be given a
-hosted model; a tool that needs the network (`git_push`, a network program,
-a package install) is refused before it starts, without an approval being
-offered. A program that *is* allowed to start is not network-isolated by
-cortexchat. Remote MCP servers cannot be connected in any mode.
+hosted model; internet research cannot be started; a tool that needs the
+network (`web_search`, `web_fetch`, `git_push`, a network program, a
+package install) is refused before it starts, without an approval being
+offered. A program that may start is started network-isolated where the
+system offers that (Linux, verified at start-up); where it does not —
+**including Windows today** — programs are not started at all in
+local-only mode. An MCP server is refused in local-only mode unless it
+was started network-isolated. Remote MCP servers cannot be connected in
+any mode.
 
 ## Turning on network access (phone, second PC)
 
@@ -130,10 +189,17 @@ published beyond the host's loopback interface.
 - **Other programs running as you** can read the database and call the
   local API directly. The request checks defend against browsers and other
   machines, not against malware already on the computer.
-- **Prompt injection** in text you paste or (later) documents you load can
-  still mislead the model. The CSP limits what a misled model can make the
-  browser do; there are no tools or file access for it to abuse yet. Tool
-  use must come with its own permission system.
+- **Prompt injection** in text you paste, documents you load or web pages
+  a research task reads can still mislead the model. The CSP limits what
+  a misled model can make the browser do, and the permission system
+  limits what it can make the application do; neither makes its text
+  trustworthy.
+- **Offline mode is application policy,** not a firewall. See above.
+- **Research was checked against local fixtures only,** never against
+  real websites or a real search engine.
+- **The parsing worker and the network namespace are not sandboxes.**
+- **Documents, pictures and generated files are stored unencrypted** in
+  the data folder, like the database.
 - **The instruction-like-text filter is pattern-based.** It stops the
   known forms; treat it as one layer. The stronger protection is that
   memory is always presented as data and can grant nothing.

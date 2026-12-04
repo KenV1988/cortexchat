@@ -22,6 +22,7 @@
     "bench:memory": "node packages/memory/dist/benchmark/cli.js",
     "bench:agent": "node packages/agent/dist/benchmark/cli.js",
     "bench:artifacts": "node packages/artifacts/dist/benchmark/cli.js",
+    "bench:research": "node packages/research/dist/benchmark/cli.js",
     "bench:documents": "node packages/documents/dist/benchmark/cli.js"
   },
   "devDependencies": {

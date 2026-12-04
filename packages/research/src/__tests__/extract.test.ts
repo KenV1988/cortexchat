@@ -165,3 +165,58 @@ describe('extractPage: dates and canonical', () => {
     expect(table && table.type === 'table' && table.columns.length).toBe(5);
   });
 });
+
+describe('extractPage: deeply nested pages', () => {
+  // Regression: 20,000 nested elements ended the extraction with "Maximum call
+  // stack size exceeded"; once that was fixed, the same page held the process
+  // for over a minute and its text was dropped without a word.
+  it('reads a page nested 20,000 elements deep without an error, quickly, and keeps its text', () => {
+    const html = `<html><body>${'<div>'.repeat(20_000)}The text at the very bottom of the page.${'</div>'.repeat(20_000)}</body></html>`;
+    const started = Date.now();
+    const page = extractPage(html, 'https://example.com/deep');
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(page.text).toContain('The text at the very bottom of the page.');
+  });
+
+  it('still removes hidden text and scripts at any depth', () => {
+    const html = `<html><body>${'<div>'.repeat(5000)}<p>Visible bottom text of the page.</p><p style="display:none">HIDDEN-DEEP</p><script>DEEP-SCRIPT()</script>${'</div>'.repeat(5000)}</body></html>`;
+    const page = extractPage(html, 'https://example.com/deep');
+    expect(page.text).toContain('Visible bottom text of the page.');
+    expect(JSON.stringify(page)).not.toMatch(/HIDDEN-DEEP|DEEP-SCRIPT/);
+    expect(page.hiddenRemoved).toBe(1);
+  });
+
+  it('keeps text below the block-walk depth as a paragraph instead of dropping it', () => {
+    const html = `<html><body><main>${'<div>'.repeat(100)}<p>First paragraph, a hundred levels down.</p><p>Second paragraph, also a hundred levels down.</p>${'</div>'.repeat(100)}</main></body></html>`;
+    const page = extractPage(html, 'https://example.com/deep');
+    expect(page.text).toContain('First paragraph, a hundred levels down.');
+    expect(page.text).toContain('Second paragraph, also a hundred levels down.');
+  });
+});
+
+describe('extractPage: pages without an <html> element', () => {
+  // Regression: the parser took the first element as the document root, the
+  // body was then empty, and the page came back with no text at all.
+  it.each([
+    ['a single div', '<div>Hello from a page without html.</div>'],
+    ['paragraphs', '<p>Hello from a page without html.</p><p>Second paragraph here.</p>'],
+    ['a doctype and then content', '<!DOCTYPE html>\n<div><p>Hello from a page without html.</p></div>'],
+    ['bare text', 'Hello from a page without html.'],
+    ['an article', '<article><h1>Title here</h1><p>Hello from a page without html.</p></article>'],
+  ])('reads %s', (_name, html) => {
+    const page = extractPage(html, 'https://example.com/fragment');
+    expect(page.text).toContain('Hello from a page without html.');
+  });
+
+  it('still removes scripts and hidden text from such a page', () => {
+    const page = extractPage('<div>Visible words of the fragment.<script>FRAG-SCRIPT()</script><span hidden>FRAG-HIDDEN</span></div>', 'https://example.com/fragment');
+    expect(page.text).toContain('Visible words of the fragment.');
+    expect(JSON.stringify(page)).not.toMatch(/FRAG-SCRIPT|FRAG-HIDDEN/);
+  });
+
+  it('reads the title of a page that has head content but no html element', () => {
+    const page = extractPage('<title>Fragment title</title><p>Hello from a page without html.</p>', 'https://example.com/fragment');
+    expect(page.title).toBe('Fragment title');
+    expect(page.text).toContain('Hello from a page without html.');
+  });
+});

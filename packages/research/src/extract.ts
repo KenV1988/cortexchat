@@ -89,6 +89,23 @@ function httpUrl(value: string | null | undefined, base: string): string | undef
   }
 }
 
+/** Above this nesting depth the readability pass is skipped (its cost is quadratic in depth). */
+const MAX_READABILITY_DEPTH = 256;
+/** How deep the block walk descends before it takes the rest of a branch as one paragraph. */
+const MAX_VISIT_DEPTH = 60;
+
+/** Deepest element nesting in the document, in one pass over the elements in document order. */
+function nestingDepth(document: El): number {
+  const depths = new Map<unknown, number>();
+  let max = 0;
+  for (const el of document.querySelectorAll('*')) {
+    const depth = (depths.get(el.parentNode) ?? 0) + 1;
+    depths.set(el, depth);
+    if (depth > max) max = depth;
+  }
+  return max;
+}
+
 function removeHidden(document: El): number {
   let removed = 0;
   // An explicit stack, not recursion: a page nested tens of thousands of
@@ -199,7 +216,11 @@ export function extractPage(html: string, baseUrl: string, options: ExtractOptio
 
   let { document } = parseHTML(source) as { document: El };
   // A fragment without an <html> element gets one, so the rest can rely on a document tree.
-  if (!document.documentElement) ({ document } = parseHTML(`<!doctype html><html><head></head><body>${source}</body></html>`) as { document: El });
+  // The parser takes the first element as the root whatever it is, so a page that starts with <div> or <p> would lose
+  // its text when the body is looked for.
+  if (document.documentElement?.tagName !== 'HTML') {
+    ({ document } = parseHTML(`<!doctype html><html><head></head><body>${source.replace(/^\s*<!doctype[^>]*>/i, '')}</body></html>`) as { document: El });
+  }
 
   // ---- metadata (read before anything is removed) ----
   const dateSources: string[] = [];
@@ -310,6 +331,11 @@ export function extractPage(html: string, baseUrl: string, options: ExtractOptio
   let articleTitle: string | undefined;
   let byline: string | undefined;
   try {
+    // Readability's cost grows with the square of the nesting depth: a small
+    // page of some thousand nested elements would hold the process for
+    // seconds to minutes. No article is nested that deep, so such a page
+    // goes straight to the plain walk below.
+    if (nestingDepth(document) > MAX_READABILITY_DEPTH) throw new Error('nested too deeply');
     const copy = parseHTML(String(document.toString())) as { document: El };
     const article = new Readability(copy.document, { charThreshold: 200, keepClasses: true }).parse();
     if (article?.content && clean(article.textContent).length >= 200) {
@@ -351,8 +377,18 @@ export function extractPage(html: string, baseUrl: string, options: ExtractOptio
   const hasBlockChild = (el: El): boolean => [...(el.children ?? [])].some((c: El) => BLOCK_TAGS.has(c.tagName) || ['DIV', 'SECTION', 'ARTICLE', 'MAIN', 'FIGURE', 'LI', 'TR'].includes(c.tagName));
 
   const visit = (el: El, depth: number): void => {
-    if (!el || blocks.length >= maxBlocks || depth > 60) return;
+    if (!el || blocks.length >= maxBlocks) return;
     const tag: string = el.tagName ?? '';
+    if (depth > MAX_VISIT_DEPTH) {
+      // Too deep to keep descending: keep the text as one paragraph rather than drop it.
+      const text = clean(el.textContent).slice(0, 6000);
+      if (text.length >= 2) {
+        const loc = locator();
+        blocks.push({ type: 'paragraph', text, locator: loc });
+        collectLinks(el, loc);
+      }
+      return;
+    }
     if (/^H[1-6]$/.test(tag)) {
       const text = clean(el.textContent).slice(0, 300);
       if (!text) return;

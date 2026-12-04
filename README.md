@@ -161,6 +161,40 @@ escalation; omit them and it runs entirely offline against Ollama.
   your account; this is not a sandbox.
   ([docs/AGENTS.md](docs/AGENTS.md), [docs/TOOLS.md](docs/TOOLS.md),
   [docs/PERMISSIONS.md](docs/PERMISSIONS.md))
+- **Documents and knowledge collections** — attach a file to a message or
+  keep collections of documents the assistant can look things up in. PDF,
+  Word, Excel, PowerPoint, OpenDocument, CSV, Markdown, HTML, JSON, YAML,
+  XML and source code are read on this computer; the type is decided from
+  the file's bytes, not its name. Replies cite the passages they were
+  given as `[S1]`, `[S2]`; the app checks every marker, removes invented
+  ones, and shows which passages were supplied and which were cited. A
+  conversation reads only its own attachments, its project's collections
+  and the collections you picked. Documents are not memories.
+  ([docs/KNOWLEDGE.md](docs/KNOWLEDGE.md),
+  [docs/DOCUMENTS.md](docs/DOCUMENTS.md))
+- **Pictures and OCR** — attach, drop or paste a picture. Text in pictures
+  and scanned PDF pages is recognised locally in Estonian and English. A
+  turn with a picture goes to an installed model that accepts pictures;
+  if there is none, the reply says the model could not see the picture and
+  had only the recognised text. No handwriting recognition.
+  ([docs/VISION.md](docs/VISION.md))
+- **Internet research, off by default** — with a search service you
+  configured (your own SearXNG, or a Brave Search API key) and after you
+  confirm it for that one task, a research task searches, reads the pages
+  and writes a report with numbered sources and their dates. Private and
+  internal addresses are refused, page text is treated as untrusted data,
+  runs stop at fixed limits, and it is refused entirely in local-only
+  mode. Checked against a local fixture — **not against the real
+  internet**. ([docs/RESEARCH.md](docs/RESEARCH.md))
+- **Real files out** — save a reply as Word, PDF, PowerPoint, Excel,
+  Markdown or text. The application builds the file itself, reopens it to
+  check it, never puts a macro or script in it, and never overwrites an
+  earlier version. ([docs/ARTIFACTS.md](docs/ARTIFACTS.md))
+- **Exact calculations on spreadsheets** — totals, groups, filters,
+  duplicates and data-quality checks over an Excel or CSV table, computed
+  by the application in decimal arithmetic, with Estonian and English
+  number formats understood. No model does the arithmetic and no generated
+  code is run. ([docs/DATA-ANALYSIS.md](docs/DATA-ANALYSIS.md))
 - **Dark/light theme, markdown, code highlighting, conversation
   history/folders/pinning** — the baseline ChatGPT-like UX.
 - **Installable on desktop, Android, and iOS** — a PWA manifest, icons,
@@ -199,19 +233,28 @@ honest list of what's next and in what order.
   [docs/AGENT-BENCHMARKS.md](docs/AGENT-BENCHMARKS.md).
 - **Commands an agent runs are not sandboxed.** A program you approve runs
   under your account and can do what you can do.
-- **No internet research, document ingestion or image input yet** (Phase 5).
+- **Documents, pictures and research have not been used with a real
+  model.** Reading files, OCR, search, citation checking, file generation
+  and calculations are measured without a model; the end-to-end run uses
+  stand-ins for the model runtime and for the internet. How well a real
+  model answers from documents, understands a picture or writes a research
+  report is unknown. See
+  [docs/PHASE5-BENCHMARKS.md](docs/PHASE5-BENCHMARKS.md).
+- **Offline mode is a rule of the app, not a firewall.** It stops the
+  app's own requests; it does not cut the computer off from the network.
+- **Folders are synchronised only when you ask;** there is no background
+  watcher.
+- **No image generation, audio or video.**
 - **Model sizes in the catalog are not first-hand** and memory needs are
   estimates until a model has run once. See [docs/MODELS.md](docs/MODELS.md).
 - **Limits are checks before loading, not a hard cap.** Windows does not
   stop Ollama from using more memory or CPU afterwards.
 - **The interface is English-only** for now.
 
-- **Image understanding, OCR, and audio transcription are classified but
-  not usable yet.** The router's classifier recognizes these categories
-  and vision-capable local models are detected, but no file upload is
-  wired into the chat UI — requests are only ever text.
-  When no installed model can handle such a request, routing raises a
-  typed `NoCapableModelError` rather than silently mishandling it.
+- **Pictures reach a model only through Ollama.** The llama.cpp and
+  hosted adapters send text only; a model behind them gets the recognised
+  text, and the reply says so. Audio transcription is classified by the
+  router but not available.
 - **Single user, one password.** By default the app is reachable only
   from the computer it runs on. Network access is opt-in and protected by
   one shared password — there are no accounts and no built-in HTTPS, so
@@ -234,6 +277,13 @@ honest list of what's next and in what order.
 - [Security model and network access](docs/SECURITY.md)
 - [Local models: catalog, sources, what is verified](docs/MODELS.md)
 - [Long-term memory](docs/MEMORY.md)
+- [Knowledge collections](docs/KNOWLEDGE.md) ·
+  [Documents and formats](docs/DOCUMENTS.md) ·
+  [Pictures and vision](docs/VISION.md)
+- [Internet research](docs/RESEARCH.md)
+- [Generated files](docs/ARTIFACTS.md) ·
+  [Data analysis](docs/DATA-ANALYSIS.md)
+- [Phase 5 benchmarks](docs/PHASE5-BENCHMARKS.md)
 - [Agent tasks](docs/AGENTS.md) · [Tools](docs/TOOLS.md) ·
   [Permissions and MCP](docs/PERMISSIONS.md) ·
   [Agent benchmarks](docs/AGENT-BENCHMARKS.md)
@@ -257,6 +307,10 @@ packages/system       Hardware detection, memory budget, model fit, scheduler
 packages/providers    OpenAI / Anthropic / Ollama / llama.cpp / OpenRouter adapters
 packages/db           SQLite schema + migrations (Drizzle ORM), settings
 packages/memory       Context assembly, summaries, long-term memory
+packages/agent        Agent tasks: tools, permissions, runner
+packages/documents    File type detection, parsers, OCR, chunking, document search
+packages/research     Search providers, safe fetcher, page extraction
+packages/artifacts    Generated files (Word, Excel, PowerPoint, PDF, …) and exact data analysis
 packages/eval         Evaluation tasks and runner (`pnpm eval`)
 config/models.yaml    The model catalog; installed models are read live
 ```
@@ -280,7 +334,17 @@ pnpm verify:runtime                     # needs a real Ollama
 pnpm verify:runtime --app http://127.0.0.1:3000 --agent   # plus one small real agent task
 pnpm bench:memory --all                 # memory retrieval benchmark, no model needed
 pnpm bench:agent                        # agent control benchmark, scripted model, no model needed
+pnpm bench:documents                    # extraction, OCR, hostile files, keyword retrieval; no model
+pnpm bench:research                     # address rules, fetch limits, page safety; local fixtures only
+pnpm bench:artifacts                    # generated files reopened by independent readers; exact analysis
+node scripts/e2e/phase5.mjs --ui        # end to end on the built app; stand-in model runtime and web
 ```
+
+Internet research is configured in `.env` (all optional, all empty by
+default): `CORTEXCHAT_SEARCH_PROVIDER`, `CORTEXCHAT_SEARXNG_URL`,
+`BRAVE_SEARCH_API_KEY`, `CORTEXCHAT_RESEARCH_ALLOWED_PRIVATE_HOSTS`.
+`CORTEXCHAT_MAX_UPLOAD_BYTES` lowers the largest accepted file. See
+`.env.example`.
 
 Generating a new DB migration after changing `packages/db/src/schema.ts`:
 
@@ -300,8 +364,12 @@ running — not stubbed):
 (Superseded by the nine-phase list in DEVELOPMENT-ROADMAP.md. Phase 3,
 intelligent persistent memory, and Phase 4, advanced reasoning and
 autonomous agents with tools, are implemented and awaiting verification
-with a real model on Windows; Phase 5 is documents, vision and internet
-research. Items 3 and 4 below are what Phase 4 built, without a sandbox.)
+with a real model on Windows; Phase 5 — documents, vision, internet
+research, generated files and data analysis — is built, with the same
+verification outstanding. Phase 6, the professional Windows desktop
+application with a modernised, localised interface, is next and not
+started. Items 1 to 4 below are what Phases 4 and 5 built, without a
+sandbox and without audio.)
 
 1. **Multimodal**: image upload, a vision-capable adapter, OCR, audio
    transcription — closing the gap noted above.
