@@ -20,8 +20,11 @@ apps/web
   │    └─ packages/db
   ├─ packages/providers
   │    └─ packages/core
+  ├─ packages/system      (Node built-ins only)
   ├─ packages/db
   └─ packages/core
+
+packages/eval  ── packages/core, packages/providers   (developer tool; the app does not import it)
 ```
 
 `packages/core` has zero dependencies on any other workspace package — it
@@ -47,13 +50,22 @@ place that wires a specific choice of each together (`lib/server/*.ts`).
    which wires the process singletons into `runChatTurn()`
    (`lib/server/chatTurn.ts`) — the pipeline itself, with every dependency
    injected so it is tested without Next, a network or a model.
-3. **Routing**: `Router.route(history, { minContextWindow })`
+3. **Routing**: `Router.route(history, options)`
    (`packages/core/src/router.ts`) runs the classifier on the **latest
-   user message only**, determines the minimum tier the category requires,
-   escalates on low confidence, and picks the cheapest *available* model
-   at or above that tier from `config/models.yaml`. The size of the stored
-   conversation plays no part: what is sent is bounded in the next step.
-   Pure and synchronous — no network I/O.
+   user message only** (English and Estonian patterns), determines the
+   minimum tier the category requires, escalates on low confidence, and
+   picks a model from the live registry (see "Runtime layer" below)
+   according to the mode: Auto and Fast take the cheapest capable model,
+   Balanced a mid-size one, Deep Think the strongest, Coding the best for
+   code, Private offline only local ones. A model the user chose
+   explicitly is used or refused with a reason. The size of the stored
+   conversation plays no part: what is sent is bounded later. Pure and
+   synchronous — no network I/O.
+3a. **Scheduling and resource guard**: the turn takes a slot in the
+   `InferenceScheduler` at `user` priority, then `prepareCall()` checks
+   that the model fits the memory budget (unloading other models first if
+   needed), chooses the context window and passes the thread limit and
+   idle-unload time to the runtime.
 4. **Memory retrieval**: `SqliteMemoryStore.retrieve()` combines a keyword
    ranking with a vector ranking (when a query embedding is available) by
    reciprocal rank fusion, so memories without a vector are still found.
@@ -62,8 +74,8 @@ place that wires a specific choice of each together (`lib/server/*.ts`).
    (`packages/core`): system text, conversation summary, memories,
    document excerpts, tool definitions, recent messages and the reply
    reserve all count against the window the model actually runs with. For
-   local models that window is capped by installed RAM
-   (`localContextCap`) and sent to Ollama as `num_ctx`. Recent messages
+   local models that window is the one the resource guard chose from free
+   memory, sent to Ollama as `num_ctx`. Recent messages
    are one unbroken run ending at the latest; older ones are represented
    by the stored summary, or by short excerpts until a summary exists;
    every omission is marked in the prompt and reported to the UI.
@@ -73,6 +85,15 @@ place that wires a specific choice of each together (`lib/server/*.ts`).
    the user presses Stop or when the model produces nothing for
    `CORTEXCHAT_STALL_TIMEOUT_MS`. The client (`lib/client/chatStream.ts`)
    turns every possible ending into one definite outcome.
+6a. **Recovery and review**: if a local call fails for lack of memory the
+   turn is retried once with half the context, then with another local
+   model; a hosted model is never substituted. In Deep Think mode the
+   finished draft is checked once by the same model, for the kinds of
+   request where a second look catches real errors; if the check produces
+   a corrected answer it replaces the draft (`revision` event). Text a
+   model marks as thinking is streamed separately (`thinking` events) and
+   is not stored as part of the answer; nothing is invented when a model
+   has none.
 7. **Persistence**: the assistant's text and routing metadata are written
    to `messages`. A reply that was stopped, cut off or failed mid-way is
    still saved, with `status` `partial` or `error`.
@@ -83,6 +104,42 @@ place that wires a specific choice of each together (`lib/server/*.ts`).
    `ConversationSummarizer` works in bounded chunks with a checkpoint per
    chunk and rolls summaries up hierarchically; each row records the
    messages it covers. A second job type builds missing embeddings.
+
+## Runtime layer (Phase 2)
+
+`apps/web/lib/server/runtime.ts` owns everything that depends on the
+machine. State lives in `processState()` so that the copies of a module
+Next creates share it.
+
+- **Hardware** (`packages/system/src/hardware.ts`): CPU, RAM, GPUs and
+  video memory. Windows: one PowerShell 5.1 call (CIM classes plus the
+  display-class registry key for 64-bit video memory) and `nvidia-smi`
+  when present; no elevation. Linux: `/proc`, `lspci`, `nvidia-smi`.
+  macOS: `system_profiler`. Every probe is optional and time-limited.
+- **Budget** (`resources.ts`): total memory minus a reserve for the
+  operating system; pressure levels from free memory.
+- **Fit** (`modelFit.ts`): memory a model needs = file size + context
+  cache (from the architecture Ollama reports, else from parameter count)
+  + overhead; verdict and placement (GPU / split / CPU); the largest
+  context window that fits, on a fixed ladder.
+- **Dynamic registry** (`modelRegistry.ts`): merges `/api/tags`,
+  `/api/show` and `/api/ps` from Ollama, the llama.cpp server's model
+  list, the catalog, stored measurements (`model_stats`) and the user's
+  per-model settings into one list with availability, health and fit for
+  each model. Cloud-backed Ollama models are marked hosted.
+- **Scheduler** (`scheduler.ts`): priorities `user`, `agent`, `context`,
+  `memory`, `embedding`, `summary`, `background`; a concurrency limit;
+  background work held while a user reply runs and when paused.
+- **Health**: successes and failures per model are stored; two failures
+  in a row put a model on a 10-minute cool-down.
+
+What is enforced and what is only requested is listed in
+`app/api/system/route.ts` and shown in Settings. The operating system does
+not cap the runtime's memory or CPU; the guard is a check before loading.
+
+Settings changed at run time (`settings` table, validated by
+`settingsSchema.ts`): mode, default model, context target, limits,
+background pause, per-model overrides. Secrets are never settings.
 
 ## The router in detail
 
@@ -165,6 +222,12 @@ and exercises the actual SSE-parsing and request-shaping code; the router
 and classifier are pure functions tested with plain assertions. The chat
 pipeline (`runChatTurn`) is tested with a scripted model against real
 SQLite, including conversations of 16k, 65k and 100k tokens, cancelled
-and failed streams; the request policy is tested as a pure function. 208
-tests, no live API calls, deterministic. Every fixed defect has a
-regression test.
+and failed streams; the request policy is tested as a pure function.
+Hardware detection is tested against recorded probe output from Windows,
+Linux and macOS, never against the machine running the tests. No live API
+calls, deterministic. Every fixed defect has a regression test.
+
+Tests and the stand-in (`scripts/dev/mock-ollama.mjs`) prove the app's
+logic. Behaviour of a real runtime and a real model is checked separately
+by `scripts/verify-runtime.mjs` and `pnpm eval`, on a computer that has
+Ollama.

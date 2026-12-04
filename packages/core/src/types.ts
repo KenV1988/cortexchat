@@ -6,11 +6,29 @@
 
 export type Role = 'system' | 'user' | 'assistant' | 'tool';
 
+/** A function call requested by the model. `arguments` is the parsed JSON object. */
+export interface ToolCall {
+  id?: string;
+  name: string;
+  arguments: Record<string, unknown>;
+}
+
+/** A function the model may call, described by a JSON Schema for its parameters. */
+export interface ToolDefinition {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
 export interface Message {
   role: Role;
   content: string;
   name?: string;
   toolCallId?: string;
+  /** Base64-encoded images attached to this message (only sent to models with the `vision` feature). */
+  images?: string[];
+  /** Tool calls the assistant made in this message. */
+  toolCalls?: ToolCall[];
 }
 
 /**
@@ -58,20 +76,73 @@ export interface Classification {
    * context assembler and never drives routing.
    */
   estimatedTokens: number;
+  /** Language of the latest user message, when it could be told. */
+  language?: 'et' | 'en' | 'unknown';
+}
+
+/** How the user wants the assistant to trade speed, quality and privacy. */
+export type IntelligenceMode = 'auto' | 'fast' | 'balanced' | 'deep' | 'coding' | 'private';
+
+export const INTELLIGENCE_MODES: readonly IntelligenceMode[] = ['auto', 'fast', 'balanced', 'deep', 'coding', 'private'];
+
+/** What a model can technically do, as reported by its runtime or its catalog entry. */
+export type ModelFeature = 'tools' | 'vision' | 'thinking' | 'embedding' | 'structured_output';
+
+/** Relative suitability (0..1) for kinds of work. Curated in the catalog, or inferred — never measured intelligence. */
+export interface ModelSuitability {
+  general?: number;
+  reasoning?: number;
+  coding?: number;
+  /** How well the model handles Estonian. */
+  estonian?: number;
 }
 
 export interface ModelInfo {
   id: string;
   provider: string;
   tier: Tier;
+  /** Context window (tokens) this model is actually run with. For local models this is sized to the hardware. */
   contextWindow: number;
   capabilities: Category[];
+  /**
+   * True only when inference happens on this machine. A model served
+   * through a locally installed runtime but executed elsewhere (for example
+   * an Ollama cloud model) is NOT local.
+   */
   local: boolean;
   /** USD per million input/output tokens. 0 for local models (electricity cost is out of scope for $ routing). */
   costPerMTokIn: number;
   costPerMTokOut: number;
   /** Env var that must be set for this model to be usable, if any (local models typically have none). */
   requiresEnv?: string;
+
+  // ---- Optional metadata (catalog, runtime discovery, user overrides) ----
+  family?: string;
+  /** Parameter count in billions. */
+  parametersB?: number;
+  /**
+   * Largest context window this machine can give the model (memory and user
+   * limits applied). Set by the host for local models; `contextWindow` is
+   * then the window normally used, and this is how far it may grow for a
+   * long request.
+   */
+  usableContextWindow?: number;
+  quantization?: string;
+  /** Size of the weights on disk (or to download), in bytes. */
+  sizeBytes?: number;
+  /** Largest context the model supports, as opposed to `contextWindow`, what it is run with. */
+  maxContextWindow?: number;
+  features?: ModelFeature[];
+  suitability?: ModelSuitability;
+  license?: string;
+  /** Official page the metadata was taken from. */
+  source?: string;
+  /** Date (YYYY-MM-DD) the catalog metadata was last checked against `source`. */
+  verifiedAt?: string;
+  /** Where this entry came from: the shipped catalog, live discovery from a runtime, or both. */
+  origin?: 'catalog' | 'discovered' | 'catalog+discovered';
+  /** Short human note shown in the model manager (e.g. what the model is good for). */
+  note?: string;
 }
 
 export interface ChatOptions {
@@ -84,6 +155,25 @@ export interface ChatOptions {
    * `num_ctx`); hosted APIs ignore it.
    */
   contextWindow?: number;
+  /** Constrain the reply to JSON: `'json'` for any JSON, or a JSON Schema object. Ignored by adapters that cannot enforce it. */
+  format?: 'json' | Record<string, unknown>;
+  /** Functions the model may call. Only sent by adapters whose runtime supports tool calling. */
+  tools?: ToolDefinition[];
+  /** How long the runtime keeps the model in memory after this call (seconds). 0 unloads right away. Local runtimes only. */
+  keepAliveSeconds?: number;
+  /** CPU threads the runtime may use for this call. Local runtimes only. */
+  threads?: number;
+  /** Ask a reasoning-capable model to think before answering (its thinking is reported separately from the answer). */
+  think?: boolean;
+}
+
+/** Durations reported by the runtime itself for one call, in milliseconds. */
+export interface StreamTiming {
+  /** Time spent loading the model into memory (0 when it was already loaded). */
+  loadMs?: number;
+  promptEvalMs?: number;
+  evalMs?: number;
+  totalMs?: number;
 }
 
 export interface StreamChunk {
@@ -92,6 +182,11 @@ export interface StreamChunk {
   finishReason?: 'stop' | 'length' | 'error';
   /** Populated on the terminal chunk when the provider reports usage. */
   usage?: { promptTokens: number; completionTokens: number };
+  /** Reasoning text a thinking model produced, kept apart from the answer. */
+  thinking?: string;
+  toolCalls?: ToolCall[];
+  /** Populated on the terminal chunk by runtimes that report their own timings. */
+  timing?: StreamTiming;
 }
 
 export interface ChatParams {
@@ -118,6 +213,31 @@ export interface ProviderAdapter {
    */
   discoverModels(): Promise<string[]>;
   chat(params: ChatParams): AsyncIterable<StreamChunk>;
+  /** What this adapter genuinely supports. Absent means: streaming chat only. */
+  readonly supports?: ProviderSupport;
+  /** Cheap live check that the endpoint answers. Never throws. */
+  health?(): Promise<ProviderHealth>;
+}
+
+/** Capabilities an adapter actually implements against its backend — not what the backend might do in theory. */
+export interface ProviderSupport {
+  structuredOutput: boolean;
+  tools: boolean;
+  images: boolean;
+  /** The runtime sizes its context window per request. */
+  contextControl: boolean;
+  /** Models can be loaded, unloaded, pulled and removed through this adapter's runtime. */
+  modelManagement: boolean;
+  embeddings: boolean;
+}
+
+export interface ProviderHealth {
+  ok: boolean;
+  /** Round-trip time of the health probe. */
+  latencyMs?: number;
+  version?: string;
+  /** Why the endpoint is not usable, in plain words. */
+  detail?: string;
 }
 
 /** Pluggable embedding backend for semantic memory and RAG. */
@@ -137,12 +257,41 @@ export interface RoutingDecision {
   tier: Tier;
   escalated: boolean;
   reasoning: string[];
+  /** The mode the decision was made under. */
+  mode?: IntelligenceMode;
+  /** Language detected in the latest user message. */
+  language?: 'et' | 'en' | 'unknown';
+  /** True when the user picked this model explicitly. */
+  explicit?: boolean;
+  /** Something the user must be told, e.g. that their explicit model choice could not be honoured. */
+  notice?: string;
 }
 
+/**
+ * Why no model could be chosen:
+ *  - `none`: nothing capable is installed/configured.
+ *  - `resources`: capable models exist, but none fits this machine's memory budget.
+ *  - `unhealthy`: capable models exist, but each one recently failed repeatedly and is in a cool-down.
+ *  - `privacy`: capable models exist, but only hosted ones, and local-only mode is on.
+ */
+export type NoModelReason = 'none' | 'resources' | 'unhealthy' | 'privacy';
+
 export class NoCapableModelError extends Error {
-  constructor(category: Category) {
-    super(`No configured provider has a model capable of handling category "${category}".`);
+  readonly reason: NoModelReason;
+  readonly category: Category;
+  /** Models that were ruled out by `reason` (empty for `none`). */
+  readonly blocked: string[];
+
+  constructor(category: Category, reason: NoModelReason = 'none', blocked: string[] = []) {
+    super(
+      reason === 'none'
+        ? `No configured provider has a model capable of handling category "${category}".`
+        : `No usable model for category "${category}" (${reason}): ${blocked.join(', ')}`,
+    );
     this.name = 'NoCapableModelError';
+    this.reason = reason;
+    this.category = category;
+    this.blocked = blocked;
   }
 }
 

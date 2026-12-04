@@ -19,6 +19,12 @@ Summary of what it requires:
 - Build every model prompt through the context assembler; keep slow work
   (summaries, embeddings) in the job queue, off the reply path.
 - Network access stays off by default; never publish the Ollama port.
+- A model is local only when it runs on this computer; cloud-backed models
+  offered by a local runtime are hosted and stay off in local-only mode.
+- Model calls go through the scheduler and the resource guard; do not
+  describe a limit as enforced unless the app enforces it.
+- No model download without user confirmation. Results from the Ollama
+  stand-in are never reported as real-model verification.
 - Follow `DEVELOPMENT-ROADMAP.md` and stay inside the current phase.
 - Make the smallest correct change, do not weaken tests, and report only
   verification that was actually run.

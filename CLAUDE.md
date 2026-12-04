@@ -24,8 +24,9 @@ wrong even if its tests pass.
   conversation to a hosted model.
 - **Estonian and English are equal.** Stopword lists, prompts, UI text and
   tests cover both wherever technically possible.
-- **Adapt to the hardware.** Nothing assumes a GPU or a fixed amount of RAM
-  (see `localContextCap` in `apps/web/lib/server/providers.ts`).
+- **Adapt to the hardware.** Nothing assumes a GPU or a fixed amount of RAM.
+  Model fit, context size and concurrency come from what was detected
+  (`packages/system`, wired in `apps/web/lib/server/runtime.ts`).
 - **Preserve user data and working behaviour.** Migrations are additive;
   nothing deletes or rewrites stored messages or memories.
 - **No placeholders or simulated capabilities.** A feature either works and
@@ -39,12 +40,15 @@ wrong even if its tests pass.
 ```
 apps/web             Next.js chat UI + API routes
 apps/desktop         Electron shell; NOT in the pnpm workspace, built only in CI
-packages/core        Types, classifier, router, token estimates, context budget (no dependency on other packages)
-packages/providers   OpenAI / Anthropic / Ollama / OpenRouter adapters
-packages/db          SQLite schema + migrations (Drizzle ORM), durable job queue
+packages/core        Types, classifier, router, modes, token estimates, context budget (no dependency on other packages)
+packages/system      Hardware detection, memory budget, model fit, inference scheduler (Node built-ins only)
+packages/providers   OpenAI / Anthropic / Ollama / llama.cpp / OpenRouter adapters, Ollama runtime control, runtime URL policy
+packages/db          SQLite schema + migrations (Drizzle ORM), durable job queue, settings and model statistics stores
 packages/memory      Context assembler, recent-message window, hierarchical summarizer, memory store, embedding indexer
-config/models.yaml   Model registry — the router's escalation ladder
-installers/windows   One-click .bat installer and start/stop/autostart scripts
+packages/eval        Evaluation tasks, graders and runner (`pnpm eval`); developer tool, not used by the app
+config/models.yaml   Model catalog — descriptions and the hosted ladder; installed models are read live
+installers/windows   One-click .bat installer, start/stop/autostart scripts, diagnostics script
+scripts              verify-runtime.mjs (real-runtime check), dev/mock-ollama.mjs (stand-in for manual runs)
 ```
 
 ## Commands
@@ -59,6 +63,8 @@ pnpm typecheck
 pnpm lint
 pnpm --filter @cortexchat/web dev      # http://localhost:3000
 pnpm --filter <package> test           # targeted run, e.g. @cortexchat/core
+pnpm eval --model <installed model>    # evaluation set against a real local model
+pnpm verify:runtime                    # real-runtime checks against the Ollama on this computer
 ```
 
 After changing `packages/db/src/schema.ts`, generate a migration:
@@ -121,7 +127,35 @@ The web server is started through `apps/web/scripts/start.mjs` (`pnpm dev`,
 - **The pipeline is testable without Next or a model.** `runChatTurn`
   (`apps/web/lib/server/chatTurn.ts`) takes its dependencies as arguments;
   `chatOrchestrator.ts` only wires singletons into it.
-- **Models are added in `config/models.yaml`,** not in code.
+- **Models are added in `config/models.yaml`,** not in code — and a local
+  model does not need to be there at all: what Ollama has installed is
+  read live (`lib/server/modelRegistry.ts`) and wins over the catalog.
+  Catalog figures carry `source` and `verified_at`; never present them as
+  measurements (`docs/MODELS.md`).
+- **Local means running on this computer.** A model is local only if its
+  runtime address is loopback or listed in
+  `CORTEXCHAT_TRUSTED_RUNTIME_HOSTS` *and* the runtime does not forward it
+  elsewhere. Ollama's cloud-backed models are hosted: off until the user
+  allows each one, and never used in local-only mode. Recovery after a
+  failed local call may try a smaller context or another local model —
+  never a hosted one.
+- **One privacy check.** Ask `isLocalOnly()` (`lib/server/privacy.ts`);
+  it covers both `CORTEXCHAT_LOCAL_ONLY` and the Private offline mode. Do
+  not read the environment variable or the mode separately.
+- **Process-wide state goes through `processState()`**
+  (`lib/server/processState.ts`). Next evaluates server modules more than
+  once; a plain module-level singleton ends up duplicated.
+- **Every model call goes through the scheduler and the resource guard**
+  (`getScheduler()`, `prepareCall()` in `lib/server/runtime.ts`). A limit
+  is described as enforced only where the app enforces it; the text shown
+  in Settings comes from `app/api/system/route.ts` — keep it truthful.
+- **Nothing large is downloaded without the user confirming it,** with
+  the size shown. Scripts and tests never pull a model.
+- **A stand-in is not evidence about a model.** Results produced against
+  `scripts/dev/mock-ollama.mjs` are marked `mock: true` and are never
+  reported as real-runtime verification or as model quality.
+- **Diagnostics and reports contain no secrets and no personal data:** no
+  user name, host name, paths, keys or conversation text.
 - **Tests never call live APIs.** Mock HTTP as the existing tests do.
 - **Secrets live in `.env` only** (git-ignored). Never store API keys in the
   database, the browser or a committed file. Update `.env.example` when a

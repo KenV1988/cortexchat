@@ -11,17 +11,20 @@ every device connects to it.
 1. **Node.js 20+** — https://nodejs.org (check: `node --version`)
 2. **pnpm 9+** — `npm install -g pnpm` (check: `pnpm --version`)
 3. **Ollama** (optional but strongly recommended — it's what makes local,
-   free, offline answers possible): install from https://ollama.com, then:
+   free, offline answers possible): install from https://ollama.com.
+   You do not need to pull models by hand: once cortexchat is running,
+   open **http://localhost:3000/setup**. It detects the computer's memory
+   and graphics card, shows which models fit, and downloads the one you
+   choose after you confirm the size. Any model you pulled yourself with
+   `ollama pull` is picked up automatically as well. For semantic memory
+   search, also install an embedding model, for example:
 
    ```bash
-   ollama pull qwen2.5:0.5b     # tiny tier — greetings, small talk (~400MB)
-   ollama pull llama3.1:8b      # medium tier — code, math, writing (~4.7GB, needs ~8GB RAM)
-   ollama pull nomic-embed-text # embeddings for semantic memory (~275MB)
+   ollama pull embeddinggemma
    ```
 
-   Pull only what your hardware fits; the router skips models that aren't
-   there. With no Ollama at all, cortexchat still works — it just routes
-   everything to whichever cloud provider you give it a key for.
+   With no Ollama at all, cortexchat still works if you give it a key for
+   a hosted provider — every such reply is marked as cloud.
 
 ## 1. Web (this is the base — every other platform builds on it)
 
@@ -63,7 +66,7 @@ Or with Docker (bundles an Ollama sidecar automatically):
 
 ```bash
 docker compose up --build
-# then: docker compose exec ollama ollama pull qwen2.5:0.5b
+# then open http://localhost:3000/setup to choose and download a model
 ```
 
 The web port is published on `127.0.0.1` only and the Ollama port is not
@@ -128,7 +131,47 @@ Same network setup as Android (steps 3.1–3.2), then:
 The same Tailscale/HTTPS note as Android applies if you want it working
 away from home.
 
-## 5. Checking that routing is actually saving you money
+## 5. Models, modes and limits
+
+**Settings → Hardware and performance** shows the detected hardware, how much memory models
+may use, and the limits: memory kept free for the operating system, CPU
+threads, how many model calls run at once, how long an idle model stays
+loaded, and the largest context window. Under each limit the page says
+whether cortexchat enforces it or only passes it to Ollama. Leave a field
+empty to let the app decide from the hardware.
+
+**Settings → Models** lists installed models with their size, the memory
+they need, whether they fit, and measured speed once they have been used.
+From there: test, unload from memory, disable, set a context window,
+remove (asks first), and download others.
+
+**Modes** (selector next to the message box):
+
+| Mode | What it does |
+| --- | --- |
+| Auto | Picks a model for each message; smallest that can do the job |
+| Fast | Smallest capable model, shortest wait |
+| Balanced | A mid-size model for everyday work |
+| Deep Think | Strongest model you have, more room to answer, and one check of the draft. Slower. It makes better use of the model you have; it does not make a small model into a large one |
+| Coding | Prefers models that are good at code |
+| Private offline | Only models running on this computer; hosted models switched off, shown as "Offline" in the message box |
+
+Optional: a llama.cpp server (`llama-server`) can be used next to Ollama by
+setting `LLAMACPP_BASE_URL=http://localhost:8080` in `.env`.
+
+### Checking a real installation
+
+```bash
+node scripts/verify-runtime.mjs --app http://localhost:3000   # real model calls, writes cortexchat-verify-report.json
+pnpm eval --model <installed model>                           # 34 Estonian and English tasks, writes cortexchat-eval-report.json
+pnpm eval --model <model> --judge <a different model>         # a second model scores the open-ended tasks
+```
+
+On Windows there is also a hardware and benchmark report; see
+[`installers/windows/README.md`](../installers/windows/README.md). The
+model catalog and its sources are in [MODELS.md](MODELS.md).
+
+## 6. Checking that routing is actually saving you money
 
 - Open **Settings** (bottom of the sidebar): every provider's
   configured/unconfigured status and every model's availability is listed.
@@ -149,4 +192,8 @@ away from home.
 | A long conversation's note says earlier messages were "sent as shortened excerpts" | Normal for a moment: the summary of older messages is built in the background and is used from the next message on. `/api/health` shows the background job counts. |
 | A reply is marked "Incomplete" | It was stopped, hit the model's length limit, or the model failed mid-reply. The part that arrived is kept; press Retry to generate it again. |
 | Pictures in a reply don't load | Remote images are blocked on purpose so a reply cannot send data to another server. |
-| Semantic memory seems dumb | Without `nomic-embed-text` pulled (or an OpenAI key), memory falls back to keyword matching — Settings → Memory still shows everything stored. |
+| Semantic memory seems dumb | Without an embedding model installed in Ollama (for example `ollama pull embeddinggemma`) or an OpenAI key, memory falls back to keyword matching — Settings → Memory still shows everything stored. |
+| "Not enough free memory to run …" | The model needs more memory than the budget allows right now. Close other programs, pick a smaller model, lower its context window in Settings → Models, or lower the memory reserve in Settings → Hardware and performance. |
+| A model is shown as "Paused after 2 failures in a row" | It failed twice in a row and is skipped for 10 minutes. Settings → Models → Test shows the error. |
+| "… is not this computer" for Ollama | `OLLAMA_BASE_URL` points at another machine. If that machine is yours, add its name to `CORTEXCHAT_TRUSTED_RUNTIME_HOSTS` in `.env`. |
+| A model named `…:cloud` is listed but unavailable | It runs on Ollama's servers, not on your PC. Allow it under Settings → Models → Hosted models if you want that; it is never used in Private offline mode. |

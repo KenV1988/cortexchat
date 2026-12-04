@@ -11,6 +11,8 @@ out/
 .DS_Store
 *.sqlite
 *.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
 *.db
 coverage/
 .turbo/

@@ -1,0 +1,31 @@
+{
+  "name": "@cortexchat/eval",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "clean": "rm -rf dist",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src",
+    "eval": "node dist/cli.js"
+  },
+  "dependencies": {
+    "@cortexchat/core": "workspace:*",
+    "@cortexchat/providers": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.1",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.4"
+  }
+}

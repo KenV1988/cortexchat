@@ -20,7 +20,16 @@ export function embeddingModelKey(provider: EmbeddingProvider): string {
  * the memory store transparently falls back to keyword search instead of
  * silently returning wrong/fake results.
  */
-export async function resolveEmbeddingProvider(env: NodeJS.ProcessEnv = process.env): Promise<EmbeddingResolution> {
+export interface ResolveOptions {
+  /**
+   * Why the local Ollama must not be contacted (for example: its configured
+   * address is not this computer and was not trusted). When set, memory
+   * text is never sent there.
+   */
+  ollamaRefused?: string;
+}
+
+export async function resolveEmbeddingProvider(env: NodeJS.ProcessEnv = process.env, options: ResolveOptions = {}): Promise<EmbeddingResolution> {
   const forced = env.EMBEDDING_PROVIDER;
   // Local-only mode: memory text must never be sent to a hosted embedding API.
   const localOnly = /^(1|true|yes|on)$/i.test(env.CORTEXCHAT_LOCAL_ONLY ?? '');
@@ -36,6 +45,10 @@ export async function resolveEmbeddingProvider(env: NodeJS.ProcessEnv = process.
       : { provider: undefined, reason: 'EMBEDDING_PROVIDER=openai but OPENAI_API_KEY is not set' };
   }
 
+  if (forced === 'ollama' && options.ollamaRefused) {
+    return { provider: undefined, reason: `EMBEDDING_PROVIDER=ollama, but ${options.ollamaRefused} — keyword-only memory` };
+  }
+
   if (forced === 'ollama') {
     const ollama = createOllamaEmbeddingProvider(env);
     const reachable = await probeOllama(ollama);
@@ -49,9 +62,11 @@ export async function resolveEmbeddingProvider(env: NodeJS.ProcessEnv = process.
   }
 
   // auto: prefer local Ollama, then OpenAI, then degrade.
-  const ollama = createOllamaEmbeddingProvider(env);
-  if (await probeOllama(ollama)) {
-    return { provider: ollama, reason: 'auto-selected Ollama (local, free)' };
+  if (!options.ollamaRefused) {
+    const ollama = createOllamaEmbeddingProvider(env);
+    if (await probeOllama(ollama)) {
+      return { provider: ollama, reason: `auto-selected Ollama (local, free; model ${ollama.model})` };
+    }
   }
 
   const openai = createOpenAIEmbeddingProvider(env);
@@ -61,7 +76,9 @@ export async function resolveEmbeddingProvider(env: NodeJS.ProcessEnv = process.
 
   return {
     provider: undefined,
-    reason: 'no embedding backend available (Ollama unreachable, no OPENAI_API_KEY) — semantic memory running in degraded keyword-only mode',
+    reason: options.ollamaRefused
+      ? `no embedding backend available (${options.ollamaRefused}) — semantic memory running in keyword-only mode`
+      : 'no embedding backend available (no embedding model answered in Ollama, no OPENAI_API_KEY) — semantic memory running in keyword-only mode',
   };
 }
 

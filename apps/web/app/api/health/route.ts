@@ -3,7 +3,8 @@ import { loadSecurityConfig } from '../../../lib/security/config';
 import { getDb } from '../../../lib/server/db';
 import { getJobQueue } from '../../../lib/server/jobs';
 import { getEmbeddingResolution } from '../../../lib/server/memory';
-import { getModels, getProviders, isLocalOnly, localContextCap } from '../../../lib/server/providers';
+import { getModels, getProviders, isLocalOnly, isLocalOnlyByEnv, localContextCap } from '../../../lib/server/providers';
+import { getRegistry, getRuntimeSnapshot, getSettings } from '../../../lib/server/runtime';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -26,9 +27,17 @@ export async function GET(): Promise<Response> {
     node: process.version,
     platform: process.platform,
     access: security.networkAccess ? 'network (password required)' : 'this computer only',
-    cloudModels: isLocalOnly() ? 'disabled (CORTEXCHAT_LOCAL_ONLY)' : 'allowed when a provider key is configured',
-    localContextWindow: `${localContextCap()} tokens`,
+    cloudModels: isLocalOnly()
+      ? `disabled (${isLocalOnlyByEnv() ? 'CORTEXCHAT_LOCAL_ONLY' : 'Private offline mode'})`
+      : 'allowed when a provider key is configured',
+    localContextWindow: `${localContextCap()} tokens (upper bound from RAM; each model is sized to free memory, see /api/models)`,
   };
+
+  try {
+    checks.mode = getSettings().mode;
+  } catch (err) {
+    checks.mode = `ERROR: ${errorDetail(err, 'settings')}`;
+  }
 
   try {
     const db = getDb();
@@ -60,20 +69,25 @@ export async function GET(): Promise<Response> {
     checks.embeddings = `ERROR: ${errorDetail(err, 'embeddings')}`;
   }
 
-  const ollamaBase = (process.env.OLLAMA_BASE_URL ?? 'http://localhost:11434').replace(/\/$/, '');
+  // Through the same validated endpoint the app uses: an untrusted OLLAMA_BASE_URL is reported, not contacted.
   try {
-    const res = await fetch(`${ollamaBase}/api/tags`, { signal: AbortSignal.timeout(3000) });
-    if (res.ok) {
-      const body = (await res.json()) as { models?: Array<{ name: string }> };
-      const names = body.models?.map((m) => m.name) ?? [];
-      checks.ollama = names.length
-        ? `reachable, ${names.length} model(s) pulled: ${names.join(', ')}`
-        : 'reachable, but NO models pulled yet — run: ollama pull qwen2.5:0.5b';
+    const snapshot = await getRuntimeSnapshot();
+    const { ollama } = snapshot;
+    if (ollama.invalidReason) {
+      checks.ollama = `not used: ${ollama.invalidReason}`;
+    } else if (!ollama.reachable) {
+      checks.ollama = 'unreachable — is Ollama installed and running? (https://ollama.com)';
     } else {
-      checks.ollama = `reachable but returned status ${res.status}`;
+      const names = ollama.installed.map((m) => `${m.name}${m.cloud ? ' (cloud-backed, not local)' : ''}`);
+      checks.ollama = names.length
+        ? `reachable${ollama.version ? ` (version ${ollama.version})` : ''}, ${names.length} model(s): ${names.join(', ')}`
+        : 'reachable, but NO models installed yet — open /setup to choose one that fits this computer';
     }
-  } catch {
-    checks.ollama = `unreachable at ${ollamaBase} — is Ollama installed and running? (https://ollama.com)`;
+    if (snapshot.llamacpp) checks.llamacpp = snapshot.llamacpp.reachable ? `reachable: ${snapshot.llamacpp.models.join(', ')}` : 'configured but unreachable';
+    const registry = await getRegistry();
+    checks.usableLocalModels = registry.entries.filter((e) => e.available && !e.hosted).map((e) => `${e.model.id} (context ${e.model.contextWindow})`);
+  } catch (err) {
+    checks.ollama = `ERROR: ${errorDetail(err, 'ollama')}`;
   }
 
   return Response.json(checks);

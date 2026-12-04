@@ -4,9 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "predev": "pnpm --filter @cortexchat/core --filter @cortexchat/providers --filter @cortexchat/db --filter @cortexchat/memory run build",
+    "predev": "pnpm --filter @cortexchat/core --filter @cortexchat/providers --filter @cortexchat/db --filter @cortexchat/memory --filter @cortexchat/system run build",
     "dev": "node scripts/start.mjs dev",
-    "prebuild": "pnpm --filter @cortexchat/core --filter @cortexchat/providers --filter @cortexchat/db --filter @cortexchat/memory run build",
+    "prebuild": "pnpm --filter @cortexchat/core --filter @cortexchat/providers --filter @cortexchat/db --filter @cortexchat/memory --filter @cortexchat/system run build",
     "build": "next build",
     "start": "node scripts/start.mjs",
     "clean": "rm -rf .next",
@@ -19,6 +19,7 @@
     "@cortexchat/db": "workspace:*",
     "@cortexchat/memory": "workspace:*",
     "@cortexchat/providers": "workspace:*",
+    "@cortexchat/system": "workspace:*",
     "better-sqlite3": "^11.5.0",
     "drizzle-orm": "^0.45.2",
     "highlight.js": "^11.10.0",
@@ -33,6 +34,7 @@
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.0.0",
+    "@types/node": "^26.1.1",
     "@types/react": "^19.0.1",
     "@types/react-dom": "^19.0.2",
     "sharp": "^0.35.6",

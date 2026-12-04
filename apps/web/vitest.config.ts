@@ -4,6 +4,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'node',
+    setupFiles: ['./lib/server/__tests__/setup.ts'],
   },
   resolve: {
     alias: {

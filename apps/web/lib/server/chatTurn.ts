@@ -3,13 +3,18 @@ import {
   NoCapableModelError,
   estimateMessageTokens,
   estimateTokens,
+  providerErrorKind,
+  type Category,
   type ChatParams,
+  type IntelligenceMode,
   type MemoryItem,
   type Message,
   type ModelInfo,
+  type ProviderErrorKind,
   type RouteOptions,
   type RoutingDecision,
   type StreamChunk,
+  type StreamTiming,
 } from '@cortexchat/core';
 import { conversations as conversationsTable, listConversationMessages, messages as messagesTable, type Db } from '@cortexchat/db';
 import { assembleContext, type ContextReport, type HistoryMessage } from '@cortexchat/memory';
@@ -18,7 +23,8 @@ import { eq } from 'drizzle-orm';
 /**
  * One assistant turn, end to end, with every dependency injected so the
  * whole pipeline is testable without Next, a network or a real model:
- * route -> retrieve memory -> assemble a context that fits -> stream ->
+ * wait for an inference slot -> route -> check memory -> retrieve memory ->
+ * assemble a context that fits -> stream -> (Deep Think: one review pass) ->
  * persist (including partial replies) -> hand off background work.
  */
 
@@ -34,9 +40,21 @@ export type ChatStreamEvent =
         confidence: number;
         escalated: boolean;
         reasoning: string[];
+        mode?: IntelligenceMode;
+        language?: 'et' | 'en' | 'unknown';
+        /** True when the user picked the model by hand. */
+        explicit?: boolean;
+        /** Something the user should know about this choice (e.g. their model could not be used). */
+        notice?: string;
       };
     }
   | { type: 'context'; notes: string[]; promptTokens: number; contextWindow: number }
+  /** Progress that is not part of the answer: waiting for a slot, retrying with less memory, checking a draft. */
+  | { type: 'status'; message: string }
+  /** Reasoning text produced by a thinking model. Shown apart from the answer; never invented by the app. */
+  | { type: 'thinking'; text: string }
+  /** The text shown so far was a draft; discard it. The final answer follows as deltas. */
+  | { type: 'revision' }
   | { type: 'delta'; text: string }
   | {
       type: 'done';
@@ -45,6 +63,10 @@ export type ChatStreamEvent =
       status: 'complete' | 'partial';
       note?: string;
       usage?: { promptTokens: number; completionTokens: number };
+      /** Measured for this reply. */
+      performance?: { ttftMs?: number; tokensPerSecond?: number; totalMs: number; loadMs?: number };
+      /** Deep Think only: what the single review pass did. */
+      review?: 'unchanged' | 'revised' | 'skipped' | 'failed';
     }
   | {
       type: 'error';
@@ -53,6 +75,22 @@ export type ChatStreamEvent =
       partialMessageId?: string;
     }
   | { type: 'stopped'; partialMessageId?: string };
+
+/** What the resource guard decided for one model call. */
+export interface PreparedModelCall {
+  contextWindow: number;
+  threads?: number;
+  keepAliveSeconds?: number;
+  notes: string[];
+}
+
+export interface CallMeasurementInput {
+  tokensPerSecond?: number;
+  ttftMs?: number;
+  loadMs?: number;
+  /** Real prompt tokens divided by our estimate. */
+  tokenRatio?: number;
+}
 
 export interface ChatTurnDeps {
   db: Db;
@@ -70,19 +108,133 @@ export interface ChatTurnDeps {
   /** Abort the model call if no output arrives for this long. */
   stallTimeoutMs: number;
   now?: () => number;
+  /**
+   * Waits for an inference slot; resolves with the function that releases
+   * it. Rejects if `signal` fires while waiting. Absent: no queueing.
+   */
+  acquireSlot?(signal: AbortSignal | undefined): Promise<() => void>;
+  /**
+   * Resource check before a model is used: sizes the context window to the
+   * memory budget, makes room, or throws when the model cannot be loaded.
+   * Absent: the model's registry window is used as is.
+   */
+  prepare?(model: ModelInfo, neededTokens: number, contextOverride?: number): Promise<PreparedModelCall>;
+  /** Real-to-estimated token ratio learned for this model (>= 1). Absent: 1. */
+  tokenScale?(model: ModelInfo): number;
+  recordSuccess?(model: ModelInfo, measurement: CallMeasurementInput): void;
+  /** Records a failed call and returns its kind. */
+  recordFailure?(model: ModelInfo, error: unknown): ProviderErrorKind;
+}
+
+export interface ChatTurnParams {
+  conversationId: string;
+  signal?: AbortSignal;
+  mode?: IntelligenceMode;
+  /** Model the user picked for this turn (`provider:id`). */
+  explicitModel?: string;
+  /** Hosted models are off limits for this turn. */
+  localOnly?: boolean;
 }
 
 const MEMORY_LIMIT = 5;
 /** Upper bound on prompt size even for very large windows: keeps latency predictable. */
 const MAX_INPUT_TOKENS = 32_000;
 const MIN_REPLY_TOKENS = 512;
+/** Reply room asked for in Deep Think mode. */
+const DEEP_OUTPUT_TOKENS = 4096;
+/** At most this many model attempts per turn (first try, a retry with less context, one other model). */
+const MAX_ATTEMPTS = 3;
+const MIN_CONTEXT = 2048;
+/** How long to wait for a slot before telling the user they are queued. */
+const QUEUE_NOTICE_MS = 400;
+
+/** Deep Think reviews its draft once for these kinds of request, where a second look catches real errors. */
+const REVIEWED_CATEGORIES: ReadonlySet<Category> = new Set<Category>([
+  'complex_reasoning',
+  'programming',
+  'math',
+  'planning',
+  'research',
+  'document_analysis',
+  'multi_agent_task',
+]);
+const TRIVIAL_CATEGORIES: ReadonlySet<Category> = new Set<Category>(['greeting', 'small_talk']);
+
+const REVIEW_INSTRUCTION =
+  'Check your answer above carefully: facts, logic, calculations, code, and whether anything the request asked for is missing. ' +
+  'If the answer is correct and complete, reply with exactly: OK\n' +
+  'Otherwise reply with the full corrected answer only, in the language of the request, without mentioning this check.';
+const REVIEW_OK = /^\s*["'`*]*ok["'`*]*[.!]?\s*$/i;
 
 class TurnAbort extends Error {}
 
-export async function* runChatTurn(
-  deps: ChatTurnDeps,
-  params: { conversationId: string; signal?: AbortSignal },
-): AsyncGenerator<ChatStreamEvent> {
+interface StreamOutcome {
+  text: string;
+  usage?: { promptTokens: number; completionTokens: number };
+  sawTerminalChunk: boolean;
+  finishReason?: StreamChunk['finishReason'];
+  failure?: unknown;
+  abortReason?: 'client' | 'stall';
+  ttftMs?: number;
+  totalMs: number;
+  timing?: StreamTiming;
+}
+
+function noModelMessage(error: NoCapableModelError, guidance: string): string {
+  const names = error.blocked.join(', ');
+  switch (error.reason) {
+    case 'resources':
+      return (
+        `No installed model fits the memory this computer has free right now (${names}). ` +
+        'Close other programs, install a smaller model, or lower the memory reserve in Settings → Performance.'
+      );
+    case 'unhealthy':
+      return (
+        `${names} failed repeatedly and is paused for a few minutes so it does not keep straining your computer. ` +
+        'Settings → Models shows the error and lets you test the model again.'
+      );
+    case 'privacy':
+      return `Private mode is on, so hosted models (${names}) are not used, and no local model is available. ${guidance}`;
+    default:
+      return `No AI model is available right now. ${guidance}`;
+  }
+}
+
+export async function* runChatTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenerator<ChatStreamEvent> {
+  // ---- One inference at a time: wait for a slot before anything is loaded ----
+  let release: (() => void) | undefined;
+  if (deps.acquireSlot) {
+    const pending = deps.acquireSlot(params.signal).then(
+      (r) => ({ ok: true as const, release: r }),
+      (error: unknown) => ({ ok: false as const, error }),
+    );
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const waited = await Promise.race([
+      pending,
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), QUEUE_NOTICE_MS);
+      }),
+    ]);
+    if (timer) clearTimeout(timer);
+    if (waited === null) yield { type: 'status', message: 'Waiting for another request to finish…' };
+    const slot = waited ?? (await pending);
+    if (!slot.ok) {
+      if (params.signal?.aborted) {
+        yield { type: 'stopped' };
+        return;
+      }
+      throw slot.error;
+    }
+    release = slot.release;
+  }
+  try {
+    yield* runTurn(deps, params);
+  } finally {
+    release?.();
+  }
+}
+
+async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenerator<ChatStreamEvent> {
   const now = deps.now ?? Date.now;
   const { conversationId } = params;
 
@@ -94,52 +246,7 @@ export async function* runChatTurn(
     return;
   }
 
-  // ---- Route on what this request needs, not on the conversation's lifetime size ----
-  const irreducible = estimateTokens(deps.systemPrompt) + estimateMessageTokens(latest) + 64;
-  let routing: RoutingDecision;
-  try {
-    routing = deps.route(history, { minContextWindow: Math.ceil(irreducible / 0.9) + MIN_REPLY_TOKENS });
-  } catch (err) {
-    if (err instanceof NoCapableModelError) {
-      yield { type: 'error', message: `No AI model is available right now. ${deps.setupGuidance}` };
-      return;
-    }
-    throw err;
-  }
-  const model = routing.model;
-
-  yield {
-    type: 'meta',
-    routing: {
-      model: model.id,
-      provider: model.provider,
-      local: model.local,
-      category: routing.category,
-      tier: routing.tier,
-      confidence: routing.confidence,
-      escalated: routing.escalated,
-      reasoning: routing.reasoning,
-    },
-  };
-
-  // ---- Assemble a context that fits the chosen model ----
-  const ownSummaryId = `summary:${conversationId}`;
-  const memories = (await deps.retrieveMemories(latest.content)).filter((m) => m.id !== ownSummaryId).slice(0, MEMORY_LIMIT);
-  const summary = deps.getSummary(conversationId, rows);
-
-  const context = assembleContext({
-    contextWindow: model.contextWindow,
-    systemPrompt: deps.systemPrompt,
-    history,
-    summary,
-    memories,
-    maxInputTokens: MAX_INPUT_TOKENS,
-  });
-  const report: ContextReport = context.report;
-
-  yield { type: 'context', notes: report.notes, promptTokens: report.totalTokens, contextWindow: model.contextWindow };
-
-  // ---- Stream the reply ----
+  // ---- Cancellation and stall detection, shared by every model call of the turn ----
   const abort = new AbortController();
   let abortReason: 'client' | 'stall' | undefined;
   const onClientAbort = () => {
@@ -148,7 +255,6 @@ export async function* runChatTurn(
   };
   if (params.signal?.aborted) onClientAbort();
   params.signal?.addEventListener('abort', onClientAbort, { once: true });
-
   let stallTimer: ReturnType<typeof setTimeout> | undefined;
   const armStallTimer = () => {
     if (stallTimer) clearTimeout(stallTimer);
@@ -157,132 +263,392 @@ export async function* runChatTurn(
       abort.abort(new TurnAbort('stall'));
     }, deps.stallTimeoutMs);
   };
-
-  let fullText = '';
-  let usage: { promptTokens: number; completionTokens: number } | undefined;
-  let sawTerminalChunk = false;
-  let finishReason: StreamChunk['finishReason'];
-  let failure: unknown;
-
-  try {
-    armStallTimer();
-    const stream = deps.chat(model, {
-      model: model.id,
-      messages: context.messages,
-      options: {
-        signal: abort.signal,
-        // Local runtimes allocate exactly this window, so the reply must be
-        // kept inside the reserve; hosted APIs manage their own limits.
-        ...(model.local ? { contextWindow: model.contextWindow, maxTokens: Math.max(report.plan.reservedOutput, MIN_REPLY_TOKENS) } : {}),
-      },
-    });
-    for await (const chunk of stream) {
-      if (abort.signal.aborted) break;
-      armStallTimer();
-      if (chunk.delta) {
-        fullText += chunk.delta;
-        yield { type: 'delta', text: chunk.delta };
-      }
-      if (chunk.usage) usage = chunk.usage;
-      if (chunk.finishReason) finishReason = chunk.finishReason;
-      if (chunk.done) {
-        sawTerminalChunk = true;
-        break;
-      }
-    }
-  } catch (err) {
-    failure = err;
-  } finally {
+  const disarmStallTimer = () => {
     if (stallTimer) clearTimeout(stallTimer);
-    params.signal?.removeEventListener('abort', onClientAbort);
-  }
-
-  // ---- Persist whatever arrived. A partial reply is never thrown away. ----
-  const persist = (status: 'partial' | 'error' | null): string => {
-    const messageId = randomUUID();
-    const at = now();
-    deps.db.transaction((tx) => {
-      tx.insert(messagesTable)
-        .values({
-          id: messageId,
-          conversationId,
-          role: 'assistant',
-          content: fullText,
-          model: model.id,
-          provider: model.provider,
-          category: routing.category,
-          tier: routing.tier,
-          escalated: routing.escalated,
-          status,
-          createdAt: at,
-        })
-        .run();
-      tx.update(conversationsTable).set({ updatedAt: at }).where(eq(conversationsTable.id, conversationId)).run();
-    });
-    return messageId;
+    stallTimer = undefined;
   };
 
-  const handOffSummarization = () => {
-    // Only when something before the window is not covered by a summary yet.
-    if (report.unsummarizedMessages > 0 && report.firstIncludedIndex > 0) {
-      const through = history[report.firstIncludedIndex - 1];
-      if (through) {
-        try {
-          deps.enqueueSummarization({ conversationId, throughMessageId: through.id, allowCloud: !model.local });
-        } catch (err) {
-          // Background work must never break a turn that already succeeded;
-          // the next turn queues it again.
-          console.warn('[chat] could not queue summarization:', err instanceof Error ? err.message : err);
+  /**
+   * One model call. `onDelta` decides what the user sees; reasoning text is
+   * reported as `thinking` events and never mixed into the answer.
+   */
+  async function* streamOnce(
+    model: ModelInfo,
+    messages: Message[],
+    options: ChatParams['options'],
+    onDelta: (text: string) => ChatStreamEvent[],
+  ): AsyncGenerator<ChatStreamEvent, StreamOutcome> {
+    const startedAt = now();
+    const outcome: StreamOutcome = { text: '', sawTerminalChunk: false, totalMs: 0 };
+    try {
+      armStallTimer();
+      const stream = deps.chat(model, { model: model.id, messages, options: { ...options, signal: abort.signal } });
+      for await (const chunk of stream) {
+        if (abort.signal.aborted) break;
+        armStallTimer();
+        if (chunk.thinking) yield { type: 'thinking', text: chunk.thinking };
+        if (chunk.delta) {
+          if (outcome.ttftMs === undefined) outcome.ttftMs = now() - startedAt;
+          outcome.text += chunk.delta;
+          for (const event of onDelta(chunk.delta)) yield event;
+        }
+        if (chunk.usage) outcome.usage = chunk.usage;
+        if (chunk.timing) outcome.timing = chunk.timing;
+        if (chunk.finishReason) outcome.finishReason = chunk.finishReason;
+        if (chunk.done) {
+          outcome.sawTerminalChunk = true;
+          break;
         }
       }
+    } catch (err) {
+      outcome.failure = err;
+    } finally {
+      disarmStallTimer();
     }
-  };
-
-  if (abortReason === 'client') {
-    const partialMessageId = fullText ? persist('partial') : undefined;
-    yield { type: 'stopped', ...(partialMessageId ? { partialMessageId } : {}) };
-    return;
+    outcome.totalMs = now() - startedAt;
+    if (abortReason) outcome.abortReason = abortReason;
+    return outcome;
   }
 
-  if (abortReason === 'stall' || failure) {
-    const partialMessageId = fullText ? persist('error') : undefined;
-    let message: string;
-    if (abortReason === 'stall') {
-      message = `${model.id} produced no output for ${Math.round(deps.stallTimeoutMs / 1000)} seconds, so the request was stopped. You can retry.`;
-    } else {
-      const raw = failure instanceof Error ? failure.message : 'chat request failed';
-      message =
-        model.local && /fetch failed|ECONNREFUSED|ETIMEDOUT|terminated|socket/i.test(raw)
-          ? fullText
-            ? `The connection to Ollama was lost while ${model.id} was answering. The part that arrived was kept; you can retry.`
-            : `Couldn't reach Ollama to run ${model.id}. Make sure Ollama is running and the model is installed (ollama pull ${model.id}), then retry.`
-          : raw.slice(0, 600);
+  try {
+    // ---- Route on what this request needs, not on the conversation's lifetime size ----
+    const irreducible = estimateTokens(deps.systemPrompt) + estimateMessageTokens(latest) + 64;
+    const neededWindow = Math.ceil(irreducible / 0.9) + MIN_REPLY_TOKENS;
+    const excluded: string[] = [];
+    let contextOverride: number | undefined;
+    let recoveringLocally = false;
+    let lastFailure = '';
+    /** Set while the same model is retried with a smaller window. */
+    let pinned: string | undefined;
+
+    // Memory retrieval and the summary do not depend on the model; do them once.
+    const ownSummaryId = `summary:${conversationId}`;
+    let memories: MemoryItem[] | undefined;
+    const summary = deps.getSummary(conversationId, rows);
+
+    for (let attempt = 1; ; attempt++) {
+      let routing: RoutingDecision;
+      try {
+        routing = deps.route(history, {
+          minContextWindow: neededWindow,
+          ...(params.mode ? { mode: params.mode } : {}),
+          ...(pinned ? { explicitModel: pinned } : params.explicitModel && excluded.length === 0 ? { explicitModel: params.explicitModel } : {}),
+          // A local model that failed is only ever replaced by another local model:
+          // a failure must not become a silent move to a hosted one.
+          ...(params.localOnly || recoveringLocally ? { localOnly: true } : {}),
+          ...(excluded.length ? { excludeModels: excluded } : {}),
+        });
+      } catch (err) {
+        if (err instanceof NoCapableModelError) {
+          yield {
+            type: 'error',
+            message: lastFailure
+              ? `${lastFailure} No other local model is available to try instead.`
+              : noModelMessage(err, deps.setupGuidance),
+          };
+          return;
+        }
+        throw err;
+      }
+      const model = routing.model;
+      const modelKey = `${model.provider}:${model.id}`;
+
+      yield {
+        type: 'meta',
+        routing: {
+          model: model.id,
+          provider: model.provider,
+          local: model.local,
+          category: routing.category,
+          tier: routing.tier,
+          confidence: routing.confidence,
+          escalated: routing.escalated,
+          reasoning: pinned ? [...routing.reasoning.filter((r) => !r.startsWith('the user selected')), 'retrying the same model with less memory'] : routing.reasoning,
+          ...(routing.mode ? { mode: routing.mode } : {}),
+          ...(routing.language ? { language: routing.language } : {}),
+          ...(routing.explicit && !pinned ? { explicit: true } : {}),
+          ...(routing.notice ? { notice: routing.notice } : {}),
+        },
+      };
+
+      // ---- Resource check: may shrink the window, make room, or refuse ----
+      let prepared: PreparedModelCall = { contextWindow: contextOverride ?? model.contextWindow, notes: [] };
+      if (deps.prepare) {
+        try {
+          prepared = await deps.prepare(model, neededWindow, contextOverride);
+        } catch (err) {
+          deps.recordFailure?.(model, err);
+          lastFailure = err instanceof Error ? err.message : `${model.id} could not be prepared.`;
+          if (attempt < MAX_ATTEMPTS && !abort.signal.aborted) {
+            excluded.push(modelKey);
+            contextOverride = undefined;
+            pinned = undefined;
+            recoveringLocally = recoveringLocally || model.local;
+            yield { type: 'status', message: `${model.id} cannot be loaded right now; trying another model.` };
+            continue;
+          }
+          yield { type: 'error', message: lastFailure.slice(0, 600) };
+          return;
+        }
+      }
+
+      // ---- Assemble a context that fits the window the model will really get ----
+      memories ??= (await deps.retrieveMemories(latest.content)).filter((m) => m.id !== ownSummaryId).slice(0, MEMORY_LIMIT);
+      const scale = Math.min(Math.max(deps.tokenScale?.(model) ?? 1, 1), 1.6);
+      const deep = routing.mode === 'deep' && !TRIVIAL_CATEGORIES.has(routing.category);
+      const context = assembleContext({
+        // Our token estimate runs low for some tokenizers; plan against a
+        // correspondingly smaller window so the real prompt still fits.
+        contextWindow: Math.floor(prepared.contextWindow / scale),
+        systemPrompt: deps.systemPrompt,
+        history,
+        summary,
+        memories,
+        maxInputTokens: MAX_INPUT_TOKENS,
+        ...(deep ? { desiredOutputTokens: DEEP_OUTPUT_TOKENS } : {}),
+      });
+      const report: ContextReport = context.report;
+
+      yield {
+        type: 'context',
+        notes: [...prepared.notes, ...report.notes],
+        promptTokens: report.totalTokens,
+        contextWindow: prepared.contextWindow,
+      };
+
+      const thinks = model.features?.includes('thinking') === true;
+      const callOptions: ChatParams['options'] = {
+        // Local runtimes allocate exactly this window, so the reply must be
+        // kept inside the reserve; hosted APIs manage their own limits.
+        ...(model.local
+          ? { contextWindow: prepared.contextWindow, maxTokens: Math.floor(Math.max(report.plan.reservedOutput, MIN_REPLY_TOKENS) * scale) }
+          : {}),
+        ...(prepared.threads ? { threads: prepared.threads } : {}),
+        ...(prepared.keepAliveSeconds !== undefined ? { keepAliveSeconds: prepared.keepAliveSeconds } : {}),
+        // Thinking is switched on for Deep Think, off where speed matters, and left to the model otherwise.
+        ...(thinks && deep ? { think: true } : {}),
+        ...(thinks && (routing.mode === 'fast' || TRIVIAL_CATEGORIES.has(routing.category)) ? { think: false } : {}),
+      };
+
+      // ---- Stream the reply ----
+      const draft: StreamOutcome = yield* streamOnce(model, context.messages, callOptions, (text) => [{ type: 'delta', text }]);
+      let fullText = draft.text;
+
+      // ---- Recovery: nothing arrived and the failure is one a smaller footprint can fix ----
+      if (draft.failure && !draft.abortReason && !fullText) {
+        const kind = deps.recordFailure?.(model, draft.failure) ?? providerErrorKind(draft.failure);
+        const raw = draft.failure instanceof Error ? draft.failure.message : 'chat request failed';
+        const recoverable = model.local && (kind === 'out_of_memory' || kind === 'server' || kind === 'context_overflow' || kind === 'model_not_found');
+        if (recoverable && attempt < MAX_ATTEMPTS) {
+          lastFailure = `${model.id} could not answer (${kind.replace(/_/g, ' ')}).`;
+          recoveringLocally = true;
+          const canShrink = kind !== 'model_not_found' && contextOverride === undefined && prepared.contextWindow > MIN_CONTEXT;
+          if (canShrink) {
+            contextOverride = Math.max(MIN_CONTEXT, Math.floor(prepared.contextWindow / 2));
+            yield {
+              type: 'status',
+              message:
+                kind === 'out_of_memory'
+                  ? `${model.id} ran out of memory; retrying with a smaller context window (${contextOverride} tokens).`
+                  : `${model.id} failed to start; retrying with a smaller context window (${contextOverride} tokens).`,
+            };
+            // Keep the same model for the retry.
+            pinned = modelKey;
+          } else {
+            excluded.push(modelKey);
+            contextOverride = undefined;
+            pinned = undefined;
+            yield { type: 'status', message: `${model.id} could not answer; trying a smaller model.` };
+          }
+          continue;
+        }
+        const message =
+          model.local && (kind === 'unreachable' || /fetch failed|ECONNREFUSED|ETIMEDOUT|terminated|socket/i.test(raw))
+            ? `Couldn't reach Ollama to run ${model.id}. Make sure Ollama is running and the model is installed (ollama pull ${model.id}), then retry.`
+            : kind === 'out_of_memory'
+              ? `${model.id} ran out of memory on this computer. Close other programs or choose a smaller model in Settings → Models, then retry.`
+              : raw.slice(0, 600);
+        yield { type: 'error', message };
+        return;
+      }
+
+      // ---- Persist whatever arrived. A partial reply is never thrown away. ----
+      const persist = (status: 'partial' | 'error' | null): string => {
+        const messageId = randomUUID();
+        const at = now();
+        deps.db.transaction((tx) => {
+          tx.insert(messagesTable)
+            .values({
+              id: messageId,
+              conversationId,
+              role: 'assistant',
+              content: fullText,
+              model: model.id,
+              provider: model.provider,
+              category: routing.category,
+              tier: routing.tier,
+              escalated: routing.escalated,
+              status,
+              createdAt: at,
+            })
+            .run();
+          tx.update(conversationsTable).set({ updatedAt: at }).where(eq(conversationsTable.id, conversationId)).run();
+        });
+        return messageId;
+      };
+
+      const handOffSummarization = () => {
+        // Only when something before the window is not covered by a summary yet.
+        if (report.unsummarizedMessages > 0 && report.firstIncludedIndex > 0) {
+          const through = history[report.firstIncludedIndex - 1];
+          if (through) {
+            try {
+              deps.enqueueSummarization({ conversationId, throughMessageId: through.id, allowCloud: !model.local && !params.localOnly });
+            } catch (err) {
+              // Background work must never break a turn that already succeeded;
+              // the next turn queues it again.
+              console.warn('[chat] could not queue summarization:', err instanceof Error ? err.message : err);
+            }
+          }
+        }
+      };
+
+      if (draft.abortReason === 'client') {
+        const partialMessageId = fullText ? persist('partial') : undefined;
+        yield { type: 'stopped', ...(partialMessageId ? { partialMessageId } : {}) };
+        return;
+      }
+
+      if (draft.abortReason === 'stall' || draft.failure) {
+        // A stall surfaces as the abort we raised ourselves; record it as the timeout it is.
+        if (draft.abortReason === 'stall') {
+          deps.recordFailure?.(model, Object.assign(new Error('no output before the stall timeout'), { name: 'TimeoutError' }));
+        } else {
+          deps.recordFailure?.(model, draft.failure);
+        }
+        const partialMessageId = fullText ? persist('error') : undefined;
+        let message: string;
+        if (draft.abortReason === 'stall') {
+          message = `${model.id} produced no output for ${Math.round(deps.stallTimeoutMs / 1000)} seconds, so the request was stopped. You can retry.`;
+        } else {
+          const raw = draft.failure instanceof Error ? draft.failure.message : 'chat request failed';
+          message =
+            model.local && /fetch failed|ECONNREFUSED|ETIMEDOUT|terminated|socket/i.test(raw)
+              ? `The connection to Ollama was lost while ${model.id} was answering. The part that arrived was kept; you can retry.`
+              : raw.slice(0, 600);
+        }
+        yield { type: 'error', message, ...(partialMessageId ? { partialMessageId } : {}) };
+        return;
+      }
+
+      if (!fullText.trim()) {
+        yield { type: 'error', message: `${model.id} returned an empty reply. You can retry.` };
+        return;
+      }
+
+      // ---- Measurements from the real call ----
+      const completionTokens = draft.usage?.completionTokens ?? 0;
+      const generationMs = draft.timing?.evalMs ?? (draft.ttftMs !== undefined ? draft.totalMs - draft.ttftMs : 0);
+      const tokensPerSecond = completionTokens > 0 && generationMs > 0 ? completionTokens / (generationMs / 1000) : undefined;
+      const tokenRatio =
+        draft.usage && draft.usage.promptTokens > 50 && report.totalTokens > 50 ? draft.usage.promptTokens / report.totalTokens : undefined;
+      deps.recordSuccess?.(model, {
+        ...(tokensPerSecond !== undefined ? { tokensPerSecond } : {}),
+        ...(draft.ttftMs !== undefined ? { ttftMs: draft.ttftMs } : {}),
+        ...(draft.timing?.loadMs !== undefined ? { loadMs: draft.timing.loadMs } : {}),
+        ...(tokenRatio !== undefined ? { tokenRatio } : {}),
+      });
+      const performance = {
+        ...(draft.ttftMs !== undefined ? { ttftMs: draft.ttftMs } : {}),
+        ...(tokensPerSecond !== undefined ? { tokensPerSecond: Math.round(tokensPerSecond * 10) / 10 } : {}),
+        totalMs: draft.totalMs,
+        ...(draft.timing?.loadMs !== undefined ? { loadMs: draft.timing.loadMs } : {}),
+      };
+
+      if (!draft.sawTerminalChunk) {
+        // The connection closed without the provider's end-of-reply marker.
+        const messageId = persist('partial');
+        handOffSummarization();
+        yield {
+          type: 'done',
+          messageId,
+          status: 'partial',
+          note: 'The reply stream ended unexpectedly; this answer may be incomplete.',
+          ...(draft.usage ? { usage: draft.usage } : {}),
+          performance,
+        };
+        return;
+      }
+
+      const truncated = draft.finishReason === 'length';
+
+      // ---- Deep Think: one bounded review of the draft by the same model ----
+      let review: 'unchanged' | 'revised' | 'skipped' | 'failed' | undefined;
+      let reviewNote: string | undefined;
+      if (deep && REVIEWED_CATEGORIES.has(routing.category)) {
+        const reviewTokens = report.totalTokens + estimateTokens(fullText) + estimateTokens(REVIEW_INSTRUCTION) + 32;
+        const room = Math.floor(prepared.contextWindow / scale) - reviewTokens;
+        if (truncated || room < MIN_REPLY_TOKENS) {
+          review = 'skipped';
+          reviewNote = truncated
+            ? 'The answer reached the length limit, so it was not reviewed.'
+            : 'There was not enough room in the context window to review this answer.';
+        } else {
+          yield { type: 'status', message: 'Checking the draft for errors…' };
+          const reviewMessages: Message[] = [
+            ...context.messages,
+            { role: 'assistant', content: fullText },
+            { role: 'user', content: REVIEW_INSTRUCTION },
+          ];
+          // Hold text back until it is clear whether this is "OK" or a corrected answer.
+          let held = '';
+          let revising = false;
+          const checked: StreamOutcome = yield* streamOnce(
+            model,
+            reviewMessages,
+            { ...callOptions, ...(model.local ? { maxTokens: Math.floor(Math.min(room, DEEP_OUTPUT_TOKENS) * scale) } : {}) },
+            (text) => {
+              if (revising) return [{ type: 'delta', text }];
+              held += text;
+              if (held.trim().length <= 6 && /^\s*["'`*]*o?k?["'`*]*[.!]?\s*$/i.test(held)) return [];
+              revising = true;
+              return [{ type: 'revision' }, { type: 'delta', text: held }];
+            },
+          );
+          const finished = checked.sawTerminalChunk && !checked.failure && !checked.abortReason && checked.finishReason !== 'length';
+          if (finished && REVIEW_OK.test(checked.text)) {
+            review = 'unchanged';
+          } else if (finished && checked.text.trim()) {
+            review = 'revised';
+            fullText = checked.text;
+          } else {
+            // The check did not finish: the complete first draft stands.
+            review = 'failed';
+            reviewNote = 'The check of this answer did not finish, so the first draft is shown.';
+            if (revising) {
+              yield { type: 'revision' };
+              yield { type: 'delta', text: fullText };
+            }
+          }
+        }
+      }
+
+      const messageId = persist(truncated ? 'partial' : null);
+      handOffSummarization();
+      const note = truncated ? 'The reply reached the length limit for this model. Ask it to continue if you need the rest.' : reviewNote;
+      yield {
+        type: 'done',
+        messageId,
+        status: truncated ? 'partial' : 'complete',
+        ...(note ? { note } : {}),
+        ...(draft.usage ? { usage: draft.usage } : {}),
+        performance,
+        ...(review ? { review } : {}),
+      };
+      return;
     }
-    yield { type: 'error', message, ...(partialMessageId ? { partialMessageId } : {}) };
-    return;
+  } finally {
+    disarmStallTimer();
+    params.signal?.removeEventListener('abort', onClientAbort);
   }
-
-  if (!fullText.trim()) {
-    yield { type: 'error', message: `${model.id} returned an empty reply. You can retry.` };
-    return;
-  }
-
-  if (!sawTerminalChunk) {
-    // The connection closed without the provider's end-of-reply marker.
-    const messageId = persist('partial');
-    handOffSummarization();
-    yield { type: 'done', messageId, status: 'partial', note: 'The reply stream ended unexpectedly; this answer may be incomplete.', ...(usage ? { usage } : {}) };
-    return;
-  }
-
-  const truncated = finishReason === 'length';
-  const messageId = persist(truncated ? 'partial' : null);
-  handOffSummarization();
-  yield {
-    type: 'done',
-    messageId,
-    status: truncated ? 'partial' : 'complete',
-    ...(truncated ? { note: 'The reply reached the length limit for this model. Ask it to continue if you need the rest.' } : {}),
-    ...(usage ? { usage } : {}),
-  };
 }

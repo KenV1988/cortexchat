@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
+import { INTELLIGENCE_MODES, type IntelligenceMode } from '@cortexchat/core';
 import { z } from 'zod';
 import { conversations, listConversationMessages, messages } from '@cortexchat/db';
 import { getDb } from '../../../lib/server/db';
@@ -17,6 +18,10 @@ const bodySchema = z
     message: z.string().max(MAX_MESSAGE_CHARS).optional(),
     /** Generate a new reply to the last user message (replacing an interrupted or unwanted reply). */
     regenerate: z.boolean().optional(),
+    /** How to answer this turn. Absent: the mode saved in settings. */
+    mode: z.enum(INTELLIGENCE_MODES as unknown as [IntelligenceMode, ...IntelligenceMode[]]).optional(),
+    /** A specific model (`provider:id`) for this turn. Privacy and memory limits still apply. */
+    model: z.string().min(1).max(200).optional(),
   })
   .strict()
   .refine((b) => (b.regenerate ? Boolean(b.conversationId) && b.message === undefined : Boolean(b.message?.trim())), {
@@ -86,7 +91,10 @@ export const POST = route('api/chat', async (req: Request): Promise<Response> =>
         }
       };
       try {
-        for await (const event of streamAssistantReply(finalConversationId, abort.signal)) {
+        for await (const event of streamAssistantReply(finalConversationId, abort.signal, {
+          ...(body.mode ? { mode: body.mode } : {}),
+          ...(body.model ? { model: body.model } : {}),
+        })) {
           send(event);
         }
       } catch (err) {

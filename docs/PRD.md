@@ -107,17 +107,37 @@ per dollar.
 | F11 | Dark/light theme, responsive mobile layout, PWA install on 4 platforms | ✅ |
 | F12 | Provider/model status page | ✅ |
 
-### 7.2 Planned (in roadmap order)
+### 7.2 Hardware-aware local AI (Phase 2 — implemented; not yet verified on real hardware)
+
+| ID | Requirement | Status |
+|----|-------------|--------|
+| H1 | Detect CPU, RAM, GPU and video memory without administrator rights (Windows 11 first) | Built; tested on recorded probe output |
+| H2 | Recommend local models that fit; never download without confirmation | Built |
+| H3 | Read installed models live from Ollama; a model outside the catalog works | Built |
+| H4 | Resource protection: memory reserve, fit check, context sized to memory, thread limit, concurrency, idle unload, out-of-memory recovery; each limit labelled enforced or passed on | Built |
+| H5 | Modes: Auto, Fast, Balanced, Deep Think, Coding, Private offline | Built |
+| H6 | Cloud-backed models from a local runtime are hosted, opt-in, never used offline | Built |
+| H7 | Model management and first-run setup inside the app | Built |
+| H8 | Estonian and English classification, including mixed messages | Built |
+| H9 | Evaluation set (Estonian + English) with an independent judge rule | Built |
+| H10 | Verification and Windows diagnostics scripts with machine-readable reports | Built; **not yet run on a real PC** |
+
+"Built" means implemented and covered by automated tests. Verification
+with a real Ollama on Windows 11 is outstanding.
+
+### 7.3 Planned (in roadmap order)
 
 | ID | Requirement | Phase |
 |----|-------------|-------|
-| P1 | Image upload + vision-capable free models; OCR; audio transcription | 2 |
-| P2 | File ingestion (PDF/Word/Excel/CSV/repos) into memory with cited answers (RAG) | 3 |
-| P3 | Tool use: MCP client, function calling, sandboxed terminal/filesystem with permission prompts | 4 |
-| P4 | Multi-agent execution (planner/programmer/researcher/reviewer) activated only for multi-part tasks | 5 |
-| P5 | Native desktop (Tauri) and mobile (Expo) shells sharing the existing packages | 6 |
-| P6 | Self-optimizing router: mine stored routing metadata to tune classifier thresholds | 7 |
-| P7 | Optional authentication + multi-user mode; plugin SDK | 8 |
+| P1 | Intelligent persistent memory | 3 |
+| P2 | File ingestion (PDF/Word/text) into memory with cited answers (RAG) | 4 |
+| P3 | Tool use: MCP client, function calling, sandboxed terminal/filesystem with permission prompts; agents only where a task needs them | 5 |
+| P4 | Full UI modernization, Estonian and English interface text | 6 |
+| P5 | Voice, image understanding, OCR | 7 |
+| P6 | Desktop product: signed installer, updates, backup, secrets in Windows Credential Manager | 8 |
+
+Phases 3 and 6 are fixed; the others are proposals (see
+`DEVELOPMENT-ROADMAP.md`).
 
 ## 8. Non-functional requirements
 

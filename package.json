@@ -16,7 +16,9 @@
     "lint": "pnpm -r run lint",
     "typecheck": "pnpm -r run typecheck",
     "db:migrate": "pnpm --filter @cortexchat/db run migrate",
-    "clean": "pnpm -r run clean"
+    "clean": "pnpm -r run clean",
+    "eval": "node packages/eval/dist/cli.js",
+    "verify:runtime": "node scripts/verify-runtime.mjs"
   },
   "devDependencies": {
     "@typescript-eslint/eslint-plugin": "^8.15.0",

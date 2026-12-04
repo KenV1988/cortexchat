@@ -2,8 +2,9 @@ import 'server-only';
 import os from 'node:os';
 import path from 'node:path';
 import { createDefaultProviders, buildIsAvailable } from '@cortexchat/providers';
-import { loadModelRegistry, Router, type ModelInfo } from '@cortexchat/core';
+import { loadModelRegistry, type ModelInfo } from '@cortexchat/core';
 import type { ProviderAdapter } from '@cortexchat/core';
+import { isLocalOnly } from './privacy';
 
 let cached:
   | {
@@ -17,10 +18,8 @@ function modelRegistryPath(): string {
   return process.env.MODEL_REGISTRY_PATH ?? path.resolve(process.cwd(), '../../config/models.yaml');
 }
 
-/** Local-only mode: nothing is ever sent to a hosted model, whatever keys are configured. */
-export function isLocalOnly(): boolean {
-  return /^(1|true|yes|on)$/i.test((process.env.CORTEXCHAT_LOCAL_ONLY ?? '').trim());
-}
+// Local-only state lives in privacy.ts (no imports of its own, so it is safe in any load order).
+export { isLocalOnly, isLocalOnlyByEnv, registerPrivateModeSource } from './privacy';
 
 /**
  * Largest context window (in tokens) local models are run with.
@@ -127,24 +126,6 @@ export function isAvailableWith(status: OllamaStatus): (model: ModelInfo) => boo
   };
 }
 
-/** Router built against what can actually answer right now. */
-export async function getRouter(): Promise<Router> {
-  const status = await getOllamaStatus();
-  return new Router(getModels(), { isAvailable: isAvailableWith(status) });
-}
-
-/**
- * The cheapest genuinely-available model, used for low-stakes internal work
- * like summarization. Local models are always preferred. A hosted model is
- * only considered when `allowCloud` is true — i.e. when the conversation
- * being processed was itself answered by a hosted model — so background
- * work never sends locally-answered conversations to the cloud.
- */
-export async function cheapestAvailableModel(options: { allowCloud?: boolean } = {}): Promise<ModelInfo | undefined> {
-  const isAvailable = isAvailableWith(await getOllamaStatus());
-  const byCost = (a: ModelInfo, b: ModelInfo) => a.costPerMTokIn + a.costPerMTokOut - (b.costPerMTokIn + b.costPerMTokOut);
-  const available = getModels().filter(isAvailable);
-  const local = available.filter((m) => m.local).sort(byCost)[0];
-  if (local) return local;
-  return options.allowCloud ? available.filter((m) => !m.local).sort(byCost)[0] : undefined;
-}
+// The router and the background-model choice now come from the dynamic
+// registry (runtime.ts); re-exported here so existing imports keep working.
+export { getRouter, cheapestAvailableModel } from './runtime';

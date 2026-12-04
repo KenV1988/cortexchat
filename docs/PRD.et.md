@@ -116,17 +116,37 @@ maksimaalne intelligentsus vati ja euro kohta.
 | F11 | Tume/hele teema, mobiilisõbralik paigutus, PWA paigaldus 4 platvormil | ✅ |
 | F12 | Pakkujate/mudelite olekuleht | ✅ |
 
-### 7.2 Plaanis (teekaardi järjekorras)
+### 7.2 Riistvarateadlik kohalik tehisintellekt (2. faas — teostatud; päris riistvaral veel kontrollimata)
+
+| ID | Nõue | Olek |
+|----|------|------|
+| H1 | Protsessori, mälu, graafikakaardi ja videomälu tuvastamine ilma administraatoriõigusteta (eelkõige Windows 11) | Valmis; testitud salvestatud näidisväljunditega |
+| H2 | Soovitab kohalikke mudeleid, mis arvutisse mahuvad; ei laadi midagi alla ilma kinnituseta | Valmis |
+| H3 | Paigaldatud mudelid loetakse Ollamast jooksvalt; töötab ka kataloogist puuduv mudel | Valmis |
+| H4 | Ressursikaitse: mäluvaru, mahtuvuse kontroll, mälu järgi valitud kontekstiaken, lõimede piirang, samaaegsus, jõudeoleku mahalaadimine, taastumine mälupuudusest; iga piirangu juures on kirjas, kas rakendus jõustab selle või annab edasi | Valmis |
+| H5 | Režiimid: Auto, Kiire, Tasakaalus, Süvamõtlemine, Programmeerimine, Privaatne võrguühenduseta | Valmis |
+| H6 | Kohaliku käituskeskkonna pakutavad pilvemudelid loetakse majutatuks: ainult kasutaja loal, võrguühenduseta režiimis mitte kunagi | Valmis |
+| H7 | Mudelite haldus ja esmakäivituse seadistus rakenduse sees | Valmis |
+| H8 | Eesti- ja ingliskeelsete, sh segakeelsete sõnumite liigitamine | Valmis |
+| H9 | Hindamiskomplekt (eesti + inglise) sõltumatu hindaja reegliga | Valmis |
+| H10 | Kontrolli- ja Windowsi diagnostikaskriptid masinloetavate aruannetega | Valmis; **päris arvutis veel käivitamata** |
+
+„Valmis" tähendab: teostatud ja automaattestidega kaetud. Kontroll päris
+Ollamaga Windows 11 arvutis on tegemata.
+
+### 7.3 Plaanis (teekaardi järjekorras)
 
 | ID | Nõue | Faas |
 |----|------|------|
-| P1 | Piltide üleslaadimine + nägemisvõimekusega tasuta mudelid; OCR; heli transkriptsioon | 2 |
-| P2 | Failide sisselugemine (PDF/Word/Excel/CSV/repod) mällu koos viidatud vastustega (RAG) | 3 |
-| P3 | Tööriistade kasutus: MCP-klient, funktsioonide väljakutsed, liivakastis terminal/failisüsteem lubade küsimisega | 4 |
-| P4 | Mitmeagendiline täitmine (planeerija/programmeerija/uurija/ülevaataja), aktiveerub ainult mitmeosaliste ülesannete puhul | 5 |
-| P5 | Natiivsed töölaua- (Tauri) ja mobiilikestad (Expo), mis jagavad olemasolevaid pakette | 6 |
-| P6 | Ise-optimeeruv ruuter: salvestatud marsruutimisandmete põhjal liigitaja lävendite häälestamine | 7 |
-| P7 | Valikuline autentimine + mitme kasutaja režiim; pluginate SDK | 8 |
+| P1 | Nutikas püsimälu | 3 |
+| P2 | Failide sisselugemine (PDF/Word/tekst) mällu koos viidatud vastustega (RAG) | 4 |
+| P3 | Tööriistade kasutus: MCP-klient, funktsioonide väljakutsed, liivakastis terminal/failisüsteem lubade küsimisega; agendid ainult seal, kus ülesanne seda nõuab | 5 |
+| P4 | Kasutajaliidese täielik uuendamine, eesti- ja ingliskeelne liidesetekst | 6 |
+| P5 | Hääl, piltide mõistmine, OCR | 7 |
+| P6 | Töölauatoode: allkirjastatud paigaldaja, uuendused, varundus, saladused Windowsi mandaadihalduris | 8 |
+
+3. ja 6. faas on kinnitatud; ülejäänud on ettepanekud (vt
+`DEVELOPMENT-ROADMAP.md`).
 
 ## 8. Mittefunktsionaalsed nõuded
 

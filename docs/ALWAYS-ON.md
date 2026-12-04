@@ -22,8 +22,8 @@ from anywhere — for €0.
    models are rate-limited (fine for personal use).
 
 2. **Ollama (optional).** If the server machine has ≥8GB RAM, install
-   https://ollama.com and `ollama pull qwen2.5:0.5b` (+ `llama3.1:8b` if
-   it fits). Greetings and easy questions then cost zero cloud calls. The
+   https://ollama.com, then open `http://localhost:3000/setup`: it shows
+   which models fit the machine and installs the one you pick. Greetings and easy questions then cost zero cloud calls. The
    router detects live whether Ollama is running and which models are
    pulled — if it's absent, cloud models transparently take over.
 

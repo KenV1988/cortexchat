@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { runTurn, type StreamEvent } from '../chatStream';
+import { EMPTY_REPLY, applyEvent, runTurn, type StreamEvent } from '../chatStream';
 
 const enc = new TextEncoder();
 const line = (e: StreamEvent) => JSON.stringify(e) + '\n';
@@ -90,5 +90,54 @@ describe('runTurn', () => {
     const { outcome, text } = await run(fakeFetch(['not json\n', line({ type: 'delta', text: 'ok' }), line({ type: 'done', messageId: 'a', status: 'complete' })]));
     expect(outcome.kind).toBe('complete');
     expect(text).toBe('ok');
+  });
+});
+
+describe('Phase 2 stream events', () => {
+  it('forwards status, thinking and revision events and reports the review and measurements', async () => {
+    const events: StreamEvent[] = [];
+    const stream =
+      META +
+      line({ type: 'status', message: 'Checking the draft for errors…' }) +
+      line({ type: 'thinking', text: 'hmm' }) +
+      line({ type: 'delta', text: 'draft' }) +
+      line({ type: 'revision' }) +
+      line({ type: 'delta', text: 'final' }) +
+      line({ type: 'done', messageId: 'a1', status: 'complete', review: 'revised', performance: { totalMs: 1200, tokensPerSecond: 21.5 } });
+    const outcome = await runTurn({ body: {}, signal: new AbortController().signal, fetchImpl: fakeFetch([stream]), onEvent: (e) => events.push(e) });
+    expect(events.map((e) => e.type)).toEqual(['meta', 'status', 'thinking', 'delta', 'revision', 'delta']);
+    expect(outcome).toEqual({ kind: 'complete', messageId: 'a1', review: 'revised', performance: { totalMs: 1200, tokensPerSecond: 21.5 } });
+  });
+
+  it('a stream cut right after a revision, before any final text, is an error, not a silent empty reply', async () => {
+    const stream = META + line({ type: 'delta', text: 'draft' }) + line({ type: 'revision' });
+    const { outcome } = await run(fakeFetch([stream]));
+    expect(outcome.kind).toBe('error');
+  });
+});
+
+describe('applyEvent', () => {
+  const meta = (notice?: string): StreamEvent => ({ type: 'meta', routing: { model: 'm', provider: 'ollama', category: 'greeting', tier: 'tiny_local', confidence: 1, escalated: false, reasoning: [], ...(notice ? { notice } : {}) } });
+  const fold = (events: StreamEvent[]) => events.reduce(applyEvent, EMPTY_REPLY);
+
+  it('shows the corrected answer instead of the draft after a revision', () => {
+    expect(fold([meta(), { type: 'delta', text: 'draft' }, { type: 'revision' }, { type: 'delta', text: 'final' }]).content).toBe('final');
+  });
+
+  it('keeps reasoning text apart from the answer', () => {
+    const view = fold([meta(), { type: 'thinking', text: 'a' }, { type: 'thinking', text: 'b' }, { type: 'delta', text: 'answer' }]);
+    expect(view).toMatchObject({ content: 'answer', thinking: 'ab' });
+  });
+
+  it('shows a progress line until answer text arrives', () => {
+    const waiting = fold([{ type: 'status', message: 'Waiting for another request to finish…' }, meta()]);
+    expect(waiting.status).toMatch(/Waiting/);
+    expect(applyEvent(waiting, { type: 'delta', text: 'Hi' }).status).toBeUndefined();
+  });
+
+  it('keeps the notice about an unusable selected model, and starts over when another model takes the turn', () => {
+    const view = fold([meta('mid:8b is not installed; using small:1b instead.'), { type: 'status', message: 'retrying' }, meta(), { type: 'delta', text: 'x' }]);
+    expect(view.notice).toMatch(/not installed/);
+    expect(view.content).toBe('x');
   });
 });

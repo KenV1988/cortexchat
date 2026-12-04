@@ -1,15 +1,16 @@
 import 'server-only';
-import type { MemoryItem } from '@cortexchat/core';
+import type { IntelligenceMode, MemoryItem } from '@cortexchat/core';
 import { embeddingModelKey } from '@cortexchat/memory';
 import { getDb } from './db';
 import { runChatTurn, type ChatStreamEvent, type ChatTurnDeps } from './chatTurn';
 import { enqueueSummarization } from './jobs';
 import { getEmbeddingProviderIfReady, getMemoryStore, getSummarizer, invalidateEmbeddingResolution } from './memory';
-import { getProviderFor, getRouter, isLocalOnly } from './providers';
+import { getProviderFor, isLocalOnly } from './providers';
+import { acquireSlot, getModelStats, getRouter, getSettings, invalidateRuntime, prepareCall, recordModelFailure, recordModelSuccess } from './runtime';
 
 export type { ChatStreamEvent } from './chatTurn';
 
-const LOCAL_SETUP = 'Install Ollama from https://ollama.com, then run: ollama pull qwen2.5:0.5b';
+const LOCAL_SETUP = 'Install Ollama from https://ollama.com, then open Settings → Models (or /setup) to choose a model that fits this computer';
 
 /** What to do when no model can answer. In local-only mode a cloud key is not offered as a way out. */
 export function setupGuidance(localOnly: boolean = isLocalOnly()): string {
@@ -37,7 +38,10 @@ function stallTimeoutMs(): number {
 
 async function retrieveMemories(query: string): Promise<MemoryItem[]> {
   const store = getMemoryStore();
-  const provider = getEmbeddingProviderIfReady();
+  const ready = getEmbeddingProviderIfReady();
+  // In local-only mode the query is never sent to a hosted embedding API,
+  // even if one was resolved before the mode was switched on.
+  const provider = ready && isLocalOnly() && ready.id !== 'ollama' ? undefined : ready;
 
   if (provider) {
     try {
@@ -76,14 +80,45 @@ async function buildDeps(): Promise<ChatTurnDeps> {
     systemPrompt: SYSTEM_PROMPT,
     setupGuidance: setupGuidance(),
     stallTimeoutMs: stallTimeoutMs(),
+    acquireSlot: (signal) => acquireSlot('user', { ...(signal ? { signal } : {}), label: 'chat reply' }),
+    prepare: (model, neededTokens, contextOverride) => prepareCall(model, neededTokens, contextOverride),
+    tokenScale: (model) => {
+      try {
+        const ratio = getModelStats().get(`${model.provider}:${model.id}`)?.tokenRatio;
+        // A small margin on top of what was observed; never below 1.
+        return ratio ? ratio * 1.05 : 1;
+      } catch {
+        return 1;
+      }
+    },
+    recordSuccess: (model, measurement) => recordModelSuccess(model, measurement),
+    recordFailure: (model, error) => {
+      invalidateRuntime();
+      return recordModelFailure(model, error);
+    },
   };
+}
+
+export interface ReplyOptions {
+  /** Mode for this turn; the stored setting is used when absent. */
+  mode?: IntelligenceMode;
+  /** Model picked for this turn (`provider:id`); the stored default model is used when absent. */
+  model?: string;
 }
 
 /**
  * Wires the chat pipeline (chatTurn.ts) to this process's singletons:
  * database, router, provider adapters, memory and the job queue.
  */
-export async function* streamAssistantReply(conversationId: string, signal?: AbortSignal): AsyncGenerator<ChatStreamEvent> {
+export async function* streamAssistantReply(
+  conversationId: string,
+  signal?: AbortSignal,
+  options: ReplyOptions = {},
+): AsyncGenerator<ChatStreamEvent> {
+  // Settings first: they decide whether hosted models may be considered at all.
+  const settings = getSettings();
+  const mode = options.mode ?? settings.mode;
+  const explicitModel = options.model ?? settings.defaultModel ?? undefined;
   const deps = await buildDeps();
 
   // A summary written by an older version lives only as a memory item, with
@@ -98,5 +133,12 @@ export async function* streamAssistantReply(conversationId: string, signal?: Abo
     };
   }
 
-  yield* runChatTurn(deps, { conversationId, ...(signal ? { signal } : {}) });
+  yield* runChatTurn(deps, {
+    conversationId,
+    ...(signal ? { signal } : {}),
+    mode,
+    ...(explicitModel ? { explicitModel } : {}),
+    // The environment switch and Private Offline mode both forbid hosted models; no mode can lift that.
+    ...(isLocalOnly() || mode === 'private' ? { localOnly: true } : {}),
+  });
 }

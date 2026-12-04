@@ -28,8 +28,10 @@ app itself lives in `%LOCALAPPDATA%\cortexchat\`.
 Nothing else is touched — no registry entries, no services.
 
 **Optional (recommended) after install:**
-- [Ollama](https://ollama.com) + `ollama pull qwen2.5:0.5b` for free local
-  models.
+- [Ollama](https://ollama.com) for free local models. Then open
+  http://localhost:3000/setup in cortexchat: it detects this PC's memory
+  and graphics card, shows which models fit, and downloads the one you
+  choose (nothing is downloaded before you confirm).
 - A free [OpenRouter key](https://openrouter.ai/keys) in
   `%LOCALAPPDATA%\cortexchat\.env` for the big free cloud models — or
   `CORTEXCHAT_LOCAL_ONLY=true` in the same file to keep everything on
@@ -37,6 +39,42 @@ Nothing else is touched — no registry entries, no services.
 
 cortexchat only answers on this PC (`localhost`). To use it from a phone
 or another computer, see `docs/SECURITY.md` ("Turning on network access").
+
+## Checking this PC
+
+Two scripts report what cortexchat finds on your computer. Neither needs
+administrator rights, downloads anything or changes a setting; each runs
+one model at a time. The reports contain no user name, computer name,
+paths, keys or chat text.
+
+**Diagnostics and benchmark** — double-click `diagnose-cortexchat.bat`, or
+from the install folder (`%LOCALAPPDATA%\cortexchat`):
+
+```
+powershell -NoProfile -ExecutionPolicy Bypass -File installers\windows\cortexchat-diagnostics.ps1
+```
+
+It lists the CPU, memory, graphics cards, Ollama version and installed
+models, runs a short benchmark of the smallest installed model (skipped if
+it would not fit in free memory) and writes `cortexchat-diagnostics.txt`
+and `cortexchat-diagnostics.json`. Options: `-SkipBenchmark`,
+`-Model name`, `-MaxModels 2`, `-OutDir path`.
+
+**Real-runtime verification** — start Ollama and cortexchat, then
+double-click `verify-cortexchat.bat`, or:
+
+```
+node scripts\verify-runtime.mjs --app http://localhost:3000
+```
+
+It checks with real model calls the behaviour cortexchat relies on
+(context size, streaming, stop, unload, memory figures) and writes
+`cortexchat-verify-report.json`.
+
+> Status: both scripts were written without access to a Windows PC or a
+> real Ollama. The verification script was run against a stand-in only;
+> the PowerShell script has not been executed at all. If either stops with
+> an error, the error text is what is needed to fix it.
 
 A signed native `cortexchat-Setup.exe` (no console window, proper
 installer UX) is built by the `Windows installer` GitHub Actions workflow —

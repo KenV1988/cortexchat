@@ -122,3 +122,42 @@ export const jobs = sqliteTable(
     byStatus: index('jobs_status_run_after_idx').on(t.status, t.runAfter),
   }),
 );
+
+/**
+ * App settings the user changes at run time (mode, default model, resource
+ * limits, per-model overrides). One JSON value per key. Secrets never go
+ * here: API keys live in `.env` only.
+ */
+export const settings = sqliteTable('settings', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+/**
+ * What was observed when a model actually ran on this machine: speed,
+ * memory, failures. Keyed by `provider:model`. These are measurements, kept
+ * apart from the catalog's estimates.
+ */
+export const modelStats = sqliteTable('model_stats', {
+  key: text('key').primaryKey(),
+  calls: integer('calls').notNull().default(0),
+  failures: integer('failures').notNull().default(0),
+  /** Failures since the last success; drives the cool-down that stops repeated load attempts. */
+  consecutiveFailures: integer('consecutive_failures').notNull().default(0),
+  lastErrorKind: text('last_error_kind'),
+  lastError: text('last_error'),
+  lastFailureAt: integer('last_failure_at'),
+  lastSuccessAt: integer('last_success_at'),
+  /** Moving averages over recent calls. */
+  tokensPerSecond: real('tokens_per_second'),
+  ttftMs: real('ttft_ms'),
+  loadMs: real('load_ms'),
+  /** Real prompt tokens divided by our estimate, for this model's tokenizer. */
+  tokenRatio: real('token_ratio'),
+  /** Footprint the runtime reported after a load, and the context window it was loaded with. */
+  memoryMb: real('memory_mb'),
+  vramMb: real('vram_mb'),
+  memoryContextTokens: integer('memory_context_tokens'),
+  updatedAt: integer('updated_at').notNull(),
+});

@@ -1,4 +1,5 @@
-import { getModels, getOllamaStatus, getProviders, isAvailableWith } from '../../../lib/server/providers';
+import { getProviders } from '../../../lib/server/providers';
+import { getRegistry } from '../../../lib/server/runtime';
 
 import { route } from '../../../lib/server/http';
 
@@ -10,8 +11,8 @@ export const GET = route('api/providers', async (req: Request): Promise<Response
   const discover = url.searchParams.get('discover') === 'true';
 
   const providers = getProviders();
-  const isAvailable = isAvailableWith(await getOllamaStatus());
-  const models = getModels();
+  // The live registry: installed models included, cloud-backed ones never reported as local.
+  const registry = await getRegistry();
 
   const providerStatus = await Promise.all(
     [...providers.values()].map(async (adapter) => ({
@@ -21,15 +22,15 @@ export const GET = route('api/providers', async (req: Request): Promise<Response
     })),
   );
 
-  const modelStatus = models.map((m) => ({
-    id: m.id,
-    provider: m.provider,
-    tier: m.tier,
-    local: m.local,
-    capabilities: m.capabilities,
-    available: isAvailable(m),
-    costPerMTokIn: m.costPerMTokIn,
-    costPerMTokOut: m.costPerMTokOut,
+  const modelStatus = registry.entries.map((e) => ({
+    id: e.model.id,
+    provider: e.model.provider,
+    tier: e.model.tier,
+    local: e.model.local,
+    capabilities: e.model.capabilities,
+    available: e.available,
+    costPerMTokIn: e.model.costPerMTokIn,
+    costPerMTokOut: e.model.costPerMTokOut,
   }));
 
   return Response.json({ providers: providerStatus, models: modelStatus });

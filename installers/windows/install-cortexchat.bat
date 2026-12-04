@@ -93,7 +93,8 @@ echo   the server.
 echo.
 echo   Optional but recommended:
 echo    - Install Ollama from https://ollama.com
-echo      then run:  ollama pull qwen2.5:0.5b
+echo      then open http://localhost:3000/setup in
+echo      the app to pick a model for this PC
 echo    - Free OpenRouter key: https://openrouter.ai/keys
 echo      put it in %INSTALL_DIR%\.env
 echo  ============================================

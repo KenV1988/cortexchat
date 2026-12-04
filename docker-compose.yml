@@ -11,6 +11,11 @@ services:
     environment:
       - DATABASE_PATH=/app/data/cortexchat.sqlite
       - OLLAMA_BASE_URL=http://ollama:11434
+      # cortexchat only talks to a model runtime on this computer unless its
+      # host is listed here. "ollama" is the service below, on the private
+      # compose network.
+      - CORTEXCHAT_TRUSTED_RUNTIME_HOSTS=${CORTEXCHAT_TRUSTED_RUNTIME_HOSTS:-ollama}
+      - LLAMACPP_BASE_URL=${LLAMACPP_BASE_URL:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY:-}
       - OPENROUTER_API_KEY=${OPENROUTER_API_KEY:-}
@@ -21,6 +26,7 @@ services:
       - CORTEXCHAT_ALLOWED_HOSTS=${CORTEXCHAT_ALLOWED_HOSTS:-}
       - SESSION_SECRET=${SESSION_SECRET:-}
       - OLLAMA_NUM_CTX=${OLLAMA_NUM_CTX:-}
+      - OLLAMA_EMBEDDING_MODEL=${OLLAMA_EMBEDDING_MODEL:-}
     volumes:
       - cortexchat-data:/app/data
     depends_on:
@@ -35,9 +41,13 @@ services:
   # No port is published: the web service reaches Ollama over the internal
   # compose network, and Ollama's API has no authentication, so exposing it
   # would let anything that can reach this machine use (or delete) your
-  # models. To pull a model: docker compose exec ollama ollama pull llama3.2:3b
+  # models. Models are installed from the app (Settings -> Models), or with:
+  #   docker compose exec ollama ollama pull qwen3.5:4b
   ollama:
     image: ollama/ollama:latest
+    environment:
+      # Keeps Ollama's own cloud-hosted models switched off inside this container.
+      - OLLAMA_NO_CLOUD=1
     volumes:
       - ollama-data:/root/.ollama
     restart: unless-stopped

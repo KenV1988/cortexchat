@@ -11,6 +11,7 @@ This page says what it protects against, how, and what it does not cover.
 | Conversations, summaries, memories | SQLite file (`DATABASE_PATH`) on your disk |
 | API keys, access password | `.env` in the install folder (plain text, git-ignored) |
 | Local models | Ollama, on `127.0.0.1:11434` |
+| Settings (mode, limits, per-model choices), model statistics | Same SQLite file; contain no secrets |
 
 ## Threats and defences
 
@@ -24,8 +25,35 @@ This page says what it protects against, how, and what it does not cover.
 | **Malformed or oversized requests** | Every route validates its body against a schema (unknown fields rejected). Bodies over 1 MB (`CORTEXCHAT_MAX_BODY_BYTES`) are refused, measured on the bytes actually read. | `apps/web/lib/server/http.ts` |
 | **Internal details in error messages** | In production, unexpected errors return a generic message with a reference id; the full error goes to the server log only. `/api/health` reports status, not secrets or paths. | `http.ts` |
 | **Private text sent to a cloud service without you noticing** | Hosted models are used only if you configured a key; every cloud reply is labelled. `CORTEXCHAT_LOCAL_ONLY=true` disables hosted chat models and hosted embeddings entirely. Background summaries of a locally answered conversation are only ever made by a local model. | `apps/web/lib/server/providers.ts`, `jobs.ts`, `packages/memory/src/embeddings/resolve.ts` |
+| **A "local" runtime that is not actually local** (a mistyped or hostile `OLLAMA_BASE_URL` / `LLAMACPP_BASE_URL`) | The runtime address must be `http(s)`, without embedded credentials, and point at this computer. Any other host is refused — for chat, model management and memory indexing — unless you list it in `CORTEXCHAT_TRUSTED_RUNTIME_HOSTS`. | `packages/providers/src/urlPolicy.ts` |
+| **A cloud-backed model offered by the local runtime** (Ollama "cloud" models run on Ollama's servers) | Detected from `remote_host` / `remote_model` and the `:cloud` / `-cloud` name; treated as hosted: labelled, unavailable until you allow each one in Settings → Models, never used in local-only mode. | `apps/web/lib/server/modelRegistry.ts` |
+| **A mode or a recovery path quietly reaching a hosted model** | No mode widens what is allowed; Private offline narrows it. After a local failure the app retries with a smaller context or another *local* model only. A model you picked explicitly is used or refused, not replaced. | `packages/core/src/router.ts`, `apps/web/lib/server/chatTurn.ts` |
+| **Model downloads from an unknown source** | The app downloads models only through the local Ollama, by library name (no URLs, no registry override, `insecure` never set), only after you confirm, with the name and size shown. The source is Ollama's registry (`ollama.com`). | `apps/web/lib/server/modelActions.ts`, `app/api/models/pull` |
+| **Diagnostics leaking private data** | Hardware detection reads CPU, memory, GPU, operating-system version and free disk space — no user name, computer name, serial numbers, network details or file listing. `/api/system`, the verification script and the Windows diagnostics script write no keys, paths or conversation text. | `packages/system/src/hardware.ts`, `scripts/verify-runtime.mjs`, `installers/windows/cortexchat-diagnostics.ps1` |
 | **Someone on the network using your Ollama** | The Docker setup no longer publishes port 11434. On Windows, Ollama listens on localhost by default — leave `OLLAMA_HOST` unset. | `docker-compose.yml` |
 | **Known-vulnerable dependencies** | `pnpm audit --prod` reported no known vulnerabilities when this was written; re-run it after dependency changes. | — |
+
+## Local-only and Private offline
+
+There are two switches with the same effect on models:
+
+- `CORTEXCHAT_LOCAL_ONLY=true` in `.env` — the hard switch. The app cannot
+  turn it off; Settings shows it as locked.
+- **Private offline** mode in the app — the same restriction, switched on
+  and off from the composer or Settings. The composer shows "Offline" while
+  either is active.
+
+With either on: hosted chat models, hosted embeddings and cloud-backed
+Ollama models are refused, including when one is named explicitly. This
+restricts what cortexchat sends; it does not disconnect the computer from
+the internet, and it cannot stop Ollama itself from contacting its own
+servers — set `OLLAMA_NO_CLOUD=1` for Ollama if you want that off at the
+source (the Docker setup does).
+
+Models run with whatever permissions the app gives them. There are no
+tools yet, so a model can only produce text; when tools arrive
+(roadmap Phase 5) they must be granted by the permission system, never by
+model output or by a mode.
 
 ## Turning on network access (phone, second PC)
 
@@ -51,8 +79,10 @@ published beyond the host's loopback interface.
 - **It is not hardened for the public internet.** One shared password, no
   accounts, no TLS, no rate limiting beyond sign-in. Do not port-forward it.
 - **Secrets in `.env` are plain text.** Anyone who can read your user
-  profile can read them. Storing them in the Windows credential store
-  (DPAPI) is planned (see `DEVELOPMENT-ROADMAP.md`).
+  profile can read them. Moving them to Windows Credential Manager is
+  planned; see the approach below.
+- **Resource limits are not a sandbox.** They keep the app from loading a
+  model that does not fit; they do not confine the model runtime.
 - **The database is not encrypted.** Use BitLocker / full-disk encryption.
 - **Other programs running as you** can read the database and call the
   local API directly. The request checks defend against browsers and other
@@ -64,6 +94,50 @@ published beyond the host's loopback interface.
 - In Docker, the web container cannot tell which host interface a request
   arrived on; the loopback-only guarantee there comes from the port being
   published on `127.0.0.1`.
+
+## Planned: secrets in Windows Credential Manager
+
+Investigated in Phase 2; **not implemented**. Proposed approach for the
+desktop/security phase:
+
+- **What moves:** `OPENROUTER_API_KEY`, `OPENAI_API_KEY`,
+  `ANTHROPIC_API_KEY`, `CORTEXCHAT_ACCESS_PASSWORD`, `SESSION_SECRET`.
+  Non-secret configuration stays in `.env`.
+- **Where:** generic credentials in the user's Windows Credential Manager
+  (`CredWrite` / `CredRead` / `CredDelete` from `advapi32`, type
+  `CRED_TYPE_GENERIC`, target names such as `cortexchat/OPENROUTER_API_KEY`,
+  persistence `CRED_PERSIST_LOCAL_MACHINE`). Entries are encrypted with the
+  user's logon credentials (DPAPI) and are visible to the user in Control
+  Panel → Credential Manager. No administrator rights are needed.
+- **How to reach it from Node, in order of preference:**
+  1. In the Electron build, `safeStorage` (DPAPI on Windows, Keychain on
+     macOS, libsecret on Linux) — already part of Electron, no new
+     dependency; the encrypted blob is stored in the app's data folder.
+  2. For the plain Node server started by the `.bat`, a small maintained
+     native binding to the three `Cred*` calls. The long-used `keytar` is
+     archived, so a maintained alternative must be chosen and audited when
+     the work starts — the choice was not verified in this phase.
+  3. Without any native module: a PowerShell helper cannot read generic
+     credentials with built-in cmdlets, so the fallback is DPAPI directly
+     (`[System.Security.Cryptography.ProtectedData]`) writing an encrypted
+     file. This works on every Windows 11 install but starts a process per
+     read, so values would be read once at start-up.
+- **Loading:** `apps/web/scripts/start.mjs` reads the store before the
+  server starts and fills `process.env` for values that `.env` does not
+  set, so the rest of the code — which only reads `process.env` — does not
+  change. `.env` keeps working, for Docker, Linux and macOS.
+- **Writing:** a local-only settings form posts a key to a route that
+  writes it to the store and never returns it; the page shows only
+  "configured / not configured", as today. Such a route must stay
+  unreachable in network mode without a session and must never log the
+  value.
+- **Migration:** on first run with the store available, offer to move keys
+  found in `.env` into the store and blank them in the file — only with
+  the user's confirmation, because it rewrites a file they own.
+- **Limits to state honestly:** this protects against other users of the PC
+  and against the file being copied or backed up; it does not protect
+  against malware running as the same user, which can ask Windows for the
+  same credentials.
 
 ## Reporting a problem
 

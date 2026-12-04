@@ -189,3 +189,31 @@ describe('resolveEmbeddingProvider', () => {
     expect(forced.reason).toMatch(/CORTEXCHAT_LOCAL_ONLY/);
   });
 });
+
+// Provider URLs are validated: an Ollama address that was refused must not receive memory text.
+describe('resolveEmbeddingProvider with a refused Ollama address', () => {
+  it('never contacts Ollama, whether chosen automatically or forced', async () => {
+    const realFetch = globalThis.fetch;
+    const contacted: string[] = [];
+    globalThis.fetch = (async (url: unknown) => {
+      contacted.push(String(url));
+      return new Response(JSON.stringify({ embeddings: [[1, 2, 3]] }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const env = { OLLAMA_BASE_URL: 'http://203.0.113.9:11434' } as NodeJS.ProcessEnv;
+      const auto = await resolveEmbeddingProvider(env, { ollamaRefused: 'OLLAMA_BASE_URL refused: not this computer' });
+      expect(auto.provider).toBeUndefined();
+      expect(auto.reason).toMatch(/refused/);
+      const forced = await resolveEmbeddingProvider({ ...env, EMBEDDING_PROVIDER: 'ollama' }, { ollamaRefused: 'OLLAMA_BASE_URL refused: not this computer' });
+      expect(forced.provider).toBeUndefined();
+      expect(contacted).toEqual([]);
+      // Without a refusal the same call does reach Ollama (the guard is what stops it).
+      const allowed = await resolveEmbeddingProvider(env);
+      expect(allowed.provider?.id).toBe('ollama');
+      expect(contacted.length).toBe(1);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  });
+});
+

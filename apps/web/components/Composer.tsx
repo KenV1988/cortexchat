@@ -1,15 +1,23 @@
 'use client';
 
 import { useRef, type KeyboardEvent } from 'react';
+import { MODES, type Mode } from '../lib/client/api';
 
 interface Props {
   onSend: (text: string) => void;
   onStop: () => void;
   /** True while a reply is being generated: Send becomes Stop. Typing stays possible. */
   streaming: boolean;
+  /** Absent until the saved mode has been read. */
+  mode?: Mode | undefined;
+  onModeChange?: (mode: Mode) => void;
+  /** True when hosted models are switched off (Private offline mode or CORTEXCHAT_LOCAL_ONLY). */
+  localOnly?: boolean | undefined;
+  /** True when the environment forces local-only, so leaving Private mode would not re-enable hosted models. */
+  localOnlyLocked?: boolean | undefined;
 }
 
-export function Composer({ onSend, onStop, streaming }: Props) {
+export function Composer({ onSend, onStop, streaming, mode, onModeChange, localOnly, localOnlyLocked }: Props) {
   const ref = useRef<HTMLTextAreaElement>(null);
 
   function submit() {
@@ -47,9 +55,31 @@ export function Composer({ onSend, onStop, streaming }: Props) {
           </button>
         )}
       </div>
-      <p className="mx-auto mt-1 max-w-3xl text-center text-xs text-[var(--text-muted)]">
-        cortexchat routes every message to the cheapest capable model automatically.
-      </p>
+      <div className="mx-auto mt-1 flex max-w-3xl flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
+        <label className="flex items-center gap-1">
+          Mode
+          <select
+            value={mode ?? 'auto'}
+            disabled={!mode || streaming || !onModeChange}
+            onChange={(e) => onModeChange?.(e.target.value as Mode)}
+            title={MODES.find((m) => m.id === (mode ?? 'auto'))?.hint}
+            className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[var(--text)]"
+          >
+            {MODES.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        {localOnly ? (
+          <span className="text-[var(--accent)]" title="Hosted models are switched off. Nothing in this chat is sent to a model outside this computer.">
+            ● Offline restrictions active — local models only{localOnlyLocked ? ' (set in .env)' : ''}
+          </span>
+        ) : (
+          <span>{MODES.find((m) => m.id === (mode ?? 'auto'))?.hint}</span>
+        )}
+      </div>
     </div>
   );
 }

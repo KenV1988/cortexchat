@@ -2,8 +2,9 @@ import 'server-only';
 import path from 'node:path';
 import { createDb, type Db } from '@cortexchat/db';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
+import { processState } from './processState';
 
-let cached: { db: Db } | undefined;
+const state = processState<{ db: Db | undefined }>('db', () => ({ db: undefined }));
 
 // Deliberately NOT `new URL('...', import.meta.url)` — webpack (which bundles
 // Next's server routes) treats that exact pattern as a static asset
@@ -21,12 +22,12 @@ function migrationsFolder(): string {
  * up-to-date schema with zero manual steps.
  */
 export function getDb(): Db {
-  if (cached) return cached.db;
+  if (state.db) return state.db;
 
   const dbPath = process.env.DATABASE_PATH ?? './data/cortexchat.sqlite';
   const { db } = createDb(dbPath);
   migrate(db, { migrationsFolder: migrationsFolder() });
 
-  cached = { db };
+  state.db = db;
   return db;
 }

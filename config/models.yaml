@@ -14,14 +14,35 @@
 # adapters for anyone who wants them: add entries with their cost and
 # requires_env and the router will weigh them like anything else.
 #
-# NOTE: no model below declares "image_understanding", "ocr", or "audio"
-# capabilities. Those categories are fully classified by the router but have
-# no multimodal adapter wired up yet in this milestone — requests routed to
-# them raise a typed NoCapableModelError instead of silently mishandling the
-# input. See docs/ARCHITECTURE.md "Known gaps".
+# LOCAL MODELS — what these entries are
+#   This is a catalog of DESCRIPTIONS, not a list of what you have. cortexchat
+#   reads the models installed in Ollama at run time (name, size, context
+#   length, tool/vision/thinking support) and that live information wins.
+#   A model you install that is not listed here still works: it is picked up
+#   automatically. The catalog adds what the runtime cannot know before a
+#   download: size, licence, and a rough ranking for recommendations.
+#
+#   size_gb, parameters_b, max_context_window, features and license were
+#   collected on the date in verified_at from search-result snippets of the
+#   ollama.com library pages (the pages themselves were not reachable from
+#   the build environment). They are catalog figures — NOT measurements. The
+#   memory a model needs is computed from size and context and replaced by
+#   the measured figure the first time the model runs on your computer.
+#   `suitability` (0..1) is an editorial ranking used to order
+#   recommendations; it is not a benchmark result. No model's Estonian
+#   quality has been measured, so none carries an Estonian score.
+#   See docs/MODELS.md for sources and how to re-check an entry
+#   (`ollama show <name>`).
+#
+#   context_window here is the starting point; the window actually used is
+#   sized to the memory that is free (Settings -> Models shows it).
+#
+# NOTE: image, OCR and audio requests are classified by the router, but the
+# chat UI has no way to attach a file yet, so they cannot occur. Vision is
+# listed under `features` where the library reports it.
 
 models:
-  # --- tiny_local: Ollama, near-instant, runs on a laptop CPU ---
+  # --- tiny_local: answers quickly on a laptop CPU ---
   - id: qwen2.5:0.5b
     provider: ollama
     tier: tiny_local
@@ -30,34 +51,206 @@ models:
     capabilities: [greeting, small_talk, simple_question, translation]
     cost_per_mtok_in: 0
     cost_per_mtok_out: 0
+    parameters_b: 0.5
+    suitability: { general: 0.1 }
+    note: Older very small model; kept because earlier installs downloaded it. Size not re-checked.
 
   - id: llama3.2:1b
     provider: ollama
     tier: tiny_local
-    context_window: 128000
+    context_window: 8192
+    max_context_window: 131072
     local: true
     capabilities: [greeting, small_talk, simple_question]
     cost_per_mtok_in: 0
     cost_per_mtok_out: 0
+    parameters_b: 1
+    size_gb: 1.3
+    features: [tools]
+    suitability: { general: 0.15 }
+    source: https://ollama.com/library/llama3.2
+    verified_at: 2026-12-04
 
-  # --- medium_local: Ollama, needs a decent GPU or patient CPU ---
+  - id: qwen3.5:0.8b
+    provider: ollama
+    tier: tiny_local
+    context_window: 8192
+    max_context_window: 262144
+    local: true
+    capabilities: [greeting, small_talk, simple_question, translation]
+    cost_per_mtok_in: 0
+    cost_per_mtok_out: 0
+    family: qwen3.5
+    parameters_b: 0.8
+    size_gb: 1.3
+    features: [tools, vision, thinking]
+    suitability: { general: 0.2 }
+    license: Apache 2.0 (family)
+    source: https://ollama.com/library/qwen3.5
+    verified_at: 2026-12-04
+
+  # --- medium_local: everyday work; a GPU helps, a recent CPU is enough for the smaller ones ---
+  - id: qwen3.5:4b
+    provider: ollama
+    tier: medium_local
+    context_window: 8192
+    max_context_window: 262144
+    local: true
+    capabilities: [greeting, small_talk, simple_question, programming, math, writing, planning, document_analysis, translation]
+    cost_per_mtok_in: 0
+    cost_per_mtok_out: 0
+    family: qwen3.5
+    parameters_b: 4
+    size_gb: 4.0
+    features: [tools, vision, thinking]
+    suitability: { general: 0.4, reasoning: 0.4, coding: 0.35 }
+    license: Apache 2.0
+    source: https://ollama.com/library/qwen3.5
+    verified_at: 2026-12-04
+    note: Suggested for computers with about 8 GB of memory and no graphics card.
+
+  - id: qwen2.5-coder:7b
+    provider: ollama
+    tier: medium_local
+    context_window: 8192
+    max_context_window: 32768
+    local: true
+    capabilities: [simple_question, programming, math, document_analysis]
+    cost_per_mtok_in: 0
+    cost_per_mtok_out: 0
+    family: qwen2.5-coder
+    parameters_b: 7
+    size_gb: 4.7
+    features: [tools]
+    suitability: { general: 0.35, reasoning: 0.35, coding: 0.7 }
+    source: https://ollama.com/library/qwen2.5-coder
+    verified_at: 2026-12-04
+    note: A programming model for computers that cannot hold a larger one.
+
   - id: llama3.1:8b
     provider: ollama
     tier: medium_local
-    context_window: 128000
+    context_window: 8192
+    max_context_window: 131072
     local: true
     capabilities: [simple_question, programming, math, writing, planning, document_analysis, translation]
     cost_per_mtok_in: 0
     cost_per_mtok_out: 0
+    parameters_b: 8
+    suitability: { general: 0.45 }
+    note: Older model; kept because earlier installs downloaded it. Size not re-checked.
+
+  - id: qwen3.5:9b
+    provider: ollama
+    tier: medium_local
+    context_window: 8192
+    max_context_window: 262144
+    local: true
+    capabilities: [simple_question, programming, math, writing, planning, document_analysis, translation, complex_reasoning, research]
+    cost_per_mtok_in: 0
+    cost_per_mtok_out: 0
+    family: qwen3.5
+    parameters_b: 8.95
+    quantization: Q4_K_M
+    size_gb: 7.6
+    features: [tools, vision, thinking]
+    suitability: { general: 0.6, reasoning: 0.6, coding: 0.55 }
+    license: Apache 2.0 (family)
+    source: https://ollama.com/library/qwen3.5
+    verified_at: 2026-12-04
+    note: Suggested for computers with about 16 GB of memory.
+
+  - id: gemma4:12b
+    provider: ollama
+    tier: medium_local
+    context_window: 8192
+    max_context_window: 262144
+    local: true
+    capabilities: [simple_question, programming, math, writing, planning, document_analysis, translation, complex_reasoning, research]
+    cost_per_mtok_in: 0
+    cost_per_mtok_out: 0
+    family: gemma4
+    parameters_b: 11.9
+    size_gb: 8.0
+    features: [tools, vision, thinking]
+    suitability: { general: 0.65, reasoning: 0.6, coding: 0.55 }
+    license: Apache 2.0
+    source: https://ollama.com/library/gemma4
+    verified_at: 2026-12-04
+    note: Suggested for a graphics card with about 12 GB of video memory.
 
   - id: qwen2.5:14b
     provider: ollama
     tier: medium_local
-    context_window: 32768
+    context_window: 8192
+    max_context_window: 32768
     local: true
     capabilities: [programming, math, writing, planning, document_analysis, translation, complex_reasoning]
     cost_per_mtok_in: 0
     cost_per_mtok_out: 0
+    parameters_b: 14
+    suitability: { general: 0.55 }
+    note: Older model; kept because earlier installs downloaded it. Size not re-checked.
+
+  - id: gpt-oss:20b
+    provider: ollama
+    tier: medium_local
+    context_window: 8192
+    max_context_window: 131072
+    local: true
+    capabilities: [simple_question, programming, math, writing, planning, document_analysis, translation, complex_reasoning, research, multi_agent_task]
+    cost_per_mtok_in: 0
+    cost_per_mtok_out: 0
+    family: gpt-oss
+    parameters_b: 20.9
+    quantization: MXFP4
+    size_gb: 14
+    features: [tools, thinking]
+    suitability: { general: 0.75, reasoning: 0.8, coding: 0.7 }
+    license: Apache 2.0
+    source: https://ollama.com/library/gpt-oss
+    verified_at: 2026-12-04
+    note: Suggested for a graphics card with about 16 GB of video memory. Text only.
+
+  - id: qwen3-coder:30b
+    provider: ollama
+    tier: medium_local
+    context_window: 8192
+    max_context_window: 262144
+    local: true
+    capabilities: [simple_question, programming, math, document_analysis, complex_reasoning]
+    cost_per_mtok_in: 0
+    cost_per_mtok_out: 0
+    family: qwen3-coder
+    parameters_b: 30.5
+    quantization: Q4_K_M
+    size_gb: 19
+    features: [tools]
+    suitability: { general: 0.6, reasoning: 0.65, coding: 0.9 }
+    license: Apache 2.0
+    source: https://ollama.com/library/qwen3-coder
+    verified_at: 2026-12-04
+    note: A programming model for a graphics card with 24 GB of video memory.
+
+  - id: qwen3.8:27b
+    provider: ollama
+    tier: medium_local
+    context_window: 8192
+    max_context_window: 262144
+    local: true
+    capabilities: [simple_question, programming, math, writing, planning, document_analysis, translation, complex_reasoning, research, multi_agent_task]
+    cost_per_mtok_in: 0
+    cost_per_mtok_out: 0
+    family: qwen3.8
+    parameters_b: 27.3
+    quantization: Q4_K_M
+    size_gb: 18
+    features: [tools, vision, thinking]
+    suitability: { general: 0.85, reasoning: 0.85, coding: 0.8 }
+    license: Apache 2.0
+    source: https://ollama.com/library/qwen3.8
+    verified_at: 2026-12-04
+    note: Suggested for a graphics card with 24 GB of video memory or more.
 
   # --- open_cloud: free-tier open-source models hosted by OpenRouter ---
   - id: meta-llama/llama-3.3-70b-instruct:free

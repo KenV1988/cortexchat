@@ -12,11 +12,18 @@ test enforces that no paid model can sneak into the default registry. Paid
 providers (OpenAI/Anthropic) are supported by the adapters for anyone who
 explicitly opts in via `config/models.yaml`, but nothing requires them.
 
-This is **milestone 1** of a larger vision (see [Scope](#scope) below): a
-real, working, fully-tested web chat app with genuine model routing,
-provider adapters, persistence, and memory — not a demo. Desktop apps,
-mobile apps, multi-agent orchestration, RAG over files, and a plugin
-marketplace are deliberately not built yet; see [Roadmap](#roadmap).
+cortexchat adapts to the computer it runs on: it detects memory and
+graphics hardware, suggests local models that fit, sizes each model's
+context to the memory that is free, and keeps a reserve for Windows and
+your other programs. That makes the best of the models your hardware can
+run — it does not make a small local model equal to the largest hosted
+ones, and nothing here claims that.
+
+Status: the hardware-aware layer (Phase 2) is implemented and covered by
+automated tests, but **has not yet been run against a real Ollama or on a
+Windows PC** — see [Known gaps](#known-gaps) and
+[DEVELOPMENT-ROADMAP.md](DEVELOPMENT-ROADMAP.md). Document upload, tools,
+agents, voice and image input are not built yet; see [Roadmap](#roadmap).
 
 ## Why
 
@@ -39,16 +46,15 @@ git clone https://github.com/KenV1988/cortexchat.git
 cd cortexchat
 pnpm install
 
-# Pull at least one tiny local model so the router has something to route to:
-ollama pull qwen2.5:0.5b
-
 cp .env.example .env   # optionally add a FREE OpenRouter key (openrouter.ai/keys) for the big cloud models
 
 pnpm build              # builds packages/* once so apps/web can import their compiled output
 pnpm --filter @cortexchat/web dev
 ```
 
-Open http://localhost:3000. Ask a question — the routing badge under each
+Open http://localhost:3000/setup first: it shows what was detected on your
+computer and which local models fit, and downloads the one you choose
+(nothing is downloaded before you confirm). Then ask a question — the routing badge under each
 reply shows exactly which model answered it, which tier it came from, and
 why (click it for the full reasoning trail).
 
@@ -66,7 +72,27 @@ Starts cortexchat plus a local Ollama sidecar. Add API keys via a `.env`
 file in the repo root (same variables as `.env.example`) to enable cloud
 escalation; omit them and it runs entirely offline against Ollama.
 
-## Features (milestone 1)
+## Features
+
+- **Hardware-aware local models** — detects CPU, memory and graphics card
+  (NVIDIA, AMD, Intel or none) without administrator rights; recommends
+  models that fit; refuses to load one that does not; sizes the context
+  window to free memory; recovers from an out-of-memory failure with a
+  smaller context or another local model.
+- **Models read live from Ollama** — whatever you have installed is found
+  and described automatically (size, context length, tools / vision /
+  thinking support). Download, test, unload, disable and remove models from
+  Settings. A llama.cpp server can be used alongside.
+- **Modes** — Auto, Fast, Balanced, Deep Think, Coding and Private
+  offline, chosen next to the message box.
+- **Resource limits you can see** — memory reserve, CPU threads,
+  concurrent model calls, idle unload, maximum context; Settings says for
+  each whether the app enforces it or only passes it to the runtime.
+- **Estonian and English routing** — the classifier understands both, and
+  messages that mix them.
+- **Evaluation and diagnostics** — `pnpm eval` scores an installed model
+  on Estonian and English tasks; a verification script and a Windows
+  diagnostics script report what really happens on your computer.
 
 - **Intelligent routing** — a deterministic, zero-cost rule-based
   classifier (no LLM call spent just to decide which LLM to call) sorts
@@ -96,13 +122,14 @@ escalation; omit them and it runs entirely offline against Ollama.
   built in the background in small steps, so a long conversation never
   blocks or breaks a reply, and nothing stored is deleted.
 - **Private by default** — the app answers only on this computer unless
-  you turn on password-protected network access, and
-  `CORTEXCHAT_LOCAL_ONLY=true` guarantees nothing is sent to a hosted
-  model. See [docs/SECURITY.md](docs/SECURITY.md).
-- **Config-driven model registry** — `config/models.yaml` is the single
-  source of truth for which models exist, what tier and capabilities they
-  have, and what they cost. Add, remove, or re-tier a model with a YAML
-  edit — zero code changes.
+  you turn on password-protected network access. Private offline mode, or
+  `CORTEXCHAT_LOCAL_ONLY=true`, guarantees nothing is sent to a hosted
+  model — including the cloud-backed models Ollama itself can list, which
+  cortexchat treats as hosted. See [docs/SECURITY.md](docs/SECURITY.md).
+- **Model catalog in one file** — `config/models.yaml` describes local
+  models worth downloading and the hosted ladder; see
+  [docs/MODELS.md](docs/MODELS.md) for sources and what is and is not
+  verified.
 - **Local-first, offline-capable** — with Ollama running and no API keys
   configured, cortexchat works fully offline for greetings, small talk,
   simple questions, code, math, writing, and planning. It degrades
@@ -127,23 +154,32 @@ deliberately builds one thing all the way to "real, tested, and running"
 rather than forty things as stubs. See [Roadmap](#roadmap) for the
 honest list of what's next and in what order.
 
-## Known gaps (by design, this milestone)
+## Known gaps
+
+- **Not yet verified on real hardware.** No real model has been run by the
+  developers of this phase: Ollama cannot run in the build environment.
+  Model management, memory figures and speed are tested against a
+  stand-in, and the Windows diagnostics script has never been executed.
+  Run the two commands in
+  [installers/windows/README.md](installers/windows/README.md) to verify
+  your installation.
+- **Model sizes in the catalog are not first-hand** and memory needs are
+  estimates until a model has run once. See [docs/MODELS.md](docs/MODELS.md).
+- **Limits are checks before loading, not a hard cap.** Windows does not
+  stop Ollama from using more memory or CPU afterwards.
+- **The interface is English-only** for now.
 
 - **Image understanding, OCR, and audio transcription are classified but
-  not routable.** The router's classifier recognizes these categories, but
-  no model in `config/models.yaml` declares those capabilities and no file
-  upload is wired into the chat UI yet — requests are only ever text.
-  Routing such a request raises a typed `NoCapableModelError` rather than
-  silently mishandling it. Wiring these up is the natural next milestone
-  (see Roadmap).
+  not usable yet.** The router's classifier recognizes these categories
+  and vision-capable local models are detected, but no file upload is
+  wired into the chat UI — requests are only ever text.
+  When no installed model can handle such a request, routing raises a
+  typed `NoCapableModelError` rather than silently mishandling it.
 - **Single user, one password.** By default the app is reachable only
   from the computer it runs on. Network access is opt-in and protected by
   one shared password — there are no accounts and no built-in HTTPS, so
   don't expose it directly to the open internet; use a private network
   such as Tailscale. See [docs/SECURITY.md](docs/SECURITY.md).
-- **Not yet verified against a real Ollama in the latest phase.** The
-  current pipeline is covered by automated tests and a run against a
-  stand-in for Ollama; see [DEVELOPMENT-ROADMAP.md](DEVELOPMENT-ROADMAP.md).
 - **API keys live in `.env` only**, never in the database or the browser.
   The settings page shows configuration *status*, not an editable key
   form — that's a deliberate simplicity/security tradeoff for this
@@ -159,6 +195,7 @@ honest list of what's next and in what order.
 - [Running on web / desktop / Android / iOS](docs/RUNNING.md)
 - [Always-on: 24/7 server + phone access from anywhere](docs/ALWAYS-ON.md)
 - [Security model and network access](docs/SECURITY.md)
+- [Local models: catalog, sources, what is verified](docs/MODELS.md)
 - [Development roadmap](DEVELOPMENT-ROADMAP.md)
 - [Windows one-click installer](installers/windows/README.md) — a
   double-click `.bat` that installs Node, downloads cortexchat, builds it,
@@ -174,11 +211,13 @@ design, module boundaries, and data flow. Short version:
 
 ```
 apps/web            Next.js chat UI + API routes (the only app so far)
-packages/core        Provider-agnostic types, the classifier, the router
-packages/providers    OpenAI / Anthropic / Ollama / OpenRouter adapters
-packages/db           SQLite schema + migrations (Drizzle ORM)
+packages/core        Provider-agnostic types, the classifier, the router, modes
+packages/system       Hardware detection, memory budget, model fit, scheduler
+packages/providers    OpenAI / Anthropic / Ollama / llama.cpp / OpenRouter adapters
+packages/db           SQLite schema + migrations (Drizzle ORM), settings
 packages/memory       Context assembly, summaries, long-term memory
-config/models.yaml    The model registry — the router's escalation ladder
+packages/eval         Evaluation tasks and runner (`pnpm eval`)
+config/models.yaml    The model catalog; installed models are read live
 ```
 
 Every subsystem is an interface in `packages/core` with one or more
@@ -191,10 +230,12 @@ interface, not by touching the router or the UI.
 ```bash
 pnpm install
 pnpm build          # build packages/* (required before `next dev` will resolve them)
-pnpm test           # 208 tests across every package, real SQLite + mocked HTTP, no live API calls
+pnpm test           # every package: real SQLite + mocked HTTP, no live API calls
 pnpm typecheck
 pnpm lint
 pnpm --filter @cortexchat/web dev
+pnpm eval --model <installed model>     # needs a real Ollama
+pnpm verify:runtime                     # needs a real Ollama
 ```
 
 Generating a new DB migration after changing `packages/db/src/schema.ts`:
@@ -211,6 +252,9 @@ is kept below for context.
 
 Rough order, each phase assumed to land with the same bar (real, tested,
 running — not stubbed):
+
+(Superseded by the phase list in DEVELOPMENT-ROADMAP.md: Phase 3 is
+intelligent persistent memory.)
 
 1. **Multimodal**: image upload, a vision-capable adapter, OCR, audio
    transcription — closing the gap noted above.

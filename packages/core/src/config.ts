@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { parse } from 'yaml';
-import type { Category, ModelInfo, Tier } from './types.js';
+import type { Category, ModelFeature, ModelInfo, ModelSuitability, Tier } from './types.js';
 
 interface RawModelEntry {
   id: string;
@@ -12,7 +12,20 @@ interface RawModelEntry {
   cost_per_mtok_in?: number;
   cost_per_mtok_out?: number;
   requires_env?: string;
+  family?: string;
+  parameters_b?: number;
+  quantization?: string;
+  size_gb?: number;
+  max_context_window?: number;
+  features?: string[];
+  suitability?: ModelSuitability;
+  license?: string;
+  source?: string;
+  verified_at?: string;
+  note?: string;
 }
+
+const VALID_FEATURES: readonly string[] = ['tools', 'vision', 'thinking', 'embedding', 'structured_output'];
 
 const VALID_TIERS: readonly string[] = ['tiny_local', 'medium_local', 'open_cloud', 'premium', 'moe'];
 
@@ -39,6 +52,20 @@ export function parseModelRegistry(yamlText: string): ModelInfo[] {
     costPerMTokIn: entry.cost_per_mtok_in ?? 0,
     costPerMTokOut: entry.cost_per_mtok_out ?? 0,
     ...(entry.requires_env ? { requiresEnv: entry.requires_env } : {}),
+    ...(entry.family ? { family: entry.family } : {}),
+    ...(typeof entry.parameters_b === 'number' ? { parametersB: entry.parameters_b } : {}),
+    ...(entry.quantization ? { quantization: entry.quantization } : {}),
+    ...(typeof entry.size_gb === 'number' ? { sizeBytes: Math.round(entry.size_gb * 1e9) } : {}),
+    ...(typeof entry.max_context_window === 'number' ? { maxContextWindow: entry.max_context_window } : {}),
+    ...(Array.isArray(entry.features)
+      ? { features: entry.features.filter((f) => VALID_FEATURES.includes(f)) as ModelFeature[] }
+      : {}),
+    ...(entry.suitability ? { suitability: entry.suitability } : {}),
+    ...(entry.license ? { license: entry.license } : {}),
+    ...(entry.source ? { source: entry.source } : {}),
+    ...(entry.verified_at ? { verifiedAt: String(entry.verified_at) } : {}),
+    ...(entry.note ? { note: entry.note } : {}),
+    origin: 'catalog' as const,
   }));
 }
 

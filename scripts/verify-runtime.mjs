@@ -1,0 +1,347 @@
+#!/usr/bin/env node
+// Real-runtime verification for cortexchat.
+//
+// Talks to the Ollama that is running on THIS computer and checks, with
+// real model calls, the behaviour cortexchat depends on. It is the proof
+// that mocked tests cannot give. Plain Node (20+), no dependencies.
+//
+//   node scripts/verify-runtime.mjs                 test up to 2 installed chat models (smallest first)
+//   node scripts/verify-runtime.mjs --model NAME    test one model (repeatable)
+//   node scripts/verify-runtime.mjs --all           test every installed chat model, one at a time
+//   node scripts/verify-runtime.mjs --app http://localhost:3000   also check a running cortexchat
+//   node scripts/verify-runtime.mjs --out FILE      report path (default cortexchat-verify-report.json)
+//
+// It never downloads a model, never changes a setting, runs one model call
+// at a time, and unloads each model when it is done with it. The report
+// contains no user name, host name, path, key or conversation text.
+import { writeFileSync } from 'node:fs';
+import os from 'node:os';
+
+const args = process.argv.slice(2);
+const flag = (name) => args.includes(name);
+const values = (name) => args.flatMap((a, i) => (a === name && args[i + 1] ? [args[i + 1]] : []));
+const base = (values('--ollama')[0] ?? process.env.OLLAMA_BASE_URL ?? 'http://127.0.0.1:11434').replace(/\/$/, '');
+const appUrl = values('--app')[0]?.replace(/\/$/, '');
+const outFile = values('--out')[0] ?? 'cortexchat-verify-report.json';
+const wanted = values('--model');
+const NUM_CTX = 4096;
+const CALL_TIMEOUT_MS = 10 * 60_000;
+
+{
+  const host = new URL(base).hostname;
+  if (!['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host) && !flag('--allow-remote')) {
+    console.error(`Refusing to test ${host}: this script is for the Ollama on this computer. Add --allow-remote if you really mean another machine.`);
+    process.exit(2);
+  }
+}
+
+const report = {
+  schema: 'cortexchat-verify/1',
+  generatedAt: new Date().toISOString(),
+  // True when the server identifies itself as the development mock: then NOTHING below is evidence about a real model.
+  mock: false,
+  system: { platform: process.platform, arch: process.arch, node: process.version, cpuModel: os.cpus()[0]?.model?.trim() ?? 'unknown', logicalCores: os.cpus().length, totalMemoryMb: Math.round(os.totalmem() / 1048576) },
+  ollama: { version: null, endpoint: new URL(base).host },
+  checks: [],
+  models: [],
+  app: null,
+  summary: { passed: 0, failed: 0, skipped: 0, realRuntimeVerified: false },
+};
+
+const freeMb = () => Math.round(os.freemem() / 1048576);
+function record(list, name, status, detail = {}) {
+  list.push({ name, status, ...detail });
+  report.summary[status === 'pass' ? 'passed' : status === 'fail' ? 'failed' : 'skipped']++;
+  const mark = status === 'pass' ? 'PASS' : status === 'fail' ? 'FAIL' : 'SKIP';
+  const extra = detail.note ? ` — ${detail.note}` : detail.error ? ` — ${detail.error}` : '';
+  console.log(`  [${mark}] ${name}${extra}`);
+}
+
+async function call(path, body, { method = 'POST', signal } = {}) {
+  const res = await fetch(base + path, {
+    method,
+    ...(body !== undefined ? { headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) } : {}),
+    signal: signal ?? AbortSignal.timeout(CALL_TIMEOUT_MS),
+  });
+  return res;
+}
+const getJson = async (path) => (await call(path, undefined, { method: 'GET', signal: AbortSignal.timeout(10_000) })).json();
+
+/** One streamed chat call with timing taken from the client side and from Ollama's own counters. */
+async function chat(model, messages, extra = {}, { signal, onFirst } = {}) {
+  const started = performance.now();
+  const res = await call('/api/chat', { model, messages, stream: true, options: { num_ctx: NUM_CTX, num_predict: 160, temperature: 0, ...(extra.options ?? {}) }, ...Object.fromEntries(Object.entries(extra).filter(([k]) => k !== 'options')) }, { signal });
+  if (!res.ok) throw new Error(`HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let text = '';
+  let thinking = '';
+  let toolCalls = [];
+  let ttftMs;
+  let final;
+  for await (const chunk of res.body) {
+    buffer += decoder.decode(chunk, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      if (!line.trim()) continue;
+      const event = JSON.parse(line);
+      if (event.error) throw new Error(event.error);
+      const piece = event.message?.content ?? '';
+      if (event.message?.thinking) thinking += event.message.thinking;
+      if (event.message?.tool_calls) toolCalls = toolCalls.concat(event.message.tool_calls);
+      if ((piece || event.message?.thinking || event.message?.tool_calls) && ttftMs === undefined) {
+        ttftMs = Math.round(performance.now() - started);
+        onFirst?.();
+      }
+      text += piece;
+      if (event.done) final = event;
+    }
+  }
+  const totalMs = Math.round(performance.now() - started);
+  const evalSeconds = final?.eval_duration ? final.eval_duration / 1e9 : undefined;
+  return {
+    text,
+    thinking,
+    toolCalls,
+    finished: Boolean(final),
+    doneReason: final?.done_reason,
+    ttftMs,
+    totalMs,
+    loadMs: final?.load_duration !== undefined ? Math.round(final.load_duration / 1e6) : undefined,
+    promptTokens: final?.prompt_eval_count,
+    outputTokens: final?.eval_count,
+    tokensPerSecond: evalSeconds && final?.eval_count ? Math.round((final.eval_count / evalSeconds) * 10) / 10 : undefined,
+  };
+}
+
+async function unload(model) {
+  try {
+    await call('/api/chat', { model, messages: [], stream: false, keep_alive: 0 }, { signal: AbortSignal.timeout(30_000) });
+  } catch {
+    // best effort
+  }
+}
+
+async function testModel(name, capabilities) {
+  console.log(`\nModel ${name}`);
+  const entry = { name, capabilities, checks: [], measurements: {} };
+  report.models.push(entry);
+  const m = entry.measurements;
+  const before = freeMb();
+
+  // 1. Loads and answers, inside an explicit context window.
+  let first;
+  try {
+    first = await chat(name, [{ role: 'user', content: 'Reply with exactly one word: OK' }], capabilities.includes('thinking') ? { think: false } : {});
+    Object.assign(m, { loadMs: first.loadMs, ttftMs: first.ttftMs, totalMs: first.totalMs, tokensPerSecond: first.tokensPerSecond, promptTokens: first.promptTokens, outputTokens: first.outputTokens });
+    record(entry.checks, 'loads and answers', first.finished && first.text.trim() ? 'pass' : 'fail', { note: `${first.totalMs} ms, first output ${first.ttftMs} ms${first.tokensPerSecond ? `, ${first.tokensPerSecond} tokens/s` : ''}` });
+  } catch (error) {
+    record(entry.checks, 'loads and answers', 'fail', { error: String(error.message ?? error).slice(0, 300) });
+    await unload(name);
+    return;
+  }
+
+  // 2. Ollama really allocated the context window that was asked for, and reports where the model sits.
+  try {
+    const ps = await getJson('/api/ps');
+    const loaded = (ps.models ?? []).find((x) => x.name === name || x.name === `${name}:latest`);
+    if (!loaded) {
+      record(entry.checks, 'reported as loaded', 'fail', { error: 'not listed by /api/ps after a call' });
+    } else {
+      m.memoryMb = Math.round(loaded.size / 1048576);
+      m.vramMb = Math.round((loaded.size_vram ?? 0) / 1048576);
+      m.placement = !loaded.size_vram ? 'cpu' : loaded.size_vram >= loaded.size ? 'gpu' : 'gpu+cpu';
+      m.systemMemoryDropMb = Math.max(0, before - freeMb());
+      m.contextLength = loaded.context_length;
+      record(entry.checks, 'reported as loaded', 'pass', { note: `${m.memoryMb} MB, ${m.placement}` });
+      if (loaded.context_length === undefined) record(entry.checks, 'context window honoured (num_ctx)', 'skip', { note: 'this Ollama version does not report context_length' });
+      else record(entry.checks, 'context window honoured (num_ctx)', loaded.context_length === NUM_CTX ? 'pass' : 'fail', { note: `asked ${NUM_CTX}, loaded with ${loaded.context_length}` });
+    }
+  } catch (error) {
+    record(entry.checks, 'reported as loaded', 'fail', { error: String(error.message ?? error).slice(0, 200) });
+  }
+
+  // 3. A longer answer: speed measured on more than a few tokens.
+  try {
+    const long = await chat(name, [{ role: 'user', content: 'Explain in about 80 words why the sky is blue.' }], capabilities.includes('thinking') ? { think: false } : {});
+    m.sustainedTokensPerSecond = long.tokensPerSecond;
+    m.sustainedOutputTokens = long.outputTokens;
+    record(entry.checks, 'sustained generation', long.finished && long.text.trim().length > 40 ? 'pass' : 'fail', { note: `${long.outputTokens ?? '?'} tokens${long.tokensPerSecond ? ` at ${long.tokensPerSecond} tokens/s` : ''}` });
+  } catch (error) {
+    record(entry.checks, 'sustained generation', 'fail', { error: String(error.message ?? error).slice(0, 200) });
+  }
+
+  // 4. Estonian in, Estonian letters out (not a quality score — only that the text survives).
+  try {
+    const et = await chat(name, [{ role: 'user', content: 'Vasta ühe lühikese lausega eesti keeles: mis on Eesti pealinn?' }], capabilities.includes('thinking') ? { think: false } : {});
+    const ok = /tallinn/i.test(et.text);
+    record(entry.checks, 'Estonian question answered', ok ? 'pass' : 'fail', { note: ok ? 'mentions Tallinn' : 'answer did not mention Tallinn' });
+  } catch (error) {
+    record(entry.checks, 'Estonian question answered', 'fail', { error: String(error.message ?? error).slice(0, 200) });
+  }
+
+  // 5. Structured output: the reply must parse and match the schema.
+  try {
+    const schema = { type: 'object', properties: { capital: { type: 'string' }, population: { type: 'integer' } }, required: ['capital', 'population'] };
+    const out = await chat(name, [{ role: 'user', content: 'Give the capital of Estonia and its approximate population as JSON.' }], { format: schema, ...(capabilities.includes('thinking') ? { think: false } : {}) });
+    let parsed;
+    try {
+      parsed = JSON.parse(out.text);
+    } catch {
+      parsed = undefined;
+    }
+    const ok = parsed && typeof parsed.capital === 'string' && Number.isInteger(parsed.population);
+    record(entry.checks, 'structured output (JSON schema)', ok ? 'pass' : 'fail', { note: ok ? 'valid JSON matching the schema' : 'reply was not valid JSON for the schema' });
+  } catch (error) {
+    record(entry.checks, 'structured output (JSON schema)', 'fail', { error: String(error.message ?? error).slice(0, 200) });
+  }
+
+  // 6. Tool calling, only where the runtime says the model supports it.
+  if (!capabilities.includes('tools')) {
+    record(entry.checks, 'tool call', 'skip', { note: 'model does not report tool support' });
+  } else {
+    try {
+      const tools = [{ type: 'function', function: { name: 'get_weather', description: 'Get the current weather for a city', parameters: { type: 'object', properties: { city: { type: 'string' } }, required: ['city'] } } }];
+      const out = await chat(name, [{ role: 'user', content: 'What is the weather in Tallinn right now? Use the tool.' }], { tools, ...(capabilities.includes('thinking') ? { think: false } : {}) });
+      const callMade = out.toolCalls.find((c) => c.function?.name === 'get_weather');
+      const city = callMade && (typeof callMade.function.arguments === 'string' ? JSON.parse(callMade.function.arguments) : callMade.function.arguments)?.city;
+      record(entry.checks, 'tool call', callMade && /tallinn/i.test(String(city)) ? 'pass' : 'fail', { note: callMade ? `get_weather(city=${JSON.stringify(city)})` : 'no tool call was returned' });
+    } catch (error) {
+      record(entry.checks, 'tool call', 'fail', { error: String(error.message ?? error).slice(0, 200) });
+    }
+  }
+
+  // 7. Thinking is delivered apart from the answer, where supported.
+  if (!capabilities.includes('thinking')) {
+    record(entry.checks, 'thinking output separate from the answer', 'skip', { note: 'model does not report thinking support' });
+  } else {
+    try {
+      const out = await chat(name, [{ role: 'user', content: 'What is 17 * 23? Think, then answer with the number.' }], { think: true, options: { num_predict: 600 } });
+      record(entry.checks, 'thinking output separate from the answer', out.thinking.length > 0 && /391/.test(out.text) ? 'pass' : 'fail', { note: `${out.thinking.length} characters of reasoning; answer ${/391/.test(out.text) ? 'correct (391)' : 'did not contain 391'}` });
+    } catch (error) {
+      record(entry.checks, 'thinking output separate from the answer', 'fail', { error: String(error.message ?? error).slice(0, 200) });
+    }
+  }
+
+  // 8. Cancellation: stopping mid-answer must leave the runtime usable.
+  try {
+    const controller = new AbortController();
+    let cancelled = false;
+    try {
+      await chat(name, [{ role: 'user', content: 'Count from 1 to 400, one number per line.' }], { options: { num_predict: 2000 }, ...(capabilities.includes('thinking') ? { think: false } : {}) }, { signal: controller.signal, onFirst: () => setTimeout(() => controller.abort(), 300) });
+    } catch {
+      cancelled = controller.signal.aborted;
+    }
+    const startedAfter = performance.now();
+    const after = await chat(name, [{ role: 'user', content: 'Reply with exactly one word: OK' }], capabilities.includes('thinking') ? { think: false } : {});
+    m.msToAnswerAfterCancel = Math.round(performance.now() - startedAfter);
+    record(entry.checks, 'cancel mid-answer, then answer again', cancelled && after.finished ? 'pass' : 'fail', { note: cancelled ? `answered again in ${m.msToAnswerAfterCancel} ms` : 'the request finished before it could be cancelled' });
+  } catch (error) {
+    record(entry.checks, 'cancel mid-answer, then answer again', 'fail', { error: String(error.message ?? error).slice(0, 200) });
+  }
+
+  // 9. Unload on request (what cortexchat does to make room).
+  try {
+    await unload(name);
+    await new Promise((r) => setTimeout(r, 1500));
+    const ps = await getJson('/api/ps');
+    const still = (ps.models ?? []).some((x) => x.name === name || x.name === `${name}:latest`);
+    record(entry.checks, 'unloads on request', still ? 'fail' : 'pass', still ? { error: 'still listed by /api/ps' } : {});
+  } catch (error) {
+    record(entry.checks, 'unloads on request', 'fail', { error: String(error.message ?? error).slice(0, 200) });
+  }
+}
+
+async function main() {
+  console.log(`cortexchat runtime verification — Ollama at ${new URL(base).host}`);
+  console.log('\nRuntime');
+  let tags;
+  try {
+    const version = await getJson('/api/version');
+    report.ollama.version = version.version ?? null;
+    report.mock = /mock/i.test(String(version.version));
+    record(report.checks, 'Ollama is reachable', 'pass', { note: `version ${version.version}` });
+    tags = (await getJson('/api/tags')).models ?? [];
+  } catch (error) {
+    record(report.checks, 'Ollama is reachable', 'fail', { error: `${String(error.message ?? error).slice(0, 200)} — is Ollama running?` });
+    return;
+  }
+
+  const local = tags.filter((t) => !t.remote_host && !t.remote_model && !/[:-]cloud$/.test(t.name));
+  const details = new Map();
+  for (const t of local) {
+    try {
+      const show = await (await call('/api/show', { model: t.name }, { signal: AbortSignal.timeout(15_000) })).json();
+      details.set(t.name, Array.isArray(show.capabilities) ? show.capabilities : []);
+    } catch {
+      details.set(t.name, []);
+    }
+  }
+  const chatModels = local.filter((t) => details.get(t.name).includes('completion') || (details.get(t.name).length === 0 && !/embed/i.test(t.name))).sort((a, b) => (a.size ?? 0) - (b.size ?? 0));
+  const embedModels = local.filter((t) => details.get(t.name).includes('embedding') || /embed/i.test(t.name));
+  report.ollama.installed = local.map((t) => ({ name: t.name, sizeMb: Math.round((t.size ?? 0) / 1048576), parameterSize: t.details?.parameter_size ?? null, quantization: t.details?.quantization_level ?? null, capabilities: details.get(t.name) }));
+  report.ollama.cloudBackedModelsListed = tags.length - local.length;
+  record(report.checks, 'local chat model installed', chatModels.length > 0 ? 'pass' : 'fail', { note: chatModels.length ? chatModels.map((t) => t.name).join(', ') : 'none — install one first (cortexchat: /setup)' });
+
+  const selected = wanted.length ? chatModels.filter((t) => wanted.includes(t.name) || wanted.includes(t.name.replace(/:latest$/, ''))) : flag('--all') ? chatModels : chatModels.slice(0, 2);
+  for (const name of wanted) {
+    if (!selected.some((t) => t.name === name || t.name.replace(/:latest$/, '') === name)) record(report.checks, `model ${name} is installed`, 'fail', { error: 'not installed, or not a local chat model' });
+  }
+  for (const t of selected) await testModel(t.name, details.get(t.name)); // strictly one at a time
+
+  console.log('\nEmbeddings');
+  if (embedModels.length === 0) {
+    record(report.checks, 'embedding model', 'skip', { note: 'none installed; memory search uses keywords only' });
+  } else {
+    const name = embedModels[0].name;
+    try {
+      const started = performance.now();
+      const res = await call('/api/embed', { model: name, input: ['Tallinn on Eesti pealinn.', 'Tallinn is the capital of Estonia.', 'Bananas are yellow.'], keep_alive: 0 });
+      const body = await res.json();
+      const v = body.embeddings ?? [];
+      const cos = (a, b) => a.reduce((s, x, i) => s + x * b[i], 0) / (Math.hypot(...a) * Math.hypot(...b));
+      const related = v.length === 3 ? cos(v[0], v[1]) : NaN;
+      const unrelated = v.length === 3 ? cos(v[0], v[2]) : NaN;
+      report.embedding = { model: name, dimensions: v[0]?.length ?? 0, ms: Math.round(performance.now() - started), estonianEnglishSimilarity: Math.round(related * 1000) / 1000, unrelatedSimilarity: Math.round(unrelated * 1000) / 1000 };
+      record(report.checks, 'embedding model', res.ok && v.length === 3 && v[0].length > 0 ? 'pass' : 'fail', { note: `${name}: ${v[0]?.length ?? 0} dimensions` });
+      record(report.checks, 'Estonian and English sentences with the same meaning are closer than unrelated ones', related > unrelated ? 'pass' : 'fail', { note: `${report.embedding.estonianEnglishSimilarity} vs ${report.embedding.unrelatedSimilarity}` });
+    } catch (error) {
+      record(report.checks, 'embedding model', 'fail', { error: String(error.message ?? error).slice(0, 200) });
+    }
+  }
+
+  if (appUrl) {
+    console.log(`\ncortexchat at ${new URL(appUrl).host}`);
+    report.app = { checks: [] };
+    try {
+      const health = await (await fetch(`${appUrl}/api/health`, { signal: AbortSignal.timeout(20_000) })).json();
+      record(report.app.checks, 'app answers /api/health', health.database === 'ok' ? 'pass' : 'fail', { note: `database ${health.database}` });
+      record(report.app.checks, 'app sees Ollama', /^reachable/.test(String(health.ollama)) ? 'pass' : 'fail', { note: String(health.ollama).slice(0, 120) });
+      const system = await (await fetch(`${appUrl}/api/system`, { signal: AbortSignal.timeout(60_000) })).json();
+      report.app.hardware = { memoryMb: system.hardware?.memory?.totalMb, gpus: (system.hardware?.gpus ?? []).map((g) => ({ vendor: g.vendor, name: g.name, dedicatedMemoryMb: g.dedicatedMemoryMb ?? null, source: g.source })), acceleration: system.hardware?.acceleration?.kind, warnings: system.hardware?.warnings ?? [] };
+      report.app.limits = system.limits ? { reserveRamMb: system.limits.reserveRamMb, maxThreads: system.limits.maxThreads, maxConcurrentInference: system.limits.maxConcurrentInference, idleUnloadMinutes: system.limits.idleUnloadMinutes } : null;
+      record(report.app.checks, 'app detected the hardware', system.hardware?.memory?.totalMb > 0 ? 'pass' : 'fail', { note: `${system.hardware?.memory?.totalMb} MB memory, ${system.hardware?.acceleration?.kind}` });
+      const models = await (await fetch(`${appUrl}/api/models`, { signal: AbortSignal.timeout(60_000) })).json();
+      const usable = (models.models ?? []).filter((x) => x.available && !x.hosted);
+      record(report.app.checks, 'app has a usable local model', usable.length > 0 ? 'pass' : 'fail', { note: usable.map((x) => `${x.id} (context ${x.contextWindow})`).join(', ') || 'none' });
+    } catch (error) {
+      record(report.app.checks, 'app answers /api/health', 'fail', { error: `${String(error.message ?? error).slice(0, 200)} — is cortexchat running?` });
+    }
+  }
+}
+
+await main().catch((error) => {
+  record(report.checks, 'verification run', 'fail', { error: String(error?.message ?? error).slice(0, 300) });
+});
+
+const testedAModel = report.models.some((m) => m.checks.some((c) => c.name === 'loads and answers' && c.status === 'pass'));
+report.summary.realRuntimeVerified = !report.mock && testedAModel && report.summary.failed === 0;
+writeFileSync(outFile, JSON.stringify(report, null, 2) + '\n');
+
+console.log(`\n${report.summary.passed} passed, ${report.summary.failed} failed, ${report.summary.skipped} skipped`);
+if (report.mock) console.log('This was the development MOCK server: no real model ran. This report is not evidence of real-runtime behaviour.');
+else if (report.summary.realRuntimeVerified) console.log('Real-runtime verification: PASSED on this computer.');
+else console.log('Real-runtime verification: NOT passed (see the failures above).');
+console.log(`Report written to ${outFile}`);
+process.exit(report.summary.failed > 0 ? 1 : 0);
