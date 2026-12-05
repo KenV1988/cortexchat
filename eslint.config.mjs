@@ -15,7 +15,7 @@ const nodeGlobals = {
 
 export default [
   {
-    ignores: ['**/dist/**', '**/build/**', '**/.next/**', '**/node_modules/**', '**/next-env.d.ts', 'apps/desktop/**', '**/drizzle/**'],
+    ignores: ['**/dist/**', '**/build/**', '**/.next/**', '**/.next-*/**', '**/node_modules/**', '**/next-env.d.ts', 'apps/desktop/**', '**/drizzle/**'],
   },
 
   // TypeScript sources: parser, plugin and the recommended rule set

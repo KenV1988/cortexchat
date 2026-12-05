@@ -44,6 +44,9 @@ const NODE_LOADED = ['@cortexchat/documents', '@cortexchat/research', '@cortexch
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {
+  // A separate build folder per dev server (CORTEXCHAT_NEXT_DIST_DIR=.next-<name>)
+  // keeps a development server from overwriting the production build in `.next`.
+  distDir: process.env.CORTEXCHAT_NEXT_DIST_DIR || '.next',
   eslint: { ignoreDuringBuilds: true },
   poweredByHeader: false,
   // better-sqlite3 uses a native .node addon. serverExternalPackages alone

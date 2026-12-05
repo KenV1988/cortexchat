@@ -4,6 +4,7 @@ build/
 # electron-builder's icon/resources dir is source, not build output
 !apps/desktop/build/
 .next/
+.next-*/
 out/
 *.log
 .env
