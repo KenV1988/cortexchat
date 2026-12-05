@@ -1,0 +1,43 @@
+const test = require('node:test');
+const assert = require('node:assert');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { parseArgs, checkSecrets, scanForCanary, CANARY } = require('../lib/selftest');
+
+// A stand-in cipher: proves the self-test logic, NOT operating-system encryption.
+const fake = {
+  available: () => true,
+  backend: () => 'test',
+  encrypt: (text) => Buffer.from([...Buffer.from(text)].map((b) => b ^ 0x5a)),
+  decrypt: (buf) => {
+    const text = Buffer.from([...buf].map((b) => b ^ 0x5a)).toString();
+    if (!text.startsWith('cc-') && !text.startsWith('sk-')) throw new Error('bad ciphertext');
+    return text;
+  },
+};
+
+test('self-test arguments', () => {
+  assert.equal(parseArgs(['x']), null);
+  assert.deepEqual(parseArgs(['--cortexchat-selftest=out.json']), { file: path.resolve('out.json'), phase: 'write' });
+  assert.equal(parseArgs(['--cortexchat-selftest=a', '--cortexchat-selftest-phase=read']).phase, 'read');
+});
+
+test('secret checks: write then read in a separate start', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-st-'));
+  const w = checkSecrets(fake, 'write', dir);
+  assert.equal(w.error, undefined);
+  assert.equal(w.roundTrip, true);
+  assert.equal(w.plaintextInFile, false);
+  assert.equal(w.corruptedReported, true);
+  const r = checkSecrets(fake, 'read', dir);
+  assert.equal(r.persistedAcrossRestart, true);
+  assert.equal(r.removed, true);
+});
+
+test('canary scan finds a leaked value', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-sc-'));
+  fs.writeFileSync(path.join(dir, 'log.txt'), `x ${CANARY} y`);
+  fs.writeFileSync(path.join(dir, 'clean.txt'), 'nothing');
+  assert.deepEqual(scanForCanary([dir]), ['log.txt']);
+});

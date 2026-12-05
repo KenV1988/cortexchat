@@ -1,0 +1,157 @@
+name: Windows desktop verification
+
+# Builds the Windows installer on a GitHub-hosted Windows runner, then
+# installs it on throw-away runners and verifies install, self-test, upgrade,
+# uninstall, data preservation, diagnostics, credential storage (DPAPI) and a
+# real local model through real Ollama. Nothing is published.
+#
+# Runs when started by hand, or on a push to a development branch whose
+# commit message contains [win-ci].
+
+on:
+  workflow_dispatch:
+  push:
+    branches: ['ccr-*', 'claude/*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-desktop-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  APP_VERSION: '0.6.0'
+  OLD_VERSION: '0.5.99'
+  MODEL: 'qwen2.5:0.5b'
+
+jobs:
+  build:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[win-ci]')
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - name: Enable pnpm
+        shell: bash
+        run: corepack enable && corepack prepare pnpm@9.12.0 --activate
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build packages and web app
+        shell: bash
+        run: |
+          pnpm --filter "./packages/*" run build
+          pnpm --filter @cortexchat/web exec next build
+      - name: Desktop shell unit tests
+        working-directory: apps/desktop
+        run: node --test test/
+      - name: Deploy web app bundle
+        shell: bash
+        run: |
+          pnpm --filter @cortexchat/web deploy --prod dist-deploy/web
+          cp config/models.yaml dist-deploy/web/models.yaml
+          cp -r packages/db/drizzle dist-deploy/web/drizzle
+          cd dist-deploy/web
+          test -d .next
+          for pkg in @cortexchat/documents @cortexchat/research @cortexchat/artifacts @cortexchat/db better-sqlite3 sharp; do
+            node -e "require.resolve('$pkg/package.json')" || { echo "missing $pkg in the bundle"; exit 1; }
+          done
+      - name: Install desktop dependencies
+        working-directory: apps/desktop
+        run: npm install --no-audit --no-fund
+      - name: Rebuild better-sqlite3 for Electron
+        working-directory: apps/desktop
+        run: npx @electron/rebuild --module-dir ../../dist-deploy/web --which-module better-sqlite3
+      - name: Build installers (current, and an older one for the upgrade test)
+        working-directory: apps/desktop
+        shell: bash
+        run: |
+          npx electron-builder --win nsis --publish never
+          npx electron-builder --win nsis --publish never -c.extraMetadata.version=$OLD_VERSION -c.directories.output=dist-old
+      - name: Checksums and release notes
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item apps/desktop/dist/CortexChat-Setup-$env:APP_VERSION.exe out/
+          $h = (Get-FileHash out/CortexChat-Setup-$env:APP_VERSION.exe -Algorithm SHA256).Hash.ToLower()
+          "$h  CortexChat-Setup-$env:APP_VERSION.exe" | Set-Content -Encoding ascii out/SHA256SUMS.txt
+          Copy-Item docs/WINDOWS-INSTALLATION.md out/ -ErrorAction SilentlyContinue
+          $size = [math]::Round((Get-Item out/CortexChat-Setup-$env:APP_VERSION.exe).Length / 1MB, 1)
+          Write-Host "::notice title=Installer::CortexChat-Setup-$env:APP_VERSION.exe $size MB sha256 $h (unsigned development build, commit $env:GITHUB_SHA)"
+          "## Installer`n`nCortexChat-Setup-$env:APP_VERSION.exe, $size MB, unsigned development build`n`nSHA-256: ``$h``" | Add-Content $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CortexChat-Setup-${{ env.APP_VERSION }}-unsigned-dev
+          path: out/*
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-old-for-upgrade-test
+          path: apps/desktop/dist-old/*.exe
+          if-no-files-found: error
+          retention-days: 3
+
+  installer-test:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: 'CortexChat-Setup-${{ env.APP_VERSION }}-unsigned-dev', path: inst/new }
+      - uses: actions/download-artifact@v4
+        with: { name: installer-old-for-upgrade-test, path: inst/old }
+      - name: Install, self-test, upgrade, diagnostics, uninstall
+        shell: pwsh
+        run: |
+          $old = (Get-ChildItem inst/old/*.exe | Select-Object -First 1).FullName
+          $new = (Get-ChildItem inst/new/*.exe | Select-Object -First 1).FullName
+          ./scripts/verify-windows/installer-test.ps1 -OldInstaller $old -NewInstaller $new -NewVersion $env:APP_VERSION -OutDir "$env:RUNNER_TEMP/results" -RepoRoot $PWD
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installer-test-results
+          path: ${{ runner.temp }}/results
+          retention-days: 14
+
+  ollama-test:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - uses: actions/download-artifact@v4
+        with: { name: 'CortexChat-Setup-${{ env.APP_VERSION }}-unsigned-dev', path: inst/new }
+      - name: Install Ollama (portable build) and pull a small model on this runner
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\Ollama'
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          Invoke-WebRequest https://github.com/ollama/ollama/releases/latest/download/ollama-windows-amd64.zip -OutFile "$env:RUNNER_TEMP/ollama.zip"
+          Expand-Archive "$env:RUNNER_TEMP/ollama.zip" -DestinationPath $dir -Force
+          $p = Start-Process "$dir/ollama.exe" -ArgumentList serve -PassThru -WindowStyle Hidden
+          for ($i = 0; $i -lt 60; $i++) { try { Invoke-RestMethod http://127.0.0.1:11434/api/version | Out-Null; break } catch { Start-Sleep 1 } }
+          & "$dir/ollama.exe" --version
+          & "$dir/ollama.exe" pull $env:MODEL
+          & "$dir/ollama.exe" list
+          Stop-Process -Id $p.Id -Force
+          Get-Process -Name 'ollama*' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep 3
+      - name: Real Ollama with the installed app
+        shell: pwsh
+        run: |
+          $new = (Get-ChildItem inst/new/*.exe | Select-Object -First 1).FullName
+          ./scripts/verify-windows/ollama-test.ps1 -Installer $new -Model $env:MODEL -OutDir "$env:RUNNER_TEMP/results" -RepoRoot $PWD
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ollama-test-results
+          path: ${{ runner.temp }}/results
+          retention-days: 14

@@ -21,6 +21,10 @@ const { checkPrerequisites, checkConfiguration } = require('./lib/prereq');
 const { resolveLanguage, translator } = require('./lib/i18n');
 const { TaskWatcher, summarize } = require('./lib/taskWatcher');
 const { getJson } = require('./lib/readiness');
+const selftest = require('./lib/selftest');
+
+/** Set when started for automated verification; see lib/selftest.js. */
+const SELFTEST = selftest.parseArgs(process.argv);
 
 app.setName('CortexChat');
 if (process.platform === 'win32') app.setAppUserModelId('com.kenv1988.cortexchat');
@@ -180,6 +184,10 @@ async function startServices() {
       return warnings;
     } catch (error) {
       if (services) await services.stopAll({ graceMs: 1000 }).catch(() => {});
+      if (SELFTEST) {
+        writeSelftest({ ok: false, startError: `${error.code ?? ''} ${error.message}`.trim() });
+        return null;
+      }
       const choice = await showStartError(error);
       if (choice === 'quit') return null;
     }
@@ -580,15 +588,96 @@ app.whenReady().then(async () => {
   secrets = new SecretStore(path.join(userData, 'secrets.json'), cipher);
   t = translator(resolveLanguage(settings.get().language, app.getLocale()));
   logger.info('shell', `CortexChat ${app.getVersion()} starting on ${process.platform} ${os.release()}`);
-  await offerEnvMigration();
+  if (!SELFTEST) await offerEnvMigration();
   const warnings = await startServices();
   if (warnings === null) return quit();
   configureSession();
   registerBridge();
   applyShellSettings();
   createWindow();
+  if (SELFTEST) return void runSelftest(warnings);
   await showWarnings(warnings);
 });
+
+// ---------- automated verification (lib/selftest.js) ----------
+
+function writeSelftest(result) {
+  try {
+    fs.mkdirSync(path.dirname(SELFTEST.file), { recursive: true });
+    fs.writeFileSync(SELFTEST.file, JSON.stringify({ version: app.getVersion(), platform: process.platform, packaged: app.isPackaged, phase: SELFTEST.phase, ...result }, null, 2));
+  } catch (error) {
+    logger.error('selftest', `could not write the result: ${error.message}`);
+  }
+}
+
+async function runSelftest(warnings) {
+  const result = { warnings: warnings.map((w) => w.code) };
+  try {
+    await new Promise((resolve) => {
+      if (mainWindow.webContents.isLoading()) mainWindow.webContents.once('did-finish-load', resolve);
+      else resolve();
+      setTimeout(resolve, 60000);
+    });
+    const bounds = mainWindow.getBounds();
+    result.window = {
+      visible: mainWindow.isVisible(),
+      title: mainWindow.getTitle(),
+      url: mainWindow.webContents.getURL().replace(/:\d+/, ':<port>'),
+      width: bounds.width,
+      height: bounds.height,
+      contextIsolation: mainWindow.webContents.getLastWebPreferences().contextIsolation,
+      sandbox: mainWindow.webContents.getLastWebPreferences().sandbox,
+      nodeIntegration: mainWindow.webContents.getLastWebPreferences().nodeIntegration,
+    };
+    result.page = await mainWindow.webContents.executeJavaScript(
+      `({ lang: document.documentElement.lang, hasSidebar: !!document.querySelector('[data-testid=sidebar]'), hasStatus: !!document.querySelector('[data-testid=status-bar]'), bridge: typeof window.cortexDesktop, title: document.title })`,
+    );
+    mainWindow.minimize();
+    result.window.minimized = mainWindow.isMinimized();
+    mainWindow.restore();
+    mainWindow.maximize();
+    result.window.maximized = mainWindow.isMaximized();
+    mainWindow.unmaximize();
+    const menu = Menu.getApplicationMenu();
+    result.menu = menu ? menu.items.map((item) => item.label) : [];
+    // The tray is off by default; switch it on for this check only.
+    const before = settings.get().tray;
+    settings.update({ tray: true });
+    refreshTray();
+    result.tray = { created: !!tray && !tray.isDestroyed() };
+    settings.update({ tray: before });
+    refreshTray();
+    result.tray.removedWhenOff = !tray;
+    result.notificationsSupported = Notification.isSupported();
+    result.loginItem = app.isPackaged ? app.getLoginItemSettings().openAtLogin : 'not-packaged';
+    const health = await backendRequest('GET', '/api/health');
+    result.backend = { status: health.status, database: health.json && health.json.database, port: services.port, pid: services.backend ? services.backend.pid : null };
+    result.ollama = ollamaState;
+    result.secrets = selftest.checkSecrets(cipher, SELFTEST.phase);
+    result.canaryInDataFolder = selftest.scanForCanary([userData]);
+    result.ok =
+      result.window.visible &&
+      result.page.hasSidebar &&
+      result.page.bridge === 'object' &&
+      result.window.contextIsolation === true &&
+      result.window.nodeIntegration !== true &&
+      result.menu.length > 0 &&
+      result.tray.created &&
+      result.tray.removedWhenOff &&
+      health.status === 200 &&
+      result.canaryInDataFolder.length === 0 &&
+      !result.secrets.error &&
+      (SELFTEST.phase === 'write'
+        ? result.secrets.roundTrip === true && result.secrets.plaintextInFile === false && result.secrets.corruptedReported === true
+        : result.secrets.persistedAcrossRestart === true && result.secrets.removed === true);
+  } catch (error) {
+    result.ok = false;
+    result.error = error.message;
+  }
+  writeSelftest(result);
+  logger.info('selftest', `finished: ${result.ok ? 'ok' : 'FAILED'}`);
+  quit();
+}
 
 app.on('activate', () => services && showWindow());
 

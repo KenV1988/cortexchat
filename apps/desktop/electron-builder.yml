@@ -35,7 +35,10 @@ nsis:
   allowElevation: false
   allowToChangeInstallationDirectory: true
   createStartMenuShortcut: true
-  createDesktopShortcut: true
+  # The desktop shortcut is optional: a checkbox page in build/installer.nsh
+  # (electron-builder has no such checkbox), so its own shortcut is off here.
+  createDesktopShortcut: false
+  include: build/installer.nsh
   shortcutName: CortexChat
   runAfterFinish: true
   license: ../../LICENSE
