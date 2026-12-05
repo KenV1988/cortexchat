@@ -258,6 +258,60 @@ describe('conversation management', () => {
     expect(lib.applyAutomaticTitle(db, named, 'Plan a trip')).toBeUndefined();
   });
 
+  it('titles: clean, language neutral, ~60 characters; code, addresses and Markdown are left out', () => {
+    const t = lib.deriveTitle;
+    // the example from the issue: a long first message becomes a title cut at a word
+    const forklift = t('What is the forklift speed limit in the warehouse according to the handbook we uploaded last week? Answer briefly.');
+    expect(forklift).toBe('What is the forklift speed limit in the warehouse according…');
+    expect([...forklift].length).toBeLessThanOrEqual(61);
+    expect(t('Kuidas ma saaksin oma kodulehe kiiremaks teha, kui pildid on väga suured?')).toBe('Kuidas ma saaksin oma kodulehe kiiremaks teha, kui pildid…');
+    expect(t('Mis on tõstuki kiiruspiirang laos?')).toBe('Mis on tõstuki kiiruspiirang laos?');
+    // fenced code is skipped when there is prose; inline code keeps its text
+    expect(t('```ts\nconst x = 1;\n```\nWhy does `useEffect` run twice?')).toBe('Why does useEffect run twice?');
+    expect(t('Fix this:\n```py\nprint(1)\n```')).toBe('Fix this');
+    // web addresses and link targets are removed, link text kept
+    expect(t('Summarise https://example.com/very/long/path?x=1 for me please')).toBe('Summarise for me please');
+    expect(t('Read [the handbook](https://example.com/h.pdf) and <b>list</b> the rules')).toBe('Read the handbook and list the rules');
+    expect(t('https://example.com/only-a-link\n\nWhat does this page say?')).toBe('What does this page say?');
+    // Markdown marks, lists, quotes, tables, citation markers and invisible characters
+    expect(t('> quoted mail\n1. **Plan** a _trip_ to ~~Riga~~ Tartu [S1]')).toBe('Plan a trip to Riga Tartu');
+    expect(t('| a | b |\n|---|---|\nCompare these columns')).toBe('Compare these columns');
+    expect(t('​Hello‮ world\u0007')).toBe('Hello world');
+    expect(t('"Quoted question?"')).toBe('Quoted question?');
+    // a greeting on its own line joins the question that follows it
+    expect(t('Hi,\nwhat is the speed limit?')).toBe('Hi, what is the speed limit?');
+    // nothing is split inside a character outside the Basic Multilingual Plane
+    const emoji = t('😀'.repeat(80));
+    expect(emoji.endsWith('😀…')).toBe(true);
+    expect(t('   \n\n')).toBe('New chat');
+    expect(t('https://example.com')).toBe('New chat');
+    // deterministic
+    expect(t('Same input')).toBe(t('Same input'));
+  });
+
+  it('titles: editing the first message moves an automatic title along; a typed title never changes', async () => {
+    const auto = conversation({}, ['Plan a trip to Tartu', 'Sure.']);
+    db.update(conversations).set({ title: lib.deriveTitle('Plan a trip to Tartu') }).where(eq(conversations.id, auto.id)).run();
+    await routes.edit.POST(req('/x', 'POST', { content: 'Plan a trip to Pärnu', reply: false }), ctx({ id: auto.id, mid: auto.ids[0]! }));
+    expect(db.select().from(conversations).where(eq(conversations.id, auto.id)).get()!.title).toBe('Plan a trip to Pärnu');
+
+    const typed = conversation({}, ['Plan a trip to Tartu', 'Sure.']);
+    await routes.one.PATCH(req('/x', 'PATCH', { title: 'Holiday' }), ctx({ id: typed.id }));
+    await routes.edit.POST(req('/x', 'POST', { content: 'Plan a trip to Pärnu', reply: false }), ctx({ id: typed.id, mid: typed.ids[0]! }));
+    expect(db.select().from(conversations).where(eq(conversations.id, typed.id)).get()).toMatchObject({ title: 'Holiday', titleManual: true });
+
+    // a later message is not the first one: the title stays
+    const later = conversation({}, ['Plan a trip to Tartu', 'Sure.', 'And the budget?']);
+    db.update(conversations).set({ title: 'Plan a trip to Tartu' }).where(eq(conversations.id, later.id)).run();
+    await routes.edit.POST(req('/x', 'POST', { content: 'And the costs?', reply: false }), ctx({ id: later.id, mid: later.ids[2]! }));
+    expect(db.select().from(conversations).where(eq(conversations.id, later.id)).get()!.title).toBe('Plan a trip to Tartu');
+
+    // a temporary conversation keeps its fixed name
+    const temporary = conversation({ temporary: true, title: 'Temporary chat' }, ['Plan a trip to Tartu', 'Sure.']);
+    await routes.edit.POST(req('/x', 'POST', { content: 'Something else', reply: false }), ctx({ id: temporary.id, mid: temporary.ids[0]! }));
+    expect(db.select().from(conversations).where(eq(conversations.id, temporary.id)).get()!.title).toBe('Temporary chat');
+  });
+
   it('export and import: Markdown and JSON, versions on request, imported text is never read for memories', async () => {
     const c = conversation({ title: 'Kiwi: notes/2026' }, ['Tell me about kiwis', 'Kiwis are flightless birds.']);
     await routes.edit.POST(req('/x', 'POST', { content: 'Tell me about kiwi fruit', reply: false }), ctx({ id: c.id, mid: c.ids[0]! }));

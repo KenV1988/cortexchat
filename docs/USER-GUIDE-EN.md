@@ -30,6 +30,20 @@ You can change all of this later in **Settings** and **Models**.
   **locally** or in the **cloud**.
 - **Temporary chat** leaves nothing behind: no history, no memory.
 - **Find** in a conversation: Ctrl+Shift+F. **Search** everything: Ctrl+K.
+  In a long conversation (over 40 messages) only the messages near the
+  screen are drawn, so the browser's own find (Ctrl+F) sees only those;
+  Ctrl+Shift+F searches all of them.
+- **Copy:** each message is copied as it was stored (a reply as Markdown, a
+  prompt word for word). Long messages keep a visible **Copy** button; code
+  blocks have one at the top and, when long, at the end.
+- **Math** written as `$...$`, `$$...$$`, `\(...\)` or `\[...\]` is shown
+  as a formula. A lone price such as "$5" stays text.
+- **Titles** are made from your first message, without a model. Editing the
+  first message updates the title unless you renamed the conversation.
+- **Revise a generated file** by asking, e.g. "add VAT calculations to the
+  spreadsheet", or with **Revise...** under the file. A new version is made
+  from the file's description; the original is kept. Numbers the model typed
+  are pointed out as not calculated by the application.
 
 ## Conversations
 

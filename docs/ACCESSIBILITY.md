@@ -30,7 +30,11 @@ for it and what is open.
 - Screen readers (NVDA, Narrator) have not been tried.
 - No automated scan has been run; contrast values were chosen by hand, not
   measured page by page.
-- The Memory, Projects, Agents and Research pages keep their Phase 5 layout
-  and have not been reviewed for this phase.
-- Long conversations are not windowed; with thousands of messages, screen
-  readers and low-end machines will be slow.
+- The Memory, Projects, Agents and Research pages were rebuilt on the design
+  system (labels with icon and text, real `<label>`s, confirmation dialogs,
+  visible focus) and checked for overflow at 1440x900 and 390x844 only.
+- Conversations over 40 messages are windowed: only messages near the
+  screen are in the page, so a screen reader's browse mode and the
+  browser's Ctrl+F see only those. Ctrl+Shift+F searches every message.
+- Formulas are rendered with KaTeX with MathML kept for screen readers; not
+  tried with a screen reader.

@@ -1,7 +1,8 @@
 'use client';
 
-import { AlertTriangle, Check, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, GitBranch, MoreHorizontal, Pencil, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, Copy, Eye, EyeOff, GitBranch, MoreHorizontal, Pencil, RefreshCw, X } from 'lucide-react';
 import { memo, useEffect, useRef, useState } from 'react';
+import { useCopy } from '../../lib/client/clipboard';
 import { useT } from '../../lib/i18n/client';
 import type { ClientMessage } from '../../lib/client/types';
 import { MessageAttachments } from '../knowledge/AttachmentChips';
@@ -43,22 +44,35 @@ const BUSY = 'group-data-[busy=true]/list:pointer-events-none group-data-[busy=t
 // Development only: lets a browser check count row renders (memoization measurement).
 if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') (window as unknown as { __ccRowRenders?: typeof renderCounter }).__ccRowRenders = renderCounter;
 
-function CopyButton({ text }: { text: string }) {
+/** A message this long (characters or lines) keeps a labelled copy button in view instead of showing it on hover only. */
+const LONG_CHARS = 800;
+const LONG_LINES = 12;
+export const isLongMessage = (text: string) => text.length >= LONG_CHARS || text.split('\n').length >= LONG_LINES;
+
+/** Copies the message exactly as stored: the raw Markdown of a reply, the words of a prompt. */
+function CopyButton({ text, label }: { text: string; label?: string | undefined }) {
   const t = useT();
-  const [copied, setCopied] = useState(false);
+  const { state, copy } = useCopy();
+  const icon = state === 'copied' ? <Check size={14} aria-hidden /> : state === 'failed' ? <X size={14} aria-hidden /> : <Copy size={14} aria-hidden />;
+  const said = state === 'copied' ? t('common.copied') : state === 'failed' ? t('chat.copyFailed') : (label ?? t('chat.copyMessage'));
+  if (label) {
+    return (
+      <button
+        type="button"
+        onClick={() => copy(text)}
+        title={state === 'failed' ? t('chat.copyFailedHint') : undefined}
+        className="text-fg-muted hover:bg-surface-3 hover:text-fg flex h-7 items-center gap-1 rounded-md px-1.5 text-xs"
+        data-testid="copy-message"
+        data-state={state}
+      >
+        {icon}
+        <span aria-live="polite">{said}</span>
+      </button>
+    );
+  }
   return (
-    <IconButton
-      label={copied ? t('common.copied') : t('chat.copyMessage')}
-      size="sm"
-      data-testid="copy-message"
-      onClick={() => {
-        void navigator.clipboard.writeText(text).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        });
-      }}
-    >
-      {copied ? <Check size={14} aria-hidden /> : <Copy size={14} aria-hidden />}
+    <IconButton label={said} title={state === 'failed' ? t('chat.copyFailedHint') : said} size="sm" data-testid="copy-message" data-state={state} onClick={() => copy(text)}>
+      {icon}
     </IconButton>
   );
 }
@@ -92,16 +106,17 @@ function MessageRowInner({ message, conversationId, version, canRegenerate, flas
     if (editing) editor.current?.focus();
   }, [editing]);
 
-  const cite = (n: number) => window.dispatchEvent(new CustomEvent('cortex:open-source', { detail: { messageId: id, n } }));
+  const long = isLongMessage(message.content);
 
   return (
-    // content-visibility lets the browser skip layout and paint for rows far from the viewport.
+    // Long conversations are windowed by ChatWindow (only rows near the viewport exist), so no row needs content-visibility.
     <article
       id={`m-${id}`}
+      data-message-id={id}
       data-testid="message"
       data-role={message.role}
       aria-label={isUser ? t('chat.you') : t('chat.assistant')}
-      className={`group/msg scroll-mt-4 rounded-lg [contain-intrinsic-size:auto_6rem] [content-visibility:auto] ${flash ? 'outline-accent outline-2 outline-offset-4' : ''}`}
+      className={`group/msg scroll-mt-4 rounded-lg ${flash ? 'outline-accent outline-2 outline-offset-4' : ''}`}
     >
       {isUser ? (
         <div className="flex flex-col items-end">
@@ -130,13 +145,15 @@ function MessageRowInner({ message, conversationId, version, canRegenerate, flas
               </div>
             </div>
           ) : (
-            <div className="bg-surface-2 text-fg max-w-[min(100%,40rem)] rounded-xl px-3.5 py-2 text-[0.9375rem] leading-relaxed break-words whitespace-pre-wrap">{message.content}</div>
+            <div className="bg-surface-2 text-fg max-w-[min(100%,40rem)] rounded-xl px-3.5 py-2 text-[0.9375rem] leading-relaxed break-words whitespace-pre-wrap" data-find-scope>
+              {message.content}
+            </div>
           )}
           {message.attachments && <MessageAttachments items={message.attachments} />}
           {!editing && (
-            <div className="mt-0.5 flex h-7 items-center gap-0.5 opacity-0 group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 [@media(hover:none)]:opacity-100">
+            <div className={`mt-0.5 flex h-7 items-center gap-0.5 ${long ? '' : 'opacity-0 group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 [@media(hover:none)]:opacity-100'}`}>
               {version && <VersionSwitch id={id} version={version} actions={actions} />}
-              <CopyButton text={message.content} />
+              <CopyButton text={message.content} label={long ? t('chat.copyPrompt') : undefined} />
               {stored && (
                 <IconButton label={t('chat.edit')} size="sm" className={BUSY} onClick={() => setEditing(true)} data-testid="edit-message">
                   <Pencil size={14} aria-hidden />
@@ -148,7 +165,9 @@ function MessageRowInner({ message, conversationId, version, canRegenerate, flas
       ) : (
         <div className="min-w-0">
           {message.content ? (
-            <Markdown content={message.content} onCite={cite} />
+            <div data-find-scope>
+              <Markdown content={message.content} streaming={message.pending} />
+            </div>
           ) : (
             message.pending && (
               <p className="text-fg-muted flex items-center gap-2 text-sm">
@@ -171,9 +190,9 @@ function MessageRowInner({ message, conversationId, version, canRegenerate, flas
           {!message.pending && (
             <div className="mt-1 flex min-h-7 flex-wrap items-center gap-x-1 gap-y-0.5">
               {message.model && <RoutingBadge model={message.model} provider={message.provider ?? 'unknown'} category={message.category} tier={message.tier} escalated={message.escalated} reasoning={message.reasoning} />}
-              <span className="flex items-center gap-0.5 opacity-0 group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 [@media(hover:none)]:opacity-100">
+              <span className={`flex items-center gap-0.5 ${long ? '' : 'opacity-0 group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 [@media(hover:none)]:opacity-100'}`}>
                 {version && <VersionSwitch id={id} version={version} actions={actions} />}
-                {message.content && <CopyButton text={message.content} />}
+                {message.content && <CopyButton text={message.content} label={long ? t('chat.copyReply') : undefined} />}
                 {stored && canRegenerate && (
                   <IconButton label={t('chat.regenerate')} title={t('chat.regenerateHint')} size="sm" className={BUSY} onClick={() => actions.regenerate(id)} data-testid="regenerate">
                     <RefreshCw size={14} aria-hidden />

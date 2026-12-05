@@ -3,9 +3,11 @@
 import { ArrowDown, ChevronDown, ChevronUp, Download, FileText, GitBranch, Search, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
+import { defaultRangeExtractor, useVirtualizer, type Range as VirtualRange } from '@tanstack/react-virtual';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { api, type Mode, type SettingsInfo } from '../../lib/client/api';
 import { EMPTY_REPLY, applyEvent, runTurn, type ReplyView, type StreamEvent, type TurnOutcome } from '../../lib/client/chatStream';
+import { findMatches, rangesIn } from '../../lib/client/conversationFind';
 import type { ArtifactRow, CollectionRow, ResearchInfo } from '../../lib/client/knowledgeTypes';
 import { emitShellEvent, SHELL_EVENTS } from '../../lib/client/shortcuts';
 import type { ClientMessage, ConversationMemoryInfo } from '../../lib/client/types';
@@ -59,6 +61,26 @@ function serverStatus(message: string, t: Translate): string {
 
 const newId = () => crypto.randomUUID();
 
+/**
+ * Up to this many messages every row is in the page (the browser's own
+ * find and screen readers see all of them). Above it the list is windowed:
+ * only rows near the viewport exist, the rest are kept as data.
+ */
+const RENDER_ALL = 40;
+const OVERSCAN = 6;
+
+/** A first guess of a row's height before the browser measures it; a close guess keeps the scroll bar steady. */
+function estimateRow(m: ClientMessage | undefined): number {
+  if (!m) return 120;
+  const text = m.content ?? '';
+  const lines = text.split('\n').length;
+  if (m.role === 'user') return 72 + Math.ceil(text.length / 70) * 24 + lines * 4 + (m.attachments?.length ? 40 : 0);
+  const fences = Math.floor((text.match(/```/g) ?? []).length / 2);
+  return 110 + Math.ceil(text.length / 95) * 26 + lines * 6 + fences * 70;
+}
+
+const messageKey = (m: ClientMessage) => m.serverId ?? m.id;
+
 interface ConversationBody {
   conversation: { title: string; forkedFromConversationId?: string | null };
   messages: Array<{ id: string; role: string; content: string; model: string | null; provider: string | null; category: string | null; tier: string | null; escalated: boolean | null; status: string | null }>;
@@ -101,7 +123,10 @@ export function ChatWindow({ conversationId, initialMessages = [], initialMemory
   const stickRef = useRef(true);
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
-  const findRanges = useRef<Range[]>([]);
+  const listRef = useRef<HTMLDivElement>(null);
+  /** A row that holds keyboard focus (an open editor, a menu) stays rendered while it is scrolled away. */
+  const pinnedRow = useRef<number | undefined>(undefined);
+  const [scrollMargin, setScrollMargin] = useState(0);
 
   // ---- data ---------------------------------------------------------------
 
@@ -191,26 +216,96 @@ export function ChatWindow({ conversationId, initialMessages = [], initialMemory
     const el = scrollRef.current;
     if (!el) return;
     stickRef.current = true;
-    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    // From far up a smooth scroll would render every row on the way; jump instead.
+    const near = el.scrollHeight - el.scrollTop < el.clientHeight * 4;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth && near ? 'smooth' : 'auto' });
   }, []);
 
-  // New text follows the bottom only while the reader is already there; someone reading earlier text is left alone.
-  useLayoutEffect(() => {
-    if (stickRef.current) toBottom();
-  }, [messages, phase, toBottom]);
+  // ---- the message list (windowed) ----------------------------------------
 
-  // A link from search (?m=<message id>) opens at that message.
-  const target = params.get('m');
+  const getItemKey = useCallback((index: number) => (messages[index] ? messages[index]!.id : index), [messages]);
+  const estimateSize = useCallback((index: number) => estimateRow(messagesRef.current[index]), []);
+  const rangeExtractor = useCallback((range: VirtualRange) => {
+    if (range.count <= RENDER_ALL) return Array.from({ length: range.count }, (_, i) => i);
+    const indexes = defaultRangeExtractor(range);
+    const pinned = pinnedRow.current;
+    if (pinned !== undefined && pinned < range.count && !indexes.includes(pinned)) return [...indexes, pinned].sort((a, b) => a - b);
+    return indexes;
+  }, []);
+  const virtualizer = useVirtualizer({
+    count: messages.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize,
+    getItemKey,
+    rangeExtractor,
+    overscan: OVERSCAN,
+    scrollMargin,
+    // Before the page is measured (and on the server) the window starts at the newest messages.
+    initialRect: { width: 800, height: 900 },
+    initialOffset: () => Number.MAX_SAFE_INTEGER,
+  });
+  const virtualItems = virtualizer.getVirtualItems();
+
+  // Where the list starts inside the scrolling area (below the "continued from" line).
+  useLayoutEffect(() => {
+    const top = listRef.current?.offsetTop ?? 0;
+    if (top !== scrollMargin) setScrollMargin(top);
+  });
+
+  // New text follows the bottom only while the reader is already there; someone reading earlier text is left alone.
+  // Runs after every render: rows measured after a render can change the height again.
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el || !stickRef.current) return;
+    if (el.scrollHeight - el.scrollTop - el.clientHeight > 1) el.scrollTop = el.scrollHeight;
+  });
+
+  // The same when a size changes without a render of this window: the view becoming visible (it can be
+  // laid out while hidden, at height 0), the window being resized, a row's code or picture finishing layout.
   useEffect(() => {
-    if (!target) return;
-    const el = document.getElementById(`m-${target}`);
-    if (!el) return;
-    stickRef.current = false;
-    el.scrollIntoView({ block: 'center' });
+    const el = scrollRef.current;
+    const content = listRef.current?.parentElement;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (stickRef.current && el.scrollHeight - el.scrollTop - el.clientHeight > 1) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    if (content) observer.observe(content);
+    return () => observer.disconnect();
+  }, []);
+
+  /** Brings a message into the window (rendering it if needed), then calls `then` with its element. */
+  const reveal = useCallback(
+    (index: number, then?: (el: HTMLElement) => void) => {
+      stickRef.current = false;
+      virtualizer.scrollToIndex(index, { align: 'center' });
+      let tries = 0;
+      const step = () => {
+        const message = messagesRef.current[index];
+        const el = message ? document.getElementById(`m-${messageKey(message)}`) : null;
+        // One more frame after the row appears, so its measured height is in place.
+        if (el && tries > 0) return then?.(el);
+        tries += 1;
+        if (tries < 40) requestAnimationFrame(step);
+      };
+      requestAnimationFrame(step);
+    },
+    [virtualizer],
+  );
+
+  // A link from search (?m=<message id>) opens at that message, once.
+  const target = params.get('m');
+  const shownTarget = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!target || shownTarget.current === target) return;
+    const index = messages.findIndex((m) => messageKey(m) === target);
+    if (index < 0) return;
+    shownTarget.current = target;
+    reveal(index, (el) => el.scrollIntoView({ block: 'center' }));
     setFlash(target);
     const timer = setTimeout(() => setFlash(undefined), 2500);
     return () => clearTimeout(timer);
-  }, [target, messages.length]);
+  }, [target, messages, reveal]);
 
   // ---- one turn -----------------------------------------------------------
 
@@ -540,47 +635,56 @@ export function ChatWindow({ conversationId, initialMessages = [], initialMemory
 
   const findQuery = find?.query ?? '';
   const findOpen = find !== undefined;
+  // Matches are counted in the messages themselves, so text in rows outside the window is found too.
+  const matches = useMemo(() => (findOpen ? findMatches(messages, findQuery) : []), [findOpen, findQuery, messages]);
+  const matchesRef = useRef(matches);
+  matchesRef.current = matches;
   useEffect(() => {
-    // Matches are marked with the CSS Custom Highlight API: no message is re-rendered to show them.
-    const registry = typeof CSS !== 'undefined' ? (CSS as unknown as { highlights?: Map<string, unknown> }).highlights : undefined;
-    registry?.delete('cc-find');
-    registry?.delete('cc-find-current');
-    findRanges.current = [];
-    const needle = findQuery.trim().toLowerCase();
-    const root = scrollRef.current;
-    if (!findOpen || needle.length < 2 || !root) {
-      setFind((prev) => (prev && prev.total !== 0 ? { ...prev, total: 0, at: 0 } : prev));
-      return;
-    }
-    const ranges: Range[] = [];
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node && ranges.length < 2000; node = walker.nextNode()) {
-      if (!(node.parentElement?.closest('[data-testid="message"]'))) continue;
-      const text = (node.nodeValue ?? '').toLowerCase();
-      for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) {
-        const range = document.createRange();
-        range.setStart(node, at);
-        range.setEnd(node, at + needle.length);
-        ranges.push(range);
-      }
-    }
-    findRanges.current = ranges;
-    const HighlightCtor = (window as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight;
-    if (registry && HighlightCtor && ranges.length) registry.set('cc-find', new HighlightCtor(...ranges));
-    setFind((prev) => (prev ? { ...prev, total: ranges.length, at: ranges.length ? Math.min(prev.at, ranges.length - 1) : 0 } : prev));
-  }, [findQuery, findOpen, messages]);
+    setFind((prev) => {
+      if (!prev) return prev;
+      const at = matches.length ? Math.min(prev.at, matches.length - 1) : 0;
+      return prev.total === matches.length && prev.at === at ? prev : { ...prev, total: matches.length, at };
+    });
+  }, [matches]);
 
   const findAt = find?.at ?? 0;
   const findTotal = find?.total ?? 0;
+  // Moving to a match: its message is brought into the window first, then the words themselves are centred.
   useEffect(() => {
-    const range = findRanges.current[findAt];
-    if (!range || !findTotal) return;
-    const registry = (CSS as unknown as { highlights?: Map<string, unknown> }).highlights;
-    const HighlightCtor = (window as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight;
-    if (registry && HighlightCtor) registry.set('cc-find-current', new HighlightCtor(range));
-    stickRef.current = false;
-    range.startContainer.parentElement?.scrollIntoView({ block: 'center' });
-  }, [findAt, findTotal, findQuery]);
+    const match = matchesRef.current[findAt];
+    if (!match || !findTotal) return;
+    reveal(match.index, (el) => {
+      const ranges = rangesIn(el, findQuery);
+      const range = ranges[Math.min(match.nth, ranges.length - 1)];
+      (range?.startContainer.parentElement ?? el).scrollIntoView({ block: 'center' });
+    });
+  }, [findAt, findTotal, findQuery, reveal]);
+
+  // Marks the matches in the rows that are rendered, with the CSS Custom Highlight API: no message re-renders to show them.
+  const renderedKey = virtualItems.map((v) => v.key).join(' ');
+  useEffect(() => {
+    const registry = typeof CSS !== 'undefined' ? (CSS as unknown as { highlights?: Map<string, unknown> }).highlights : undefined;
+    const HighlightCtor = typeof window !== 'undefined' ? (window as unknown as { Highlight?: new (...ranges: Range[]) => unknown }).Highlight : undefined;
+    registry?.delete('cc-find');
+    registry?.delete('cc-find-current');
+    if (!registry || !HighlightCtor || !matches.length) return;
+    const withMatches = new Set(matches.map((m) => m.index));
+    const all: Range[] = [];
+    for (const index of withMatches) {
+      const message = messages[index];
+      const el = message && renderedKey.includes(String(message.id)) ? document.getElementById(`m-${messageKey(message)}`) : null;
+      if (el) all.push(...rangesIn(el, findQuery));
+    }
+    if (all.length) registry.set('cc-find', new HighlightCtor(...all));
+    const current = matches[findAt];
+    const currentMessage = current ? messages[current.index] : undefined;
+    const currentEl = currentMessage ? document.getElementById(`m-${messageKey(currentMessage)}`) : null;
+    if (current && currentEl) {
+      const ranges = rangesIn(currentEl, findQuery);
+      const range = ranges[Math.min(current.nth, ranges.length - 1)];
+      if (range) registry.set('cc-find-current', new HighlightCtor(range));
+    }
+  }, [matches, findAt, findQuery, renderedKey, messages]);
 
   const stepFind = (step: number) => setFind((prev) => (prev && prev.total ? { ...prev, at: (prev.at + step + prev.total) % prev.total } : prev));
 
@@ -647,7 +751,7 @@ export function ChatWindow({ conversationId, initialMessages = [], initialMemory
       )}
 
       <div className="relative min-h-0 flex-1">
-        <div ref={scrollRef} onScroll={onScroll} className="h-full overflow-y-auto" data-testid="chat-scroll">
+        <div ref={scrollRef} onScroll={onScroll} className="relative h-full overflow-y-auto [overflow-anchor:none]" data-testid="chat-scroll">
           <div className="mx-auto flex w-full max-w-reading flex-col gap-5 px-4 py-5 sm:px-6">
             {forkedFrom && (
               <p className="text-fg-muted flex items-center gap-1.5 text-xs" data-testid="branch-origin">
@@ -671,10 +775,35 @@ export function ChatWindow({ conversationId, initialMessages = [], initialMemory
               </div>
             )}
 
-            <div className="group/list contents" data-busy={streaming}>
-              {messages.map((m) => {
-                const id = m.serverId ?? m.id;
-                return <MessageRow key={m.id} message={m} conversationId={convIdRef.current} version={versions[id]} canRegenerate={id === lastReplyId} flash={flash === id} actions={actions} />;
+            {/* Only the rows near the viewport are rendered; each is measured once it is in the page. */}
+            <div
+              ref={listRef}
+              className="group/list relative w-full"
+              data-busy={streaming}
+              data-testid="message-list"
+              data-count={messages.length}
+              style={{ height: virtualizer.getTotalSize() }}
+              onFocus={(event) => {
+                const row = (event.target as HTMLElement).closest<HTMLElement>('[data-index]');
+                pinnedRow.current = row ? Number(row.dataset.index) : undefined;
+              }}
+            >
+              {virtualItems.map((item) => {
+                const m = messages[item.index];
+                if (!m) return null;
+                const id = messageKey(m);
+                return (
+                  <div
+                    key={item.key}
+                    data-index={item.index}
+                    ref={virtualizer.measureElement}
+                    className={`absolute inset-x-0 ${item.index < messages.length - 1 ? 'pb-5' : ''}`}
+                    // `top`, not a transform: a sticky code-block header inside a transformed row sticks in the wrong place.
+                    style={{ top: item.start - scrollMargin }}
+                  >
+                    <MessageRow message={m} conversationId={convIdRef.current} version={versions[id]} canRegenerate={id === lastReplyId} flash={flash === id} actions={actions} />
+                  </div>
+                );
               })}
             </div>
 

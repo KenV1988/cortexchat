@@ -18,28 +18,78 @@ export const DEFAULT_TITLES: ReadonlySet<string> = new Set(['New chat', '']);
 const TITLE_MAX = 60;
 
 /**
- * A title from the first thing the user wrote: its first line, without
- * Markdown marks, cut at a word. No model is involved, so it costs nothing
- * and never waits for, or takes time from, a reply.
+ * A title from the first thing the user wrote. Deterministic, language
+ * neutral (no word lists) and computed without a model, so it costs nothing
+ * and never waits for, or takes time from, a reply:
+ *
+ * - prose comes first: fenced code, quoted e-mail lines, tables and lines
+ *   that are only a link are skipped (code is used only when there is
+ *   nothing else);
+ * - Markdown marks, HTML tags, web addresses, citation markers and
+ *   invisible characters are removed; inline code keeps its text;
+ * - the first sentence is used when it is a reasonable length, otherwise
+ *   the text is cut at a word near 60 characters and marked with "…".
  */
 export function deriveTitle(text: string): string {
-  const firstLine = text.split(/\r?\n/).map((l) => l.trim()).find((l) => l.length > 0 && !/^```/.test(l)) ?? '';
-  let line = firstLine
-    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, '$1')
-    .replace(/^[#>*\-+\s]+/, '')
-    .replace(/[`*_~]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+  const lines = text.replace(/\r\n?/g, '\n').split('\n');
+  const prose: string[] = [];
+  const code: string[] = [];
+  let fence: string | undefined;
+  for (const raw of lines) {
+    const marker = /^\s{0,3}(`{3,}|~{3,})/.exec(raw);
+    if (marker) {
+      if (!fence) fence = marker[1]![0];
+      else if (marker[1]![0] === fence) fence = undefined;
+      continue;
+    }
+    if (fence) {
+      if (raw.trim()) code.push(raw);
+      continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(raw) || /^\s*>/.test(raw)) continue; // tables and quoted text
+    const cleaned = cleanTitleText(raw);
+    if (cleaned) prose.push(cleaned);
+    else if (prose.length) break; // the first paragraph is enough
+    if (prose.join(' ').length > 300) break;
+  }
+  let line = prose.join(' ').trim();
+  if (!line) line = code.map(cleanTitleText).find(Boolean) ?? '';
   if (!line) return 'New chat';
   // One sentence is enough when it is a reasonable length.
-  const sentence = /^(.{12,}?[.!?])\s/.exec(line);
-  if (sentence?.[1] && sentence[1].length <= TITLE_MAX) line = sentence[1];
-  if (line.length > TITLE_MAX) {
-    const cut = line.slice(0, TITLE_MAX);
+  const sentence = /^(.{12,}?[.!?…])(\s|$)/u.exec(line);
+  if (sentence?.[1] && [...sentence[1]].length <= TITLE_MAX) line = sentence[1];
+  const chars = [...line];
+  if (chars.length > TITLE_MAX) {
+    const cut = chars.slice(0, TITLE_MAX).join('');
     const space = cut.lastIndexOf(' ');
-    line = `${(space > TITLE_MAX * 0.5 ? cut.slice(0, space) : cut).replace(/[\s,;:.\-–]+$/, '')}…`;
+    line = `${(space > TITLE_MAX * 0.5 ? cut.slice(0, space) : cut).replace(/[\s,;:.\-–—(\[{/]+$/u, '')}…`;
   }
-  return line.replace(/[.]$/, '');
+  return line.replace(/(?<!\.)\.$/, '').replace(/[:;,]$/, '').trim() || 'New chat';
+}
+
+/** One line of the first message without Markdown, HTML, addresses or invisible characters. */
+function cleanTitleText(raw: string): string {
+  return (
+    raw
+      .normalize('NFC')
+      // invisible and control characters (zero-width, BOM, bidi controls)
+      .replace(/[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]/g, '')
+      .replace(/<\/?[a-z][^>]*>/gi, ' ')
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[S\d{1,3}\]/g, '')
+      .replace(/<?\b(?:https?|ftp|file):\/\/[^\s>)]+>?/gi, ' ')
+      .replace(/\bwww\.[^\s)]+/gi, ' ')
+      .replace(/^\s*(?:#{1,6}\s+|[-*+]\s+\[[ xX]\]\s+|[-*+]\s+|\d{1,3}[.)]\s+)/, '')
+      .replace(/`+([^`]*)`+/g, '$1')
+      .replace(/(\*\*|__|~~)(.+?)\1/g, '$2')
+      .replace(/(^|[\s(])[*_]([^*_\s](?:[^*_]*[^*_\s])?)[*_](?=[\s).,;:!?]|$)/g, '$1$2')
+      .replace(/^[\s#>*\-+=_~`|]+/, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^["'“”„«»]+|["'“”„«»]+$/g, '')
+      .trim()
+  );
 }
 
 /** Gives an untitled conversation its automatic title. A title the user typed is never replaced. */
@@ -48,6 +98,21 @@ export function applyAutomaticTitle(db: Db, conversationId: string, firstUserTex
   if (!row || row.titleManual || row.temporary || !DEFAULT_TITLES.has(row.title)) return undefined;
   const title = deriveTitle(firstUserText);
   if (DEFAULT_TITLES.has(title)) return undefined;
+  db.update(conversations).set({ title }).where(eq(conversations.id, conversationId)).run();
+  return title;
+}
+
+/**
+ * After the first message was edited: an automatic title that still reads
+ * as the old first message follows the new wording. A title the user typed,
+ * or one that no longer matches the old text, is left alone.
+ */
+export function retitleAfterFirstEdit(db: Db, conversationId: string, previousText: string, newText: string): string | undefined {
+  const row = db.select().from(conversations).where(eq(conversations.id, conversationId)).get();
+  if (!row || row.titleManual || row.temporary) return undefined;
+  if (row.title !== deriveTitle(previousText) && !DEFAULT_TITLES.has(row.title)) return undefined;
+  const title = deriveTitle(newText);
+  if (title === row.title || DEFAULT_TITLES.has(title)) return undefined;
   db.update(conversations).set({ title }).where(eq(conversations.id, conversationId)).run();
   return title;
 }

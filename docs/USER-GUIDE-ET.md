@@ -30,6 +30,20 @@ Kõike seda saab hiljem muuta jaotistes **Seaded** ja **Mudelid**.
   **kohalikult** või **pilves**.
 - **Ajutine vestlus** ei jäta midagi maha: ei ajalugu ega mälu.
 - **Otsi** vestlusest: Ctrl+Shift+F. **Otsing** kõikjalt: Ctrl+K.
+  Pikas vestluses (üle 40 sõnumi) joonistatakse ainult ekraani lähedal
+  olevad sõnumid, nii et brauseri enda otsing (Ctrl+F) näeb ainult neid;
+  Ctrl+Shift+F otsib kõigist.
+- **Kopeerimine:** sõnum kopeeritakse nii, nagu see on salvestatud (vastus
+  Markdownina, küsimus sõna-sõnalt). Pikkadel sõnumitel on nähtav nupp
+  **Kopeeri**; koodiplokil on see üleval ja pika ploki korral ka lõpus.
+- **Matemaatika**, mis on kirjutatud kujul `$...$`, `$$...$$`, `\(...\)`
+  või `\[...\]`, näidatakse valemina. Üksik hind nagu „$5” jääb tekstiks.
+- **Pealkirjad** tehakse sinu esimesest sõnumist, ilma mudelita. Esimese
+  sõnumi muutmine uuendab pealkirja, kui sa pole vestlust ümber nimetanud.
+- **Loodud faili muutmiseks** palu näiteks „lisa tabelisse käibemaksu
+  arvutus” või kasuta faili all nuppu **Muuda...**. Faili kirjelduse põhjal
+  tehakse uus versioon; algne jääb alles. Mudeli kirjutatud arvud märgitakse
+  rakenduse poolt arvutamata arvudena.
 
 ## Vestlused
 
