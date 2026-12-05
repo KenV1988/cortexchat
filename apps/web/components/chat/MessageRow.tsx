@@ -25,7 +25,6 @@ interface Props {
   /** Position among the stored versions of this message, when there is more than one. */
   version?: { index: number; count: number } | undefined;
   /** True while any reply is being generated: actions that would start another are disabled. */
-  busy: boolean;
   /** The newest reply: the one "Write again" applies to. */
   canRegenerate: boolean;
   /** Briefly outlined: the target of a search result or of "find in conversation". */
@@ -35,6 +34,12 @@ interface Props {
 
 /** Counted by the performance test: how often a row's body runs. */
 export const renderCounter = { rows: 0 };
+/**
+ * While a reply is being written, the list wrapper carries data-busy and these
+ * controls are dimmed by CSS, so starting and ending a turn re-renders no
+ * row. The actions themselves also refuse while a turn runs.
+ */
+const BUSY = 'group-data-[busy=true]/list:pointer-events-none group-data-[busy=true]/list:opacity-40';
 // Development only: lets a browser check count row renders (memoization measurement).
 if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') (window as unknown as { __ccRowRenders?: typeof renderCounter }).__ccRowRenders = renderCounter;
 
@@ -58,24 +63,24 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
-function VersionSwitch({ id, version, busy, actions }: { id: string; version: { index: number; count: number }; busy: boolean; actions: MessageActions }) {
+function VersionSwitch({ id, version, actions }: { id: string; version: { index: number; count: number }; actions: MessageActions }) {
   const t = useT();
   return (
     <span className="text-fg-muted flex items-center text-xs" data-testid="version-switch">
-      <IconButton label={t('chat.versionPrev')} size="sm" disabled={busy || version.index <= 1} onClick={() => actions.switchVersion(id, -1)}>
+      <IconButton label={t('chat.versionPrev')} size="sm" className={BUSY} disabled={version.index <= 1} onClick={() => actions.switchVersion(id, -1)}>
         <ChevronLeft size={14} aria-hidden />
       </IconButton>
       <span aria-label={t('chat.versionOf', { index: version.index, count: version.count })} className="tabular-nums">
         {version.index} / {version.count}
       </span>
-      <IconButton label={t('chat.versionNext')} size="sm" disabled={busy || version.index >= version.count} onClick={() => actions.switchVersion(id, 1)}>
+      <IconButton label={t('chat.versionNext')} size="sm" className={BUSY} disabled={version.index >= version.count} onClick={() => actions.switchVersion(id, 1)}>
         <ChevronRight size={14} aria-hidden />
       </IconButton>
     </span>
   );
 }
 
-function MessageRowInner({ message, conversationId, version, busy, canRegenerate, flash, actions }: Props) {
+function MessageRowInner({ message, conversationId, version, canRegenerate, flash, actions }: Props) {
   renderCounter.rows += 1;
   const t = useT();
   const isUser = message.role === 'user';
@@ -130,10 +135,10 @@ function MessageRowInner({ message, conversationId, version, busy, canRegenerate
           {message.attachments && <MessageAttachments items={message.attachments} />}
           {!editing && (
             <div className="mt-0.5 flex h-7 items-center gap-0.5 opacity-0 group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 [@media(hover:none)]:opacity-100">
-              {version && <VersionSwitch id={id} version={version} busy={busy} actions={actions} />}
+              {version && <VersionSwitch id={id} version={version} actions={actions} />}
               <CopyButton text={message.content} />
               {stored && (
-                <IconButton label={t('chat.edit')} size="sm" disabled={busy} onClick={() => setEditing(true)} data-testid="edit-message">
+                <IconButton label={t('chat.edit')} size="sm" className={BUSY} onClick={() => setEditing(true)} data-testid="edit-message">
                   <Pencil size={14} aria-hidden />
                 </IconButton>
               )}
@@ -167,10 +172,10 @@ function MessageRowInner({ message, conversationId, version, busy, canRegenerate
             <div className="mt-1 flex min-h-7 flex-wrap items-center gap-x-1 gap-y-0.5">
               {message.model && <RoutingBadge model={message.model} provider={message.provider ?? 'unknown'} category={message.category} tier={message.tier} escalated={message.escalated} reasoning={message.reasoning} />}
               <span className="flex items-center gap-0.5 opacity-0 group-focus-within/msg:opacity-100 group-hover/msg:opacity-100 [@media(hover:none)]:opacity-100">
-                {version && <VersionSwitch id={id} version={version} busy={busy} actions={actions} />}
+                {version && <VersionSwitch id={id} version={version} actions={actions} />}
                 {message.content && <CopyButton text={message.content} />}
                 {stored && canRegenerate && (
-                  <IconButton label={t('chat.regenerate')} title={t('chat.regenerateHint')} size="sm" disabled={busy} onClick={() => actions.regenerate(id)} data-testid="regenerate">
+                  <IconButton label={t('chat.regenerate')} title={t('chat.regenerateHint')} size="sm" className={BUSY} onClick={() => actions.regenerate(id)} data-testid="regenerate">
                     <RefreshCw size={14} aria-hidden />
                   </IconButton>
                 )}

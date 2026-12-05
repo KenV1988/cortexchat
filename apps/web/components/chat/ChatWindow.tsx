@@ -671,10 +671,12 @@ export function ChatWindow({ conversationId, initialMessages = [], initialMemory
               </div>
             )}
 
-            {messages.map((m) => {
-              const id = m.serverId ?? m.id;
-              return <MessageRow key={m.id} message={m} conversationId={convIdRef.current} version={versions[id]} busy={streaming} canRegenerate={id === lastReplyId} flash={flash === id} actions={actions} />;
-            })}
+            <div className="group/list contents" data-busy={streaming}>
+              {messages.map((m) => {
+                const id = m.serverId ?? m.id;
+                return <MessageRow key={m.id} message={m} conversationId={convIdRef.current} version={versions[id]} canRegenerate={id === lastReplyId} flash={flash === id} actions={actions} />;
+              })}
+            </div>
 
             {phaseText && (
               <div className="text-fg-muted text-sm" data-testid="turn-state" data-phase={phase?.kind}>

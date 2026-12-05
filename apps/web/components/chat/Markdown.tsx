@@ -83,7 +83,6 @@ function SafeImage({ src, alt }: { src?: unknown; alt?: string | undefined }) {
   const url = typeof src === 'string' ? src : '';
   // Only pictures the app itself serves are loaded; the Content-Security-Policy refuses the rest anyway.
   if (url.startsWith('/') || url.startsWith('blob:') || url.startsWith('data:image/')) {
-    // eslint-disable-next-line @next/next/no-img-element
     return <img src={url} alt={alt ?? ''} loading="lazy" />;
   }
   return (
