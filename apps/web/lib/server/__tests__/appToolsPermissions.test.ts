@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ExecutionRouter, ToolError, categoryOf, decide, grantableScopes, operationHash, type AnyTool, type Grant, type ToolContext } from '@cortexchat/agent';
-import { resetProcessState } from '../processState';
+import { closeProcessDatabase, resetProcessState } from '../processState';
 
 // Regression for a confirmed defect: artifact_create wrote a file while classified "read",
 // so it ran without the user being asked. Creating, exporting and replacing are separate permissions.
@@ -35,6 +35,7 @@ describe('artifact and finance tools: permission classification', () => {
     taskId = getAgentStore().createTask({ objective: 'make a file', profile: 'coding', budget: { ...PROFILES.coding.budget } }).id;
   });
   afterAll(() => {
+    closeProcessDatabase();
     resetProcessState();
     process.env = saved;
     if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
@@ -85,7 +86,8 @@ describe('artifact and finance tools: permission classification', () => {
 
     // Behaviour: creates, refuses to replace without overwrite, replaces with it.
     const first = (await exp.run(fresh, ctx())) as { created: boolean; path: string };
-    expect(first).toMatchObject({ created: true, path: path.join('out', 'note.txt') });
+    // The workspace guard reports relative paths with forward slashes on every system.
+    expect(first).toMatchObject({ created: true, path: 'out/note.txt' });
     expect(readFileSync(path.join(ws, 'out', 'note.txt'), 'utf8')).toContain('hello');
     writeFileSync(path.join(ws, 'out', 'note.txt'), 'the user changed this');
     await expect(exp.run(fresh, ctx())).rejects.toMatchObject({ code: 'already_exists' });

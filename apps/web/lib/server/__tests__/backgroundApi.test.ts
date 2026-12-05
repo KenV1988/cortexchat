@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { resetProcessState } from '../processState';
+import { closeProcessDatabase, resetProcessState } from '../processState';
 
 vi.mock('server-only', () => ({}));
 
@@ -24,6 +24,7 @@ describe('background processing switch', () => {
   });
   afterAll(() => {
     vi.unstubAllGlobals();
+    closeProcessDatabase();
     resetProcessState();
     process.env = saved;
     if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });

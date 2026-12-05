@@ -2,6 +2,7 @@ import { existsSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { conversations } from '@cortexchat/db';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { closeProcessDatabase, resetProcessState } from '../processState';
 
 const TEST_DB_PATH = path.resolve(__dirname, '../../../data/__web_test__.sqlite');
 
@@ -11,6 +12,8 @@ beforeAll(() => {
 });
 
 afterAll(() => {
+  closeProcessDatabase(); // Windows cannot delete an open file
+  resetProcessState();
   for (const suffix of ['', '-wal', '-shm']) {
     const p = TEST_DB_PATH + suffix;
     if (existsSync(p)) rmSync(p);

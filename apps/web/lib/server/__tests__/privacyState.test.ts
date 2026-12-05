@@ -2,7 +2,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { resetProcessState } from '../processState';
+import { closeProcessDatabase, resetProcessState } from '../processState';
 
 // Private Offline mode is a promise that nothing leaves the computer. It
 // must hold in every part of the server, from the first moment after a
@@ -18,6 +18,7 @@ describe('Private Offline mode is process-wide', () => {
     delete process.env.CORTEXCHAT_LOCAL_ONLY;
   });
   afterAll(() => {
+    closeProcessDatabase();
     resetProcessState();
     process.env = saved;
     if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });

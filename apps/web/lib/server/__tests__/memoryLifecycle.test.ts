@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto';
 import { conversationSummaries, conversations, jobs as jobsTable, memoryItems, messages } from '@cortexchat/db';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { resetProcessState } from '../processState';
+import { closeProcessDatabase, resetProcessState } from '../processState';
 
 /**
  * What is left behind — and what is not — when conversations and memories
@@ -39,6 +39,7 @@ describe('memory lifecycle and API enforcement', () => {
   });
   afterAll(() => {
     vi.unstubAllGlobals();
+    closeProcessDatabase();
     resetProcessState();
     process.env = saved;
     if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });

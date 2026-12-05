@@ -2,7 +2,7 @@ import 'server-only';
 import path from 'node:path';
 import { applyPendingRestore, createDb, defaultBackupRoot, removeInterruptedBackups, type Db } from '@cortexchat/db';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
-import { processState } from './processState';
+import { processState, recordOpenedDatabase } from './processState';
 
 /** Written into backup descriptions. */
 export const APP_VERSION = process.env.CORTEXCHAT_VERSION ?? '0.1.0';
@@ -40,6 +40,7 @@ export function getDb(): Db {
   }
   // --- end backup/restore ---
   const { db } = createDb(dbPath);
+  recordOpenedDatabase(db.$client);
   migrate(db, { migrationsFolder: migrationsFolder() });
 
   state.db = db;

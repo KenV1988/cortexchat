@@ -319,3 +319,172 @@ was changed.
 
 Not yet done at this point: installation, first start, the installation
 check, real-model checks.
+
+## Installation, real-model checks and corrections on the owner's PC, 2026-12-05
+
+Hardware as detected (diagnostics script, nvidia-smi, Ollama): Intel Core
+i7-10750H (6 cores, 12 threads), 32,514 MB memory, NVIDIA GeForce GTX 1650
+Ti with 4,096 MB (CUDA) plus Intel UHD Graphics, Windows 11 Pro build 26300.
+Ollama 0.40.21 with `qwen3.5:4b` (4.2B, Q4_K_M) and, from this session,
+`embeddinggemma:300m-qat-q8_0` (322 MB, downloaded with the owner's approval).
+
+### Installation of 0.6.0 (with the owner's approval)
+
+Silent per-user install, exit 0, 363 s; first start 40.6 s cold, no console
+windows; desktop shortcut and Start menu entry present.
+
+### Installation check (`check-cortexchat.bat`, installed copy), 38.5 minutes
+
+First half 42 PASS, 1 FAIL, 5 SKIPPED; after restart 15 PASS, 3 FAIL,
+6 SKIPPED; 0 UNAVAILABLE. Passed among others: self-test with DPAPI written
+and read back, context isolation and sandbox, start 6.7 s, idle 707 MB and
+0.5 % CPU, Ollama detection, cold load 15.7 s and warm first output 191 ms,
+27.5 tokens/s short and 14.1 sustained, prompt 147 tokens/s, Estonian,
+JSON schema, tool call, cancel, documents, OCR (est+eng), memory store,
+recall, update, deletion, project isolation, DOCX, XLSX, one agent task,
+restart persistence, normal shutdown with nothing left running.
+
+| Result | Cause | Outcome |
+| --- | --- | --- |
+| FAIL thinking output separate from the answer | `qwen3.5:4b` reasons by default: 600 tokens, 54–70 s for "17 × 23" (1.1–1.3 s without) | The check deliberately calls the model with its default; the app no longer does (below). Still reported, as a fact about the model |
+| SKIPPED memory extraction | `verify-runtime.mjs` only looked for the source tree | Fixed: also the installed layout. Run with Electron-as-Node from a copy of the installed `resources` layout: **PASS** |
+| FAIL diagnostics report written | `[switch]$ProcessTest` reassigned as `$processTest` (PowerShell names are case-insensitive) | Fixed; regression test |
+| (crash at the end, no summary) "Argument types do not match" | Windows PowerShell 5.1 refuses `@($genericList)` assigned into a dictionary entry | Fixed (`ToArray()`); regression tests (static rule and the behaviour itself) |
+| FAIL after restart: model answers with the project decision | See "Estonian recall" | Model limitation, check kept unchanged |
+| FAIL extraction from an ordinary English / Estonian sentence | See "Automatic extraction" | Two app defects fixed; model limits remain |
+
+### Estonian project-decision recall after a restart
+
+Reproduced against the corrected source (scratch data folder, logging
+pass-through to Ollama). Every application stage was correct: the memory
+"projekti otsus on avaldada uued versioonid päeval reede79527" was stored,
+confirmed, in its project, found by keyword, supplied, and the prompt sent
+to Ollama contained it verbatim twice (project summary and memory list),
+with `think:false`, `num_ctx` 8192, 276 prompt tokens. The model then wrote
+"reede" (Friday) and a number, or a date, instead of the code: 0 of 6
+replays repeated it, with or without an added "repeat codes exactly"
+sentence (1 of 6), with thinking off, and again with the embedding model
+installed. Not an application defect; the check is left as it is, since a
+different code word would hide the behaviour.
+
+Found on the way and fixed: background extraction had turned the same
+message into an **English** memory "…release new versions on Friday 79527"
+(`inferred`), which was then supplied next to the real one. Extraction now
+drops a proposal that changes a code or number (`identifier_changed`) or is
+written in another language than its message (`other_language`).
+
+### Automatic extraction
+
+With the real model and the app's own prompt: an ordinary statement
+followed by the assistant's usual reply produced no memory ("I drink
+rooibos tea every morning": 3 of 3 with the reply "Okay.", 0 of 3 with a
+normal reply). Prompt wording variants did not help; leaving assistant
+replies the user did not agree to out of the excerpt did: 5 of 6 statements
+extracted instead of 3 of 6, 0 of 4 negatives (question, hypothetical,
+tired-today, request) in both. Remaining model limits, measured: an
+excerpt whose assistant reply ends with a question still yields nothing for
+the English rooibos sentence; Estonian extraction is weaker (the model wrote
+Estonian statements as English sentences, now dropped).
+
+### Embedding model (`embeddinggemma:300m-qat-q8_0`)
+
+Discovered without configuration ("auto-selected Ollama (local, free)"),
+index tagged `ollama:embeddinggemma:300m-qat-q8_0`; 768 dimensions;
+5 memories indexed in 5.4 s; 16 short texts embedded in 0.46–0.63 s.
+Both models stayed loaded (chat model 1,794 MB, embedder 384 MB of graphics
+memory); no unload of the chat model was observed during indexing, reindex
+or chat. Through the chat path: English paraphrase found by meaning,
+exact identifier (`nas-hel-03`) by keyword and identifier, project memory
+supplied in its project and not in an isolated other project, deletion
+removed the memory and its index entry (8 → 6), memories and vectors
+survived a restart, reindex of 6 completed with 0 failures (79 s, queued
+behind extraction at lower priority). Estonian paraphrase and
+cross-language recall are **weak**: similarities 0.27–0.50, overlapping
+unrelated questions (up to 0.39), so the 0.55 threshold was not lowered;
+EmbeddingGemma's task prompts made Estonian worse (4/11 vs 5/11) and are
+not used. The check script's own pair (same meaning ET/EN) scored 0.81
+against 0.21.
+
+### Context size (`qwen3.5:4b`, 1,491-token prompt, thinking off)
+
+| num_ctx | Total / graphics memory | Cold load | Cold prompt | Generation | Warm first token |
+| --- | --- | --- | --- | --- | --- |
+| 2048 | 3,501 / 1,821 MB (52 %) | 9.1 s | 168 tok/s | 11–14 tok/s | 0.31 s |
+| 4096 | 3,570 / 1,793 MB (50 %) | 9.4 s | 157 tok/s | 10.5–13 tok/s | 0.33 s |
+| 8192 | 3,708 / 1,794 MB (48 %) | 9.8 s | 164 tok/s | 9.4–12 tok/s | 0.37 s |
+
+All three answered correctly. Ollama places about 1.8 GB on the GPU at any
+of these sizes (the rest of the 4 GB card is in use by the display and
+the projector); 8192, which the app already chooses from the detected
+hardware, costs about 10 % generation speed and is kept. Nothing was
+forced onto the GPU.
+
+### Adaptive thinking, real model, through the app
+
+| Request (mode) | Sent | Time | Result |
+| --- | --- | --- | --- |
+| 17 × 23, capital, translation, greeting, summary (Auto); capital (Balanced) | `think:false` | 1.5–2.5 s (17 × 23: 14.6 s, a worked answer) | answers |
+| Long comparison (Fast) | `think:false` | first token 1.0 s | full answer |
+| What does `map` do? (Coding) | `think:false` | first token 1.0 s | answer |
+| Train timing puzzle (Deep Think) | `think:true` | reasoning 156 s, then answer | correct (17:45) |
+| Long comparison (Auto) | `think:true` | reasoning visible from 16 s, stopped at 61 s (45 s limit), answer from 62 s, done 193 s | answer with the note |
+
+Before: the installed 0.6.0 left thinking to the model (54 s for 17 × 23),
+and in Auto reasoning could run ~2 minutes before it was cut. The 45 s
+limit was added after this measurement; Deep Think has 240 s because a
+correct Deep answer needed 156 s here. Ollama stopped generating as soon as
+the app aborted the reasoning call (the answer call started 0.5 s later).
+
+### Test runs on this PC
+
+- `@cortexchat/core` 353 (+ thinking tests), `@cortexchat/memory` 160,
+  desktop `node --test` 55: pass. Chat-turn suites 61: pass.
+- `@cortexchat/web` **365 passed, 1 skipped, 0 failed**;
+  `@cortexchat/db` **38 passed, 1 skipped, 0 failed** — after the
+  corrections below. Before them, 10 web tests and 2 db test files failed on
+  this PC while Linux CI passed. Each was classified:
+
+| Failure | Class | What it was | Done |
+| --- | --- | --- | --- |
+| Ten test files built folder paths with `new URL().pathname` (`/C:/...`); `packages/db/src/migrate.ts` likewise | Windows compatibility defect (application code in `migrate.ts`) | wrong path on Windows | `fileURLToPath` |
+| Folder watching, 6 tests: nothing indexed | Test fixture defect | Windows puts `%TEMP%` inside `AppData`, which the folder policy refuses on purpose (credentials, browser data). The application was right | the test's home folder is its own temporary folder; all 10 tests now pass on Windows, including real change events |
+| EPERM removing temporary folders in 12 web files and `messageVersions` | Test fixture defect | Windows cannot delete a folder while the SQLite file in it is open; the tests never closed it | `closeProcessDatabase()` (tests only) closes every connection the process opened at the end of a file |
+| `providers.test`: "no model can answer" got `qwen3.5:4b` | Test fixture defect | the test assumed no Ollama on this computer and so called the real one | the test uses a closed port |
+| `appToolsPermissions`: expected `out
+ote.txt` | Test fixture defect | the workspace guard reports relative paths with `/` on every system, by design | expectation corrected |
+| 4 tests over 5 s (agent API, research API, backup API, file lifecycle) | Test environment (timing) | each passes alone in 3.7–7 s: the first test in a file also loads the server modules and opens a migrated database; with the suite in parallel this exceeded vitest's 5 s default | web test timeout 20 s; no assertion changed |
+| Backup "does not follow links": EPERM creating a symbolic link | Missing environmental capability | file symbolic links need Developer Mode or administrator rights, which were not changed | skipped only where links cannot be made; a new test with a folder junction (no rights needed) runs on Windows and fails if the backup follows links |
+
+No application defect was found among them; the only application change
+is the `migrate.ts` path above.
+
+## Desktop 0.6.1 installer (built on this PC, 2026-12-05)
+
+`node scripts/build-desktop.mjs --fast-compression`
+
+| | 0.6.0 | 0.6.1 |
+| --- | --- | --- |
+| File | `CortexChat-Setup-0.6.0.exe` | `apps\desktop\dist\CortexChat-Setup-0.6.1.exe` |
+| Size | 310,843,721 bytes (296.4 MB) | 416,517,038 bytes (397.2 MB) |
+| 7-Zip level | 9 (default) | 3 (`--fast-compression`) |
+| SHA-256 | `e7750ae4…` | `092711c5ad0f079fc39aba4cf6ed54da6070d84e9ccfb5090c5846392c6ceb04` (matches `SHA256SUMS.txt`, `certutil`) |
+
+- Whole build 10 min 47 s (dependencies, packages, web build, bundle,
+  checks, installer). The NSIS step itself was not timed on its own;
+  the 0.6.0 build's total was not recorded either, so no like-for-like
+  total is claimed.
+- Compression alone, measured with the same 7-Zip on the same unpacked
+  application without rebuilding: level 3 **38 s, 366.1 MB**; level 9
+  **216 s, 296.1 MB**. Level 3 saves about 3 minutes per build for about
+  70 MB more.
+- `7z t`: everything OK, 31,017 files; `CortexChat.exe` x64; better-sqlite3
+  `prebuilds/win32-x64.node` present and no `build/Release`; sharp
+  `win32-x64`; the nine `@cortexchat` packages; tools scripts with the
+  fixes; the thinking time limit present in the web bundle. Unsigned.
+- NSIS: makensis output is not kept on a successful build. The only NSIS
+  warnings known for this configuration are the 5 Estonian "Choose Users"
+  strings (see above); the compression level does not change the NSIS
+  script. Other build warnings: a Node deprecation (DEP0190), 2 CSS
+  optimisation warnings, a pnpm bin it could not create.
+- Integrity is unchanged by the level: NSIS CRC, 7-Zip per-file CRC and
+  `SHA256SUMS.txt` all apply as before.

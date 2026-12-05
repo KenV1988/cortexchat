@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, w
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { resetProcessState } from '../processState';
+import { closeProcessDatabase, resetProcessState } from '../processState';
 
 // Optional folder watching as the application wires it: off by default,
 // switched on per approved folder, run as jobs in the durable queue,
@@ -53,6 +53,10 @@ describe('folder watching', () => {
     process.env.DATABASE_PATH = path.join(dataDir, 'k.sqlite');
     process.env.DB_MIGRATIONS_DIR = path.resolve(__dirname, '../../../../../packages/db/drizzle');
     process.env.OLLAMA_BASE_URL = 'http://127.0.0.1:9';
+    // On Windows the temporary folder is inside AppData, which the folder policy refuses (it holds
+    // credentials and browser data); the test's home folder is its own temporary folder instead.
+    process.env.USERPROFILE = dir;
+    process.env.HOME = dir;
     for (const name of ['CORTEXCHAT_LOCAL_ONLY', 'OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY']) delete process.env[name];
     resetProcessState();
     const { knowledge, jobs, sync } = await mods();
@@ -67,6 +71,7 @@ describe('folder watching', () => {
   afterAll(async () => {
     const { sync } = await mods();
     sync.stopFolderWatching();
+    closeProcessDatabase();
     resetProcessState();
     process.env = saved;
     if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { resetProcessState } from '../processState';
+import { closeProcessDatabase, resetProcessState } from '../processState';
 
 // What happens to uploaded and generated files when the thing they belong
 // to goes away: an attachment nobody sent, a deleted conversation, a
@@ -27,6 +27,7 @@ describe('uploaded and generated files: lifecycle', () => {
     resetProcessState();
   });
   afterAll(() => {
+    closeProcessDatabase();
     resetProcessState();
     process.env = saved;
     if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });

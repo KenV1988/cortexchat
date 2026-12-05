@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import { resetProcessState } from '../processState';
+import { closeProcessDatabase, resetProcessState } from '../processState';
 
 // What a research task may be created with. No model exists in this
 // process and every outgoing HTTP request is recorded and refused, so a
@@ -30,6 +30,7 @@ describe('research tasks: what may be created', () => {
   });
   afterAll(() => {
     vi.unstubAllGlobals();
+    closeProcessDatabase();
     resetProcessState();
     process.env = saved;
     if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });

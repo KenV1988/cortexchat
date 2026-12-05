@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -8,18 +9,22 @@ import { createDb, type Db } from '../client.js';
 import { activateMessageVersion, deactivateFromMessage, lastActiveMessageId, listAllConversationMessages, listConversationMessages, listMessageVersions } from '../queries.js';
 import { conversationSummaries, conversations, messages } from '../schema.js';
 
-const MIGRATIONS = new URL('../../drizzle', import.meta.url).pathname;
+const MIGRATIONS = fileURLToPath(new URL('../../drizzle', import.meta.url));
 const dirs: string[] = [];
+const opened: ReturnType<typeof createDb>['sqlite'][] = [];
 afterAll(() => {
+  // Windows cannot delete a folder while the database file in it is open.
+  for (const sqlite of opened) if (sqlite.open) sqlite.close();
   for (const d of dirs) if (existsSync(d)) rmSync(d, { recursive: true, force: true });
 });
 
 function fresh(): { db: Db; sqlite: ReturnType<typeof createDb>['sqlite'] } {
   const dir = mkdtempSync(path.join(tmpdir(), 'cortexchat-versions-'));
   dirs.push(dir);
-  const opened = createDb(path.join(dir, 'v.sqlite'));
-  migrate(opened.db, { migrationsFolder: MIGRATIONS });
-  return opened;
+  const result = createDb(path.join(dir, 'v.sqlite'));
+  opened.push(result.sqlite);
+  migrate(result.db, { migrationsFolder: MIGRATIONS });
+  return result;
 }
 
 describe('message versions and the active path', () => {

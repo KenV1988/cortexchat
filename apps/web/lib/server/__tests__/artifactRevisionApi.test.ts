@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:f
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { resetProcessState } from '../processState';
+import { closeProcessDatabase, resetProcessState } from '../processState';
 
 // POST /api/artifacts/<id>/revise: input validated with zod through
 // readJson, errors through route(). Real SQLite and a real artifact store in
@@ -24,6 +24,7 @@ describe('POST /api/artifacts/[id]/revise', () => {
     resetProcessState();
   });
   afterAll(() => {
+    closeProcessDatabase();
     resetProcessState();
     process.env = saved;
     if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });

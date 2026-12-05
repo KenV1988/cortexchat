@@ -47,7 +47,10 @@ prints the installer's path, size and SHA-256 and opens the folder
 it does not touch an installed CortexChat, its data, or any Windows setting.
 
 The same from a terminal: `node scripts\build-desktop.mjs`
-(`--skip-install` to reuse installed dependencies).
+(`--skip-install` to reuse installed dependencies;
+`--fast-compression` for a personal beta build: 7-Zip level 3 instead of 9,
+measured 38 s instead of 216 s for the compression and about 100 MB larger
+installer; integrity checks unchanged. Release builds use the default).
 
 The desktop shell is Electron 45.6.1 (a supported line). The database
 module, better-sqlite3 13.2.0, uses Node-API and ships its ready-made

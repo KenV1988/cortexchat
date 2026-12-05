@@ -99,6 +99,34 @@ published as a release.
   warnings-as-errors made fatal (`nsis.warningsAsErrors: false`; the English
   text is used on that page, the warning still printed). Regression tests in
   `apps/desktop/test/buildconfig.test.js`.
+- Desktop 0.6.1, from the first installation and real-model check on the
+  owner's Windows 11 PC (`docs/PHASE6-VERIFICATION.md`):
+  - Thinking is decided by the application for every request
+    (`decideThinking`), never left to the model's default: off for ordinary
+    requests, on for substantial reasoning, always in Deep Think; bounded by
+    a share of the reply budget and a time limit (45 s, Deep Think 240 s).
+    Reasoning that reaches its limit without an answer is stopped and the
+    model answers once more without it, with a note; a reasoning-only reply
+    is never saved empty; a stop or stall is not retried.
+  - Memory extraction drops a proposal that changes a code or number from
+    the user's words or is written in another language than the message;
+    assistant replies the user did not agree to are left out of the
+    extraction excerpt (with them, the local model missed the user's own
+    statements).
+  - Installation check: the diagnostics step failed on every run (a
+    PowerShell variable named like a switch parameter) and the check ended
+    without its summary in Windows PowerShell 5.1; diagnostics notes could
+    contain the user's profile path. `verify-runtime.mjs` finds the memory
+    package in the installed layout.
+  - `build-desktop.mjs --fast-compression` for personal beta builds.
+  - Tests that built paths with `new URL().pathname` failed on Windows;
+    `packages/db/src/migrate.ts` likewise.
+  - The web and database test suites now pass on Windows: tests close
+    their databases before deleting temporary folders, folder-watching
+    tests no longer use a folder under `AppData` (refused by design), the
+    provider tests no longer reach a real Ollama, a path expectation was
+    corrected, and the web test timeout is 20 s. A new backup test with a
+    folder junction checks on Windows that links are not followed.
 
 ### Not verified
 - Nothing in this section has run on Windows; GitHub Actions is blocked by

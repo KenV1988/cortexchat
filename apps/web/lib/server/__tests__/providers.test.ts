@@ -5,6 +5,8 @@ import { beforeAll, describe, expect, it } from 'vitest';
 // Point the singleton at the real shipped registry regardless of vitest's cwd.
 beforeAll(() => {
   process.env.MODEL_REGISTRY_PATH = path.resolve(__dirname, '../../../../../config/models.yaml');
+  // A closed port: these tests must not reach an Ollama that happens to run on this computer.
+  process.env.OLLAMA_BASE_URL = 'http://127.0.0.1:9';
 });
 
 describe('lib/server/providers wiring', () => {

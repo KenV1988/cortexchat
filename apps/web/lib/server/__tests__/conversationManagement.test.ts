@@ -6,7 +6,7 @@ import { conversationSummaries, conversations, listAllConversationMessages, list
 import { recallMessages } from '@cortexchat/memory';
 import { eq, sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
-import { resetProcessState } from '../processState';
+import { closeProcessDatabase, resetProcessState } from '../processState';
 
 /**
  * Conversation management against the real route handlers and a real
@@ -59,6 +59,7 @@ describe('conversation management', () => {
   });
   afterAll(() => {
     vi.unstubAllGlobals();
+    closeProcessDatabase();
     resetProcessState();
     process.env = saved;
     if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });

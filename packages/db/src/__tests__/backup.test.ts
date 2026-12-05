@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -24,8 +25,23 @@ import {
 import { createDb } from '../client.js';
 import { SettingsStore } from '../stores.js';
 
-const MIGRATIONS = new URL('../../drizzle', import.meta.url).pathname;
+const MIGRATIONS = fileURLToPath(new URL('../../drizzle', import.meta.url));
 const cleanup: string[] = [];
+
+// Creating a symbolic link to a file needs Developer Mode or administrator rights on Windows;
+// a folder junction does not, so the junction test below runs everywhere.
+const canLinkFiles = (() => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'cortexchat-linkprobe-'));
+  try {
+    writeFileSync(path.join(dir, 'a'), 'a');
+    symlinkSync(path.join(dir, 'a'), path.join(dir, 'b'));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+})();
 
 afterEach(() => {
   for (const dir of cleanup.splice(0)) rmSync(dir, { recursive: true, force: true });
@@ -120,11 +136,22 @@ describe('backup', () => {
     f.sqlite.close();
   });
 
-  it('does not follow or copy links in the stored-file folders', async () => {
+  it.skipIf(!canLinkFiles)('does not follow or copy links in the stored-file folders', async () => {
     const f = fixture();
     symlinkSync(path.join(f.dataDir, '.env'), path.join(f.dataDir, 'artifacts', 'a1', 'link'));
     const manifest = await make(f);
     expect(manifest.files.some((x) => x.path.endsWith('link'))).toBe(false);
+    f.sqlite.close();
+  });
+
+  it('does not follow a folder link (a junction on Windows) in the stored-file folders', async () => {
+    const f = fixture();
+    const outside = path.join(f.dataDir, 'outside');
+    mkdirSync(outside);
+    writeFileSync(path.join(outside, 'secret.txt'), 'outside the stored files');
+    symlinkSync(outside, path.join(f.dataDir, 'artifacts', 'a1', 'joined'), 'junction');
+    const manifest = await make(f);
+    expect(manifest.files.some((x) => x.path.includes('joined') || x.path.includes('secret.txt'))).toBe(false);
     f.sqlite.close();
   });
 
