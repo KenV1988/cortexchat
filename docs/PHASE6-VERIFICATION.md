@@ -636,3 +636,65 @@ Not run on this PC, by environment (Developer Mode and administrator rights
 were not changed): tests that need file symbolic links (agent ×2, backup
 ×1); container isolation (agent ×2, no Docker); the opt-in search-latency
 benchmark (web ×1).
+
+## Desktop 0.6.2 installed on the owner's PC, 2026-12-05
+
+### Installer (`node scripts/build-desktop.mjs --fast-compression`, commit `747e2c4`)
+
+| | 0.6.1 | 0.6.2 |
+| --- | --- | --- |
+| Size | 416,517,038 bytes (397.2 MB) | **385,064,894 bytes (367.2 MB)** |
+| Files in the package | 31,017 | **18,871** (−12,146, −39 %) |
+| Whole build | 10 min 47 s | **9 min 7 s** (547 s) |
+| Installation over the previous version | 645.5 s | **345.1 s** (−47 %) |
+| SHA-256 | `092711c5…` | `7f12c50e858b25977749719f91b7f00d31064d146c73b440adf655abaeff820c` (matches `SHA256SUMS.txt`) |
+
+`7z t` OK; `CortexChat.exe` x86-64; better-sqlite3 `win32-x64` prebuild, no
+`build/Release`, loads in Electron 45.6.1 (build check); sharp and canvas
+`win32-x64`; OCR data est and eng; the nine `@cortexchat` packages; no
+source maps or type declarations; the exact-recall, extraction, agent path
+and parse-cleanup changes present in the bundle. Unsigned. 18,873 files
+installed (with the uninstaller).
+
+### Upgrade (with the owner's approval)
+
+The app was not running. Before installing, both databases were copied
+with SQLite's backup API (integrity "ok", row counts equal): the real
+profile to `%USERPROFILE%\CortexChat-backups\before-0.6.2-20261205-190622`.
+Silent install, exit 0, version 0.6.2 in the program and the uninstall
+entry. Real profile and the 0.6.0-filled test profile: memories, projects,
+conversations, messages, settings and migrations identical before and
+after.
+
+First start of the test profile after the upgrade: health answered at
+37.8 s with Ollama already reachable (0.6.1: "unreachable" first), the chat
+model usable at 43.2 s, EmbeddingGemma selected at 53.2 s (0.6.1: about
+60 s). Normal close: 0.5 s, backend exit code 0, nothing left running.
+
+### Exact-value acceptance through the installed app (test profile, real model)
+
+18 of 19. Answered by the application, word for word with source, in
+15–76 ms: URL, commit hash, command, Windows path (EN); project code,
+database port, release decision (ET); a superseded version (only the
+current one shown); another project's code named in an Estonian question;
+a conflict (both values shown, none chosen). Sent to the model as before:
+a missing value (the model said it is not in the saved memory), a deleted
+memory (not repeated), Estonian questions in an isolated conversation about
+two other projects (neither code given), general knowledge, an Estonian
+greeting, an explanation request. The failure was automatic Estonian
+extraction — see below.
+
+### Installed check (`check-cortexchat.ps1`, temporary profile), 0.6.2
+
+78 PASS, 4 FAIL, 7 SKIPPED, 1 UNAVAILABLE (574 s). PASS includes DPAPI,
+documents with OCR and citations, an agent task, the memory evaluation's
+isolation, update, deletion and restart, diagnostics, clean shutdown and
+restart. FAIL: thinking when the model is called directly (by design);
+the model did not repeat a supplied project decision after restart (model);
+**English and Estonian extraction**: nothing stored. A second run with the
+profile kept showed the extraction jobs ran without error; replaying those
+exact conversations, the model proposed nothing in 3 of 3 runs whenever the
+assistant's unanswered closing question was in the excerpt, and the
+statement in 3 of 3 without it. Fixed in the source with a regression test,
+together with a duplicate created from an Estonian memory command (found in
+the acceptance run) — **not in the 0.6.2 installer**.

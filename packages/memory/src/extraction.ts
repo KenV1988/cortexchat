@@ -7,6 +7,7 @@ import {
   detectLanguage,
   estimateTokens,
   foldText,
+  interpretMemoryCommand,
   significantStems,
   stemMatches,
   tokenizeWords,
@@ -254,7 +255,9 @@ export function excerptForExtraction<T extends { label: string; role: string; co
     const next = chunk[i + 1];
     if (next?.role === 'user' && AFFIRM_RE.test(next.content.trim()) && tokenizeWords(next.content).length <= 12) return [m];
     const text = m.content.trim();
-    if (!/\?\s*$/.test(text)) return [];
+    // A closing question helps only when the user's answer follows it; unanswered, it made qwen3.5:4b miss the
+    // user's own statement entirely (measured on the installed 0.6.2).
+    if (!/\?\s*$/.test(text) || next?.role !== 'user') return [];
     const question = (text.split(/(?<=[.!?…])\s+/u).pop() ?? text).slice(-300);
     return [{ ...m, content: question }];
   });
@@ -449,24 +452,28 @@ export function groundCandidate(
   if (!cited) return { dropped: 'unknown_message' };
   const quote = normalizeQuote(item.quote);
   if (quote.length < 2 || !normalizeQuote(cited.row.content).includes(quote)) return { dropped: 'quote_not_found' };
-  if (changesAnIdentifier(item.content, cited.row.content)) return { dropped: 'identifier_changed' };
   // "In the language the user used": a translated memory is not found by a keyword search in the user's
   // own language, and the 4B model's translations changed the meaning ("Muide" read as a place name).
+  const changed = changesAnIdentifier(item.content, cited.row.content);
   const userLanguage = detectLanguage(cited.row.content).language;
   const memoryLanguage = detectLanguage(item.content).language;
+  const translated = userLanguage !== 'unknown' && memoryLanguage !== 'unknown' && userLanguage !== memoryLanguage;
   let content = item.content;
-  if (userLanguage !== 'unknown' && memoryLanguage !== 'unknown' && userLanguage !== memoryLanguage) {
-    // The 4B model rewrote every ordinary Estonian statement in English (measured, 0.6.1). The translation
-    // is never stored; the user's own quoted words are, character for character — but only a statement by
-    // the user, in the message's language, that no other proposal already keeps in that language.
+  if (changed || translated) {
+    // The 4B model rewrote every ordinary Estonian statement in English (measured, 0.6.1), sometimes splitting a
+    // code on the way ("Emajõe82819" → "Emajõe 82819"). The rewrite is never stored; the user's own quoted words
+    // are, character for character — but only a statement by the user, in the message's language, that no other
+    // proposal already keeps in that language, and never a memory command (the command already saved it).
     const quoted = item.quote.trim();
     const ownWords =
       cited.row.role === 'user' &&
+      !interpretMemoryCommand(cited.row.content) &&
       !context.keptInOwnLanguage?.has(quoteKey(item)) &&
       !/\?\s*$/.test(quoted) &&
       tokenizeWords(quoted).length >= 3 &&
-      detectLanguage(quoted).language === userLanguage;
-    if (!ownWords) return { dropped: 'other_language' };
+      detectLanguage(quoted).language === userLanguage &&
+      !changesAnIdentifier(quoted, cited.row.content);
+    if (!ownWords) return { dropped: changed ? 'identifier_changed' : 'other_language' };
     content = quoted;
   }
 

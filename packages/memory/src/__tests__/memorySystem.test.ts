@@ -693,6 +693,23 @@ describe('automatic extraction (scripted model; says nothing about a real model\
     expect(store.list().items.map((r) => r.content).sort()).toEqual(['Projekti otsus: uued versioonid avaldatakse päeval reede79527', 'The order limit is 250 items']);
   });
 
+  // Found on the installed 0.6.2 (check-cortexchat): the reply ended with a question nobody had answered yet
+  // ("Is there anything specific you enjoy about your morning rooibos?", "Oota, kas ma võin aidata?"); with it in
+  // the excerpt qwen3.5:4b proposed nothing for either sentence (3 of 3 runs each), without it the statement was kept.
+  it('leaves out a closing question that the user has not answered yet', async () => {
+    addConversation('c1');
+    addMessage('c1', 'user', 'By the way, I drink rooibos tea every morning.');
+    addMessage('c1', 'assistant', 'That sounds like a great habit! Is there anything specific you enjoy about your morning rooibos?');
+    let prompt = '';
+    const extract: ExtractFn = async (req) => {
+      prompt = req.prompt;
+      return JSON.stringify({ memories: [] });
+    };
+    await extractConversationMemories(deps(extract), 'c1');
+    expect(prompt).toContain('[m1] user: By the way, I drink rooibos tea every morning.');
+    expect(prompt).not.toContain('[m2]');
+  });
+
   // Found with qwen3.5:4b on Windows: with the assistant's ordinary reply in the excerpt, "By the way, I drink
   // rooibos tea every morning" produced no memory at all; nothing the assistant says can be stored unless the
   // user agrees to it next, so such replies are left out (a closing question is kept, an agreed proposal in full).
@@ -764,6 +781,26 @@ describe('automatic extraction (scripted model; says nothing about a real model\
     expect(store.list().items.map((r) => [r.content, r.provenance])).toEqual([['ma joon igal õhtul kakao71687 jooki', 'user_stated']]);
     // A question is not a statement to keep, and a hypothetical stays dropped.
     expect(run.dropped).toMatchObject({ other_language: 1, hypothetical: 1 });
+  });
+
+  // Found on the installed 0.6.2 (test profile): "Jäta meelde, et projekti Kask kood on KASK-2026-ee." was
+  // saved by the command and then stored a second time, command words included, from the English rewrite;
+  // and "…Emajõe82819 ääres jooksmas" was lost because the rewrite split the code ("Emajõe 82819").
+  it('does not store a memory command again from its own words, and keeps a code the rewrite changed', async () => {
+    addConversation('c1');
+    addMessage('c1', 'user', 'Jäta meelde, et projekti Kask kood on KASK-2026-ee.');
+    addMessage('c1', 'user', 'Muide, ma käin igal laupäeval Emajõe82819 ääres jooksmas.');
+    const extract = scripted([
+      {
+        memories: [
+          { content: 'The code for project Kask is KASK-2026-ee.', kind: 'fact', source: 'user_stated', message: 'm1', quote: 'Jäta meelde, et projekti Kask kood on KASK-2026-ee.' },
+          { content: 'The user runs every Saturday near Emajõe 82819.', kind: 'fact', source: 'user_stated', message: 'm2', quote: 'ma käin igal laupäeval Emajõe82819 ääres jooksmas' },
+        ],
+      },
+    ]);
+    const run = await extractConversationMemories(deps(extract), 'c1');
+    expect(store.list().items.map((r) => r.content)).toEqual(['ma käin igal laupäeval Emajõe82819 ääres jooksmas']);
+    expect(run.dropped).toMatchObject({ other_language: 1 });
   });
 
   it('never stores a secret or an injected instruction the model proposes', async () => {

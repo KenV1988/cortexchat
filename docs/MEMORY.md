@@ -95,10 +95,16 @@ statement is unconfirmed and is not treated as a standing instruction.
      (0.6.2): the model wrote every ordinary Estonian statement in English
      ("The user will drink kakao71687 tonight." for "Muide, ma joon igal
      õhtul kakao71687 jooki."), so 0 of 4 Estonian statements were kept
-     before this and 4 of 5 after; the fifth produced no proposal at all;
+     before this and 4 of 5 after; the fifth produced no proposal at all.
+     The same applies when the rewrite changed a code ("Emajõe82819" →
+     "Emajõe 82819"): the user's words keep it. A memory command ("Jäta
+     meelde, et …") is never stored a second time this way — the command
+     already saved it;
    - the model is shown the user's messages; an assistant reply only in
      full when the user's next message agrees to it, as its closing
-     question when it ends with one, and otherwise not at all (nothing else
+     question when it ends with one *and the user's answer follows* (an
+     unanswered closing question made qwen3.5:4b miss the user's statement
+     in 3 of 3 runs), and otherwise not at all (nothing else
      an assistant says can become a memory, and with qwen3.5:4b a longer
      reply in the excerpt made the model miss the user's own statement);
    - hypothetical, example, quoted and joking statements are dropped, and

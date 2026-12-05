@@ -427,6 +427,8 @@ Projects) and authorization of each remote user and device against
 projects. Ollama and the CortexChat backend are never exposed to the
 internet directly.
 
+Architecture and order of work: [`docs/PHASE8-PLAN.md`](docs/PHASE8-PLAN.md) (plan only).
+
 Prepared by the owner, not used by the application: the subdomain
 `cortexchat.ainiki.ee` (Zone.ee; document root `cortexchat`, HTTP/2, a
 Let's Encrypt certificate requested, application proxy port not set).

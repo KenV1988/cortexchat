@@ -16,7 +16,7 @@ and `docs/EXECUTION-ISOLATION.md` describe the desktop app,
 `docs/DESIGN-SYSTEM.md`, `docs/LOCALIZATION.md` and `docs/ACCESSIBILITY.md`
 the interface, `docs/PHASE6-VERIFICATION.md` what was run for Phases 6
 and 7, `docs/RELEASE-CHECKLIST.md` the release gates and what is
-verified, `CHANGELOG.md` what changed, and `docs/SECURITY.md` is the
+verified, `docs/PHASE8-PLAN.md` the plan for remote access and mobile (not started), `CHANGELOG.md` what changed, and `docs/SECURITY.md` is the
 threat model.
 
 ## Permanent product requirements

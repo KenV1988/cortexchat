@@ -158,6 +158,14 @@ published as a release.
   - Documents on Windows: the temporary folder of a parse that was stopped
     (time limit, cancel) was left behind, because Windows holds a just-ended
     process's working directory for a moment; removal now retries.
+  - Found on the installed 0.6.2 and fixed in the source after that build
+    (not in the 0.6.2 installer): an Estonian memory command was stored a
+    second time by extraction, command words included; a code split by the
+    model's rewrite lost the statement; and a reply ending in an unanswered
+    question ("Is there anything…?") made the model miss the user's
+    statement entirely — in the installed check neither the English nor the
+    Estonian test sentence was learned. Measured after the fix on the same
+    conversations: 3 of 3 each.
 
 ### Not verified
 - Nothing in this section has run on Windows; GitHub Actions is blocked by
