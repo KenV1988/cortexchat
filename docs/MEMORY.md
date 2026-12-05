@@ -442,6 +442,49 @@ because the sixteen new personal memories share words such as "laste" and
 sentences written for this benchmark; they show the rules work on those
 sentences, not on Estonian in general.
 
+### Phase 6 changes (measured 2026-12-05, Linux build container)
+
+Memory search now uses the same question-time word forms as document
+search (`analyzeQueryTerms`, `packages/core`): the verb stem of a verbal
+noun, *-us* noun, *-ja* agent noun or verb form, comparatives, the stem
+under a stacked plural ending, the other consonant grade (counted at 70%
+in the relevance gate), a separable particle written together with its
+verb ("ülesütlemise" → "üles" … "öelda"), and the listed irregular forms
+of a verbal noun's *-ma* verb. They widen the keyword search and the
+relevance gate of `recall` only; the stored stems, the "forget" and
+"never learn again" signatures, memory commands and duplicate detection
+are unchanged. Three Estonian forms that are also English words ("last"
+of *laps*, "load" of *luba*, "toad" of *tuba*) are searched only from a
+question that reads as Estonian, and count only in a memory that does not
+read as English. No threshold was changed. All three sizes passed:
+
+| Measure | 1,000 | 10,000 | 100,000 |
+| --- | --- | --- | --- |
+| Recall (before → after) | 0.990 → **0.995** | 0.997 → **0.998** | 0.998 → **0.999** |
+| Precision | 0.724 → **0.734** | 0.790 → 0.790 | 0.799 → 0.799 |
+| Mean reciprocal rank | 0.944 → 0.946 | 0.951 → 0.952 | 0.952 → 0.952 |
+| Forbidden memory supplied / unrelated injection | 0 / 0% | 0 / 0% | 0 / 0% |
+| Irregular Estonian forms, 8 (recall / precision) | 0.75 / 0.67 → **0.875 / 0.70** | same | same |
+| Estonian free text, 1,000 (precision) | 0.70 → 0.80 | 1 → 1 | 1 → 1 |
+| Estonian identifiers, 100,000 (precision) | — | — | 0.556 → 0.552 |
+| Retrieval time, median / 95th percentile (before → after) | 4.9 / 7.3 → 5.7 / 8.3 ms | 15.8 / 20.8 → 15.7 / 19.8 ms | 145 / 174 → 143 / 172 ms |
+
+The "before" column is a run of the previous commit on the same machine
+the same day. Times on a shared build container vary by a few
+milliseconds between runs.
+
+What improved: "Mis on minu laste nimed?" now finds "Mul on kaks last,
+Mari ja Jaan". What did not: "Mis ametit mu venna peab?" is still missed
+— "amet" (occupation) and "arhitektina" (as an architect) are different
+words, and no word-form rule connects them; meaning search with an
+embedding model is what could. The regression tests
+(`memoryQuality.test.ts`, "Estonian word forms in retrieval") cover
+"kauba tagastamise" / "kaupade tagastus" → "Kaupa saab tagastada",
+"parooli vahetada" → "Parooli vahetamine", the particle compound, the
+"last" case in both languages, an English question that must not be put
+through the Estonian rules, and a suppressed memory that stays
+suppressed.
+
 Notes on the figures:
 
 - Precision and MRR are computed over the memories that were looked up for
@@ -498,12 +541,18 @@ installed model.
   changes its stem and is not in the table, and compound words, are
   matched less well than regular ones, and forms that are also ordinary
   words ("last" for *laps*, "joon", "soon") are deliberately not listed.
-  Phase 6 added question-time rules for consonant gradation, stacked
-  plural endings and compounds to **document** search
-  ([`DOCUMENTS.md`](DOCUMENTS.md#retrieval)); memory search does not use
-  them yet, and the stored stems (including "forget" signatures) were not
-  changed. Irregular-form recall in the memory benchmark is unchanged at
-  0.75.
+  Phase 6 added question-time rules (consonant gradation, stacked
+  plural endings, verbal nouns in every case, *-us* and *-ja* nouns, verb
+  forms, comparatives, separable particles;
+  [`DOCUMENTS.md`](DOCUMENTS.md#retrieval)) to document search and to
+  memory recall; the stored stems (including "forget" signatures) were not
+  changed. Irregular-form recall in the memory benchmark rose from 0.75 to
+  0.875; the remaining miss needs a synonym, not a word form. The rules
+  look only at letters: a stem change not covered by them or the table
+  (vowel change, *b* / *v*, a lost consonant) is still missed, an English
+  question gets no Estonian rule for words without Estonian letters, and
+  compound splitting (which uses the document index's word list) is not
+  applied to memories.
   A question whose only link to a memory is meaning, not a shared word,
   needs the embedding model.
 - Deleting a memory does not delete the conversation it was said in.
