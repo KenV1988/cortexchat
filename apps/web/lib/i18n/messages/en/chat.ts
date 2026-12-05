@@ -29,6 +29,7 @@ export const chat = {
   stoppedNote: 'Stopped. What had been written is saved.',
   reviewRevised: 'The draft was checked once and revised.',
   reasoningCutNote: 'The model reasoned until its budget ran out, so this answer was given without reasoning.',
+  exactAnswerNote: 'Answered by the application from your saved memory, word for word; no model was used.',
   reviewUnchanged: 'The draft was checked once and kept.',
   performance: '{rate} tokens/s · {time}',
   emptyTitle: 'What would you like to work on?',

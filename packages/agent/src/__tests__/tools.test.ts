@@ -10,7 +10,7 @@ import { ToolRegistry, renderResultForModel } from '../registry.js';
 import { convertUnits, evaluateExpression, statistics } from '../tools/math.js';
 import { commandCategory, needsNetwork, referencesOutside } from '../tools/terminal.js';
 import type { AnyTool } from '../types.js';
-import { ctxOf, git, tempDir, tempRepo, workspaceOf } from './helpers.js';
+import { canLinkFiles, ctxOf, DIR_LINK, git, tempDir, tempRepo, workspaceOf } from './helpers.js';
 
 const registry = createBuiltinRegistry();
 const cleanups: Array<() => void> = [];
@@ -116,8 +116,10 @@ describe('filesystem tools', () => {
     const outside = tempDir({ 'secret.txt': 'top secret' });
     cleanups.push(outside.cleanup);
     const w = ws({ 'a.txt': 'x', '.env': 'SECRET=1' });
-    symlinkSync(path.join(outside.root, 'secret.txt'), path.join(w.rootPath, 'link.txt'));
-    for (const p of ['../secret.txt', path.join(outside.root, 'secret.txt'), '/etc/passwd', '.env', 'link.txt']) {
+    // A directory link leaving the workspace (a junction on Windows, which needs no rights); a file link where it can be made.
+    symlinkSync(outside.root, path.join(w.rootPath, 'linkdir'), DIR_LINK);
+    if (canLinkFiles) symlinkSync(path.join(outside.root, 'secret.txt'), path.join(w.rootPath, 'link.txt'));
+    for (const p of ['../secret.txt', path.join(outside.root, 'secret.txt'), '/etc/passwd', '.env', 'linkdir/secret.txt', ...(canLinkFiles ? ['link.txt'] : [])]) {
       const r = await run('fs_read', { path: p }, w);
       expect(r.ok, p).toBe(false);
     }
@@ -279,6 +281,13 @@ describe('command classification', () => {
     expect(referencesOutside(['C:\\Windows\\x'], 'C:\\Users\\u\\p', true)).toBe(true);
     expect(referencesOutside(['\\\\server\\share'], 'C:\\Users\\u\\p', true)).toBe(true);
     expect(referencesOutside(['src\\a.js'], 'C:\\Users\\u\\p', true)).toBe(false);
+    // Regression (owner's Windows PC): a path from the drive's root, or relative to another drive, leaves the workspace.
+    expect(referencesOutside(['--prefix', '/etc', 'test'], 'C:\\Users\\u\\p', true)).toBe(true);
+    expect(referencesOutside(['\\Windows\\System32'], 'C:\\Users\\u\\p', true)).toBe(true);
+    expect(referencesOutside(['D:secrets.txt'], 'C:\\Users\\u\\p', true)).toBe(true);
+    expect(referencesOutside(['C:\\Users\\u\\p\\src\\a.js'], 'C:\\Users\\u\\p', true)).toBe(false);
+    // Short Windows switches are not paths.
+    expect(referencesOutside(['/s', '/q', 'build'], 'C:\\Users\\u\\p', true)).toBe(false);
   });
 
   it('runs a program in the workspace and returns what it printed', async () => {

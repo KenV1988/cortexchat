@@ -494,6 +494,67 @@ export function extractIdentifiers(text: string): string[] {
   return [...found];
 }
 
+export type ExactValueType = 'url' | 'domain' | 'email' | 'path' | 'version' | 'hash' | 'code' | 'identifier' | 'number' | 'date' | 'time';
+
+export interface ExactValue {
+  type: ExactValueType;
+  /** Exactly as written in the text: case and punctuation inside the value are kept. */
+  value: string;
+}
+
+const HASH_RE = /\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,64}\b/g;
+const ISO_DATE_RE = /\b\d{4}-\d{2}-\d{2}\b/g;
+const DOTTED_DATE_RE = /\b\d{1,2}\.\s?\d{1,2}\.\s?\d{4}\b/g;
+const CLOCK_RE = /\b(?:[01]?\d|2[0-3])[:.][0-5]\d\b|(?<![\p{L}])kell\s+\d{1,2}(?:[:.][0-5]\d)?(?![\d\p{L}])/giu;
+const NUMBER_RE = /(?<![\w.-])\d[\d ]{2,}\d(?![\w-]|\.\d)|(?<![\w.-])\d{3,}(?![\w-]|\.\d)/g;
+
+/**
+ * Exact values written in a text, with their kind: the things a person asks
+ * to have repeated character for character (addresses, hashes, paths,
+ * versions, commands, ticket keys, reference numbers, dates). Pure and
+ * deterministic; a value found as one kind is not reported again as a
+ * shorter kind inside it.
+ */
+export function extractExactValues(text: string): ExactValue[] {
+  const out: ExactValue[] = [];
+  const taken: Array<[number, number]> = [];
+  const overlaps = (start: number, end: number) => taken.some(([s, e]) => start < e && end > s);
+  const add = (type: ExactValueType, value: string | undefined, index: number | undefined) => {
+    if (!value || index === undefined) return;
+    const trimmed = value.replace(/[.,;:!?)\]]+$/, '');
+    if (trimmed.length < 2 || trimmed.length > 300) return;
+    const end = index + trimmed.length;
+    if (overlaps(index, end)) return;
+    taken.push([index, end]);
+    out.push({ type, value: trimmed });
+  };
+  const scan = (type: ExactValueType, re: RegExp, group = 0) => {
+    for (const m of text.matchAll(re)) {
+      const value = m[group];
+      if (value === undefined) continue;
+      add(type, value, (m.index ?? 0) + m[0].indexOf(value));
+    }
+  };
+  scan('code', CODE_RE, 1);
+  scan('url', URL_RE);
+  scan('email', EMAIL_RE);
+  // A path that cannot be a web address (a drive, a backslash, or a leading ./ ../ /) before domains: "C:\app\run.bat" is not the domain "run.bat".
+  for (const m of text.matchAll(PATH_RE)) {
+    const value = m[1];
+    if (value && (/^[A-Za-z]:\\/.test(value) || value.includes('\\') || /^\.{0,2}\//.test(value))) add('path', value, (m.index ?? 0) + m[0].indexOf(value));
+  }
+  for (const m of text.matchAll(DOMAIN_RE)) if (m[0].length >= 5 && !/^(e\.g|i\.e|etc\.)/i.test(m[0])) add('domain', m[0], m.index);
+  scan('path', PATH_RE, 1);
+  scan('date', ISO_DATE_RE);
+  scan('date', DOTTED_DATE_RE);
+  scan('time', CLOCK_RE);
+  scan('version', VERSION_RE);
+  scan('hash', HASH_RE);
+  for (const m of text.matchAll(MIXED_RE)) if (m[0].length >= 4) add('identifier', m[0], m.index);
+  scan('number', NUMBER_RE);
+  return out;
+}
+
 /** The word parts of an identifier as the full-text index sees them ("staging.example.ee" → staging example ee). */
 export function identifierTokens(identifier: string): string[] {
   return tokenizeWords(identifier);

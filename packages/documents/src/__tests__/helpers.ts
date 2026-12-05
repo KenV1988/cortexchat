@@ -39,6 +39,10 @@ export interface TestEnv {
 
 export function createEnv(options: { ocr?: OcrEngine; limits?: DocumentLimits } = {}): TestEnv {
   const dir = mkdtempSync(path.join(tmpdir(), 'cortexchat-documents-test-'));
+  // On Windows the temporary folder is inside AppData, which the folder policy refuses on purpose (credentials,
+  // browser data). The test's home folder is its own "home" folder instead; restored when the test closes.
+  const savedHome = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
+  process.env.USERPROFILE = process.env.HOME = path.join(dir, 'home');
   const ctx = createDb(path.join(dir, 'data', 'test.sqlite'));
   migrate(ctx.db, { migrationsFolder: MIGRATIONS });
   const dataDir = path.join(dir, 'data');
@@ -59,7 +63,8 @@ export function createEnv(options: { ocr?: OcrEngine; limits?: DocumentLimits } 
     },
     close() {
       ctx.sqlite.close();
-      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true });
+      for (const [k, v] of Object.entries(savedHome)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      if (existsSync(dir)) rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     },
   };
 }

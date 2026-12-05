@@ -32,6 +32,7 @@ export const chat: Shape<typeof en> = {
   stoppedNote: 'Peatatud. Juba kirjutatu on salvestatud.',
   reviewRevised: 'Mustand kontrolliti korra üle ja seda parandati.',
   reasoningCutNote: 'Mudel arutles, kuni selleks ette nähtud maht sai otsa, seega anti see vastus ilma arutluskäiguta.',
+  exactAnswerNote: 'Vastus on rakenduse poolt sõna-sõnalt salvestatud mälust; mudelit ei kasutatud.',
   reviewUnchanged: 'Mustand kontrolliti korra üle ja jäeti samaks.',
   performance: '{rate} tokenit/s · {time}',
   emptyTitle: 'Millega soovid tegeleda?',

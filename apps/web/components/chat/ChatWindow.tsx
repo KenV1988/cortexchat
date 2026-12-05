@@ -63,6 +63,7 @@ function serverStatus(message: string, t: Translate): string {
 /** Known server notes, shown in the interface language; others as sent. */
 function serverNote(note: string | undefined, t: Translate): string | undefined {
   if (note && /^The model reasoned until its budget ran out/i.test(note)) return t('chat.reasoningCutNote');
+  if (note && /^Answered by the application from your saved memory/i.test(note)) return t('chat.exactAnswerNote');
   return note;
 }
 

@@ -104,7 +104,8 @@ export function checkPathLexically(root: string, requested: string, options: { w
       return { ok: false, reason: 'reserved_name' };
     }
     const rootDrive = path.parse(root).root.toLowerCase();
-    if (path.isAbsolute(raw) && path.parse(raw).root.toLowerCase() !== rootDrive) return { ok: false, reason: 'other_drive' };
+    // Compared with backslashes: git prints "C:/Users/…", whose root "C:/" is the same drive as "C:\" (found on Windows).
+    if (path.isAbsolute(raw) && path.parse(slashed).root.toLowerCase() !== rootDrive.replace(/\//g, '\\')) return { ok: false, reason: 'other_drive' };
   } else if (/^\/\//.test(raw)) {
     return { ok: false, reason: 'unc_path' };
   }

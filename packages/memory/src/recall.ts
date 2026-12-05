@@ -201,10 +201,75 @@ export class MemoryRetriever {
     return result;
   }
 
+  /**
+   * Whether a memory may be used for this request: never one awaiting
+   * approval, one from an excluded conversation, a sensitive one for a hosted
+   * model, or one outside the conversation's project scope (another project
+   * unless named; under isolation, only this project and what was allowed).
+   */
+  private scopeRule(
+    request: Pick<RecallRequest, 'isolated' | 'hosted' | 'excludeConversationIds'>,
+    conversationProject: Project | undefined,
+    mentionedIds: ReadonlySet<string>,
+    stats: { withheldSensitive: number; withheldOtherProject: number },
+  ): (record: MemoryRecord) => boolean {
+    const excluded = new Set(request.excludeConversationIds ?? []);
+    const inScope = (record: MemoryRecord): boolean => {
+      if (request.isolated && conversationProject) {
+        return record.projectId === conversationProject.id || (!record.projectId && record.allowInIsolated);
+      }
+      if (conversationProject) {
+        // Inside a project, another project's memories appear only when that project is named.
+        return !record.projectId || record.projectId === conversationProject.id || mentionedIds.has(record.projectId);
+      }
+      return true;
+    };
+    return (record: MemoryRecord): boolean => {
+      if (record.confirmation === 'pending') return false;
+      if (record.conversationId && excluded.has(record.conversationId)) return false;
+      if (request.hosted && record.sensitivity !== 'normal') {
+        stats.withheldSensitive++;
+        return false;
+      }
+      if (!inScope(record)) {
+        stats.withheldOtherProject++;
+        return false;
+      }
+      return true;
+    };
+  }
+
+  /**
+   * Current memories that may answer a request for one exact value, under
+   * exactly the same scope rules as recall: the conversation's project's
+   * memories and the most recent others. Language-independent, so an
+   * Estonian question can reach an English memory holding the value; the
+   * caller decides which, if any, answers (`decideExactAnswer` in core).
+   */
+  exactCandidates(request: Pick<RecallRequest, 'text' | 'projectId' | 'isolated' | 'hosted' | 'excludeConversationIds'>, limit = 400): RecalledMemory[] {
+    const stats = { withheldSensitive: 0, withheldOtherProject: 0 };
+    const conversationProject = request.projectId ? this.projects.get(request.projectId) : undefined;
+    const mentioned = request.isolated ? [] : this.projects.mentionedIn(request.text).map((m) => m.project);
+    const usable = this.scopeRule(request, conversationProject, new Set(mentioned.map((p) => p.id)), stats);
+    const projectNames = new Map(this.projects.list({ includeArchived: true }).map((p) => [p.id, p.name]));
+    const seen = new Set<string>();
+    const out: RecalledMemory[] = [];
+    const lists = [
+      ...(conversationProject ? [this.store.select({ projectId: conversationProject.id, limit })] : []),
+      ...mentioned.map((p) => this.store.select({ projectId: p.id, limit })),
+      this.store.select({ limit }),
+    ];
+    for (const record of lists.flat()) {
+      if (seen.has(record.id) || record.status !== 'current' || !usable(record)) continue;
+      seen.add(record.id);
+      out.push({ record, score: 0, reasons: [], historical: false, ...(record.projectId && projectNames.has(record.projectId) ? { projectName: projectNames.get(record.projectId)! } : {}) });
+    }
+    return out;
+  }
+
   private compute(request: RecallRequest): RecallResult {
     const { intent, text, now } = request;
     const limit = request.limit ?? RECALL_DEFAULTS.limit;
-    const excluded = new Set(request.excludeConversationIds ?? []);
     const stats: RecallResult['stats'] = { candidates: 0, rejectedAsUnrelated: 0, withheldSensitive: 0, withheldOtherProject: 0, usedEmbedding: false, correctedWords: [] };
     const notes: string[] = [];
     const projectNames = new Map(this.projects.list({ includeArchived: true }).map((p) => [p.id, p.name]));
@@ -229,30 +294,8 @@ export class MemoryRetriever {
       }
     }
     const mentionedIds = new Set(mentioned.map((p) => p.id));
+    const usable = this.scopeRule(request, conversationProject, mentionedIds, stats);
 
-    const inScope = (record: MemoryRecord): boolean => {
-      if (request.isolated && conversationProject) {
-        return record.projectId === conversationProject.id || (!record.projectId && record.allowInIsolated);
-      }
-      if (conversationProject) {
-        // Inside a project, another project's memories appear only when that project is named.
-        return !record.projectId || record.projectId === conversationProject.id || mentionedIds.has(record.projectId);
-      }
-      return true;
-    };
-    const usable = (record: MemoryRecord): boolean => {
-      if (record.confirmation === 'pending') return false;
-      if (record.conversationId && excluded.has(record.conversationId)) return false;
-      if (request.hosted && record.sensitivity !== 'normal') {
-        stats.withheldSensitive++;
-        return false;
-      }
-      if (!inScope(record)) {
-        stats.withheldOtherProject++;
-        return false;
-      }
-      return true;
-    };
     const wrap = (record: MemoryRecord, score: number, reasons: RecallReason[]): RecalledMemory => ({
       record,
       score,

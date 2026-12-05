@@ -72,7 +72,8 @@ export function getSummarizer(): ConversationSummarizer {
 // ---------------------------------------------------------------------------
 
 const RECHECK_AVAILABLE_MS = 5 * 60_000;
-const RECHECK_UNAVAILABLE_MS = 30_000;
+// Short, because right after start-up Ollama may not have answered the first probe yet.
+const RECHECK_UNAVAILABLE_MS = 10_000;
 
 
 /** Registers a callback fired whenever an embedding backend becomes available or changes (used to start indexing). */

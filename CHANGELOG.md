@@ -128,6 +128,37 @@ published as a release.
     corrected, and the web test timeout is 20 s. A new backup test with a
     folder junction checks on Windows that links are not followed.
 
+- Desktop 0.6.2, the last planned personal beta before Phase 8:
+  - Exact-value recall: a short question for one stored value (code,
+    reference, address, URL, commit, path, command, setting, version, date,
+    time or decision), in Estonian or English, is answered by the
+    application from the memory that holds it — quoted, with the value as
+    stored and its source — without a model call. Ambiguous values are
+    shown side by side, nothing is chosen; scope, isolation, deletion,
+    forgetting, history and the secret check apply as in recall. When no
+    memory holds the value the model is told not to guess one
+    (`packages/core/src/exactRecall.ts`, `docs/MEMORY.md`).
+  - Extraction kept no ordinary Estonian statement with qwen3.5:4b: the
+    model wrote each one in English and the language rule dropped it. The
+    user's own quoted words are now stored instead (measured 0/4 → 4/5).
+  - Start-up: a failed first check of Ollama is retried after 2 s instead
+    of being kept for 15 s, the embedding model is looked for again every
+    10 s instead of 30 s, and the health page says "still connecting" in
+    the first 90 s instead of "unreachable".
+  - Installer: source maps and TypeScript declarations are left out of the
+    web bundle (about 12,900 of 31,000 files; nothing loads them at run
+    time).
+  - Agent on Windows (first run of the agent test suite on Windows):
+    a command argument such as `/etc` or `\Windows` (absolute on the
+    current drive) or `D:x` was not seen as leaving the workspace, so the
+    command was not classed high impact and an earlier grant could cover it
+    (security, fixed); git tools refused every repository because git
+    prints `C:/…` and the drive check compared it with `C:\` (fixed).
+    Link tests use a directory junction on Windows, which needs no rights.
+  - Documents on Windows: the temporary folder of a parse that was stopped
+    (time limit, cancel) was left behind, because Windows holds a just-ended
+    process's working directory for a moment; removal now retries.
+
 ### Not verified
 - Nothing in this section has run on Windows; GitHub Actions is blocked by
   an account billing lock, the local launcher has run on Linux only, and a

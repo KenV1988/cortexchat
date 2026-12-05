@@ -488,3 +488,151 @@ is the `migrate.ts` path above.
   optimisation warnings, a pnpm bin it could not create.
 - Integrity is unchanged by the level: NSIS CRC, 7-Zip per-file CRC and
   `SHA256SUMS.txt` all apply as before.
+
+## Desktop 0.6.1 installed and checked; 0.6.2 corrections (owner's PC, 2026-12-05)
+
+### Installation of 0.6.1 (with the owner's approval)
+
+The running app was closed normally, the installer's SHA-256 checked, and
+0.6.1 installed silently over 0.6.0: exit 0 after **645.5 s**; version
+0.6.1 in the program and the uninstall entry. The real data folder was not
+modified by the installer. A separate test profile filled by 0.6.0 (one
+project, an English and an Estonian memory, a context setting, two saved
+conversations, 7 migrations) was identical after the upgrade; its
+temporary chat was removed at start, as designed.
+
+### Installation check on 0.6.1 (`check-cortexchat.bat`, installed copy)
+
+80 PASS, 2 FAIL, 7 SKIPPED, 1 UNAVAILABLE.
+
+- FAIL "thinking off by default": the check calls the model directly,
+  where the model's own default applies; through the app thinking is
+  decided by the application (by design, not a defect).
+- FAIL "extraction from an ordinary Estonian sentence — nothing stored
+  within 3 minutes": a defect, found and fixed for 0.6.2 (below).
+- UNAVAILABLE: cold start (the model was already loaded). SKIPPED: research
+  (no search service configured, ×2), offline program isolation (×2),
+  duplicate document and agent opt-ins.
+- PASS includes DPAPI secret storage, start 6.6 s, documents with OCR and
+  citations, DOCX and XLSX, an agent task, the memory evaluation (isolation,
+  update, delete, persistence over a restart), diagnostics, clean shutdown,
+  restart 6 s, English extraction (`user_stated`). Runtime: load 13.1 s,
+  31.9 tok/s short, 15.5 tok/s sustained, prompt 168 tok/s, warm first
+  token 146 ms, `num_ctx` honoured.
+
+### Estonian extraction (defect, fixed in 0.6.2)
+
+Replaying the app's extraction prompt against `qwen3.5:4b` (temperature
+0, the app's excerpt): the model wrote every Estonian statement as an
+English memory ("Ma olen taimetoitlane juba kümme aastat." → "The user has
+been a vegetarian for ten years."; "Ma joon igal õhtul kakaod." → "The
+user will have cocoa tonight."), and the 0.6.1 language rule dropped each
+one: **0 of 4 kept** (a fifth sentence produced no proposal). With the
+fix the user's quoted words are kept: **4 of 5**, character for character;
+English **2 of 2** before and after. Regression test in
+`packages/memory/src/__tests__/memorySystem.test.ts`.
+
+### Reply language (measured; no prompt change)
+
+10 Estonian and 4 English prompts against `qwen3.5:4b`, thinking off, the
+app's system prompt as it is and with an extra "answer in the user's
+language" line: the reply was in the user's language **14 of 14 in both
+variants**. The extra line showed no benefit and was not added. Wrong or
+invented Estonian words occurred in several replies ("Tere õhtust"
+translated as "Hea õhtu", invented words, a stray Cyrillic letter); these
+are limits of the 4B model, not of the prompt.
+
+### Exact-value recall on 0.6.1 (before the feature)
+
+Through the installed app: an English identifier question was answered
+exactly; an Estonian question about an English memory was not supplied
+and the model invented an answer; an Estonian project decision was
+answered correctly with an invented addition. 0.6.2 answers such questions
+from the memory itself (`docs/MEMORY.md` → Exact values); tests in
+`packages/core/src/__tests__/exactRecall.test.ts` and
+`apps/web/lib/server/__tests__/chatTurnMemory.test.ts`.
+
+### Start-up
+
+First start of 0.6.1 after installation: 51.8 s to ready, with the health
+page briefly reporting Ollama "unreachable" and the embedding model found
+only after about 60 s (30 s recheck). A later warm start was ready in
+12.5 s with everything found. The cause of the early unreachable answer was
+not reproduced on demand and is not claimed; 0.6.2 retries a failed check
+after 2 s instead of 15 s, looks for the embedding model every 10 s, and
+reports "still connecting" during the first 90 s
+(`apps/web/lib/server/__tests__/runtimeStartup.test.ts`).
+
+### Installer file count
+
+Of the 31,017 files, 29,852 are the web bundle's `node_modules` (largest:
+`next` 7,278, `lucide-react` 5,060, `drizzle-orm` 2,690, `highlight.js`
+and `lowlight` about 1,570 each). By kind: 7,120 source maps (119 MB) and
+5,820 TypeScript declarations, none loaded at run time. Copying the bundle
+folder on this PC with `robocopy`: **30,940 files, 1,147 MB, 38.6 s**;
+without maps and declarations **18,781 files, 1,005 MB, 26.2 s**. The
+copy is far shorter than the 645.5 s installation, so most of that time
+is spent elsewhere (the installer's own unpacking and the removal of the
+previous version were not timed separately). Defender real-time
+protection is on; its share was not measured and is not claimed. 0.6.2
+leaves maps and declarations out (`electron-builder.yml` filter); whole
+packages were not removed, since the server build may load them.
+
+### Agent test suite on Windows (first run)
+
+14 of 246 agent tests failed on this PC (they pass on Linux). Classified:
+
+| Failure | Class | Done |
+| --- | --- | --- |
+| A command argument `/etc` (absolute on the current drive) was not seen as leaving the workspace: `run_command npm --prefix /etc test` was `restricted_exec`, allowed by a grant, instead of `high_impact` (2 tests) | **Windows security defect** in `referencesOutside` | drive-root (`/x`, `\x`) and drive-relative (`D:x`) arguments count as outside; two-letter switches such as `/s` do not; regression test |
+| Git tools refused every repository: "starts above the approved workspace" (7 tests) | **Windows defect** in the lexical drive check: git prints `C:/…`, compared with `C:\` | drives compared with backslashes; regression test |
+| File symbolic links: EPERM (4 tests) | Missing environmental capability (Developer Mode / administrator rights, not changed) | directory links use a junction on Windows (no rights needed) and run; file-link tests skip only where a file link cannot be made |
+| "Stopped by the user": EPERM deleting the workspace (1 test) | Test fixture timing | the task is reported cancelled when the stop arrives, while Windows still finishes the stopped process; no process was left behind (checked). Cleanup retries; no assertion changed |
+
+After the corrections: 243 passed, 4 skipped (container isolation ×2, file links ×2).
+
+### Documents test suite on Windows (first run)
+
+14 of 137 failed. 13 were folder-sync tests whose folders lay under
+`%TEMP%`, inside `AppData`, which the folder policy refuses on purpose — the
+application was right; the shared test helper now uses the test's own home
+folder (as the web folder tests already did). One was an **application
+defect on Windows**: the temporary folder of a stopped parse was not removed
+(the just-ended process still held it as its working directory), so each
+time-out or cancel left an empty `cortexchat-parse-*` folder in `%TEMP%`;
+removal now retries. 227 such folders from earlier runs are in `%TEMP%` on
+this PC; they were not deleted. After the corrections: 137 passed.
+
+Agent and git tests: a git commit test took 5.8 s against vitest's 5 s
+default when every package ran in parallel (1.1 s alone); the agent suite's
+time limit is 20 s, as the web suite's. No assertion depends on time.
+
+### Focused Windows check of the agent's path and permission rules
+
+A script against the built agent package, real folders on this PC and real
+git (no model): **41 PASS, 0 FAIL**.
+
+- Command arguments that leave the workspace — `/etc`, `\Windows`,
+  `C:\Windows\System32`, `D:x`, `..\..`, `%USERPROFILE%`, another temporary
+  folder — are high impact and ask, even with a grant for the program; the
+  same command inside the workspace is allowed by the grant; a two-letter
+  switch (`/s`) is not taken as a path. Without a grant or an approved
+  command list a program start asks; after the task read outside content a
+  grant no longer applies; deleting a file and `git_push` ask every time.
+- File tools refuse `/Windows/win.ini`, `\Windows\win.ini`, `C:\…`, `C:/…`,
+  a relative escape, another folder's absolute path, a directory
+  **junction** pointing outside (read and write), `.env`, `D:x.txt`,
+  `\?\…`, `\localhost\C$\…`, an alternate data stream and `CON`; a file
+  inside is read, also by its absolute `C:/` path.
+- Workspace roots refused: the drive root, `C:\Windows`, `C:\Program
+  Files`, the home folder, `AppData`, `.ssh`, a network path; a junction
+  as root is judged by its target.
+- Git: a repository that starts above the workspace is refused; the
+  repository folder itself works.
+- Backup link protection: the `packages/db` junction test passes on
+  Windows (the backup does not follow a folder junction).
+
+Not run on this PC, by environment (Developer Mode and administrator rights
+were not changed): tests that need file symbolic links (agent ×2, backup
+×1); container isolation (agent ×2, no Docker); the opt-in search-latency
+benchmark (web ×1).

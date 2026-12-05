@@ -83,7 +83,11 @@ place that wires a specific choice of each together (`lib/server/*.ts`).
    `MemoryRetriever.recall()` selects what to supply: keyword, identifier,
    meaning (when a query embedding is available), graph, project and time
    signals fused by rank, so memories without a vector are still found.
-   A greeting skips the search. See [MEMORY.md](MEMORY.md).
+   A greeting skips the search. A short question for one stored value
+   that a single current memory clearly holds (`decideExactAnswer`,
+   `packages/core`) is answered by the application from that memory,
+   quoted with its source, and the turn ends without a model call; no
+   prompt is built for it. See [MEMORY.md](MEMORY.md).
 5. **Context assembly**: `assembleContext()` (`packages/memory`) builds
    the prompt from a budget computed by `planContextBudget()`
    (`packages/core`): system text, conversation summary, memories,

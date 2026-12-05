@@ -21,6 +21,11 @@ function errorDetail(err: unknown, context: string): string {
  * subsystem reports ok or what is wrong. Exists so a self-hosting user
  * can screenshot one page instead of digging through server logs.
  */
+/** The first minute and a half after the server started: services may still be connecting. */
+const STARTING_SECONDS = 90;
+const uptime = () => Math.round(process.uptime());
+const starting = () => process.uptime() < STARTING_SECONDS;
+
 export async function GET(): Promise<Response> {
   const security = loadSecurityConfig();
   const checks: Record<string, unknown> = {
@@ -64,7 +69,8 @@ export async function GET(): Promise<Response> {
   }
 
   try {
-    checks.embeddings = (await getEmbeddingResolution()).reason;
+    const resolution = await getEmbeddingResolution();
+    checks.embeddings = !resolution.provider && starting() ? `not found yet — the app started ${uptime()} s ago and checks again every 10 s (${resolution.reason})` : resolution.reason;
   } catch (err) {
     checks.embeddings = `ERROR: ${errorDetail(err, 'embeddings')}`;
   }
@@ -76,7 +82,10 @@ export async function GET(): Promise<Response> {
     if (ollama.invalidReason) {
       checks.ollama = `not used: ${ollama.invalidReason}`;
     } else if (!ollama.reachable) {
-      checks.ollama = 'unreachable — is Ollama installed and running? (https://ollama.com)';
+      // Right after start-up one probe can time out on a busy computer; it is repeated every 2 s, so do not send the user to install Ollama yet.
+      checks.ollama = starting()
+        ? `not answering yet — the app started ${uptime()} s ago and is still connecting to Ollama (checked again every 2 s)`
+        : 'unreachable — is Ollama installed and running? (https://ollama.com)';
     } else {
       const names = ollama.installed.map((m) => `${m.name}${m.cloud ? ' (cloud-backed, not local)' : ''}`);
       checks.ollama = names.length

@@ -399,10 +399,17 @@ export async function extractConversationMemories(deps: ExtractionDeps, conversa
       }
     }
 
+    // Statements the model already wrote down in the language of their own message.
+    const keptInOwnLanguage = new Set(
+      reply.memories.flatMap((item) => {
+        const cited = labelled.find((c) => c.label === item.message.replace(/[[\]\s]/g, '').toLowerCase());
+        return cited && detectLanguage(item.content).language === detectLanguage(cited.row.content).language ? [quoteKey(item)] : [];
+      }),
+    );
     reply.memories.forEach((item, index) => {
       run.proposed++;
       if (index >= limits.maxMemoriesPerChunk) return drop('over_limit');
-      const candidate = groundCandidate(item, labelled, { conversationId, ...(projectId ? { projectId } : {}) });
+      const candidate = groundCandidate(item, labelled, { conversationId, keptInOwnLanguage, ...(projectId ? { projectId } : {}) });
       if ('dropped' in candidate) return drop(candidate.dropped);
       const outcome = deps.ingestor.ingest(candidate, deps.policy);
       if (outcome.status === 'rejected') return drop(outcome.reason);
@@ -423,6 +430,10 @@ export async function extractConversationMemories(deps: ExtractionDeps, conversa
   return run;
 }
 
+function quoteKey(item: Pick<ExtractedItem, 'message' | 'quote'>): string {
+  return `${item.message.replace(/[[\]\s]/g, '').toLowerCase()}|${normalizeQuote(item.quote)}`;
+}
+
 /**
  * Checks one proposal against the conversation it claims to come from and
  * decides how far it can be trusted. The model's own label is not taken on
@@ -431,7 +442,7 @@ export async function extractConversationMemories(deps: ExtractionDeps, conversa
 export function groundCandidate(
   item: ExtractedItem,
   chunk: Array<{ label: string; row: Pick<MessageRow, 'id' | 'role' | 'content'> }>,
-  context: { conversationId: string; projectId?: string },
+  context: { conversationId: string; projectId?: string; keptInOwnLanguage?: ReadonlySet<string> },
 ): MemoryCandidate | { dropped: DropReason } {
   const index = chunk.findIndex((c) => c.label === item.message.replace(/[[\]\s]/g, '').toLowerCase());
   const cited = chunk[index];
@@ -443,7 +454,21 @@ export function groundCandidate(
   // own language, and the 4B model's translations changed the meaning ("Muide" read as a place name).
   const userLanguage = detectLanguage(cited.row.content).language;
   const memoryLanguage = detectLanguage(item.content).language;
-  if (userLanguage !== 'unknown' && memoryLanguage !== 'unknown' && userLanguage !== memoryLanguage) return { dropped: 'other_language' };
+  let content = item.content;
+  if (userLanguage !== 'unknown' && memoryLanguage !== 'unknown' && userLanguage !== memoryLanguage) {
+    // The 4B model rewrote every ordinary Estonian statement in English (measured, 0.6.1). The translation
+    // is never stored; the user's own quoted words are, character for character — but only a statement by
+    // the user, in the message's language, that no other proposal already keeps in that language.
+    const quoted = item.quote.trim();
+    const ownWords =
+      cited.row.role === 'user' &&
+      !context.keptInOwnLanguage?.has(quoteKey(item)) &&
+      !/\?\s*$/.test(quoted) &&
+      tokenizeWords(quoted).length >= 3 &&
+      detectLanguage(quoted).language === userLanguage;
+    if (!ownWords) return { dropped: 'other_language' };
+    content = quoted;
+  }
 
   let provenance: MemoryProvenance;
   let longevity = item.longevity;
@@ -461,7 +486,7 @@ export function groundCandidate(
     // Words the user typed are not always a statement about the user.
     const said = statementKind(cited.row.content, item.quote);
     if (said === 'hypothetical' || said === 'example' || said === 'quotation' || said === 'joke') return { dropped: said };
-    if (item.source === 'inferred' || item.source === 'assistant_suggested' || supportIn(item.content, cited.row.content) < EXTRACTION_LIMITS.minSupport) {
+    if (item.source === 'inferred' || item.source === 'assistant_suggested' || supportIn(content, cited.row.content) < EXTRACTION_LIMITS.minSupport) {
       // The model's conclusion, or words that are not really in the user's message.
       provenance = 'inferred';
     } else if (said === 'standing' && (item.kind === 'preference' || item.kind === 'procedure')) {
@@ -488,7 +513,7 @@ export function groundCandidate(
 
   return {
     kind: item.kind,
-    content: item.content,
+    content,
     ...(item.subject ? { subject: item.subject } : {}),
     ...(item.attribute ? { attribute: item.attribute } : {}),
     ...(!global && context.projectId ? { projectId: context.projectId } : {}),

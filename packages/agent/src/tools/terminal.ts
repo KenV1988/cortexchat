@@ -100,9 +100,12 @@ export function referencesOutside(args: readonly string[], root: string, windows
       const rel = path.relative(root, resolved);
       if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return true;
     }
-    const absolute = windows ? /^([a-zA-Z]:[\\/]|[\\/]{2})/.test(value) : /^\/[^/]/.test(value) && value.length > 1;
+    // On Windows "/etc" and "\Windows" are absolute on the current drive, and "D:x" is relative to another
+    // drive's folder: both can leave the workspace (found on the owner's Windows PC, where "/etc" passed).
+    // A two-character switch such as "/s" or "/q" is not taken as a path; longer ones err towards asking.
+    const absolute = windows ? /^([a-zA-Z]:|[\\/]{2}|[\\/][^\\/\s]{2,})/.test(value) : /^\/[^/]/.test(value) && value.length > 1;
     if (absolute) {
-      const rel = path.relative(root, path.resolve(value));
+      const rel = path.relative(root, path.resolve(root, value));
       if (rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return true;
     }
   }

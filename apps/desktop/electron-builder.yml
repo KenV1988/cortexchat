@@ -17,6 +17,15 @@ extraResources:
   # from inside the application, with the size shown and a confirmation.
   - from: ../../dist-deploy/web
     to: web
+    # Source maps and TypeScript declarations are never loaded at run time:
+    # about 12,900 of 31,000 files (measured on the 0.6.1 bundle). Nothing
+    # else is left out; native modules and their binaries stay as they are.
+    filter:
+      - "**/*"
+      - "!**/*.map"
+      - "!**/*.d.ts"
+      - "!**/*.d.mts"
+      - "!**/*.d.cts"
   # The non-destructive installation check and its helpers, run from the
   # installation folder: resources\tools\check-cortexchat.bat. Scripts only.
   - from: ../../installers/windows/check-cortexchat.bat

@@ -1,6 +1,6 @@
 import { ExecutionRouter } from '../execution.js';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,25 @@ import { PROFILES } from '../profiles.js';
 import { AgentRunner, answerApproval, type ModelReply, type ModelRequest, type ResolvedModel, type RunnerDeps } from '../runner.js';
 import { AgentStore } from '../taskStore.js';
 import type { ToolContext, Workspace } from '../types.js';
+
+/**
+ * File symbolic links need Developer Mode or administrator rights on Windows, which tests never change.
+ * Tests that need one are skipped only where it cannot be made; directory links use a junction on
+ * Windows (no rights needed), so the link checks still run there.
+ */
+export const canLinkFiles = (() => {
+  const probe = mkdtempSync(path.join(tmpdir(), 'cortexchat-linkprobe-'));
+  try {
+    writeFileSync(path.join(probe, 'a'), 'a');
+    symlinkSync(path.join(probe, 'a'), path.join(probe, 'b'));
+    return true;
+  } catch {
+    return false;
+  } finally {
+    rmSync(probe, { recursive: true, force: true });
+  }
+})();
+export const DIR_LINK = process.platform === 'win32' ? 'junction' : 'dir';
 
 const MIGRATIONS = fileURLToPath(new URL('../../../db/drizzle', import.meta.url));
 
@@ -35,7 +54,7 @@ export function tempDir(files: Record<string, string> = {}): { root: string; cle
     mkdirSync(path.dirname(full), { recursive: true });
     writeFileSync(full, content);
   }
-  return { root, cleanup: () => rmSync(root, { recursive: true, force: true }) };
+  return { root, cleanup: () => rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }) };
 }
 
 export function workspaceOf(root: string, patch: Partial<Workspace> = {}): Workspace {

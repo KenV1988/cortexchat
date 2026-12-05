@@ -21,7 +21,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  APP_VERSION: '0.6.1'
+  APP_VERSION: '0.6.2'
   OLD_VERSION: '0.5.99'
   MODEL: 'qwen2.5:0.5b'
 

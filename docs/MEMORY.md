@@ -84,9 +84,18 @@ statement is unconfirmed and is not treated as a standing instruction.
    - every code or number in it (identifiers, versions, amounts) must
      appear in that message exactly as written — "reede79527" may not
      become "Friday 79527" (`identifier_changed`);
-   - it must be in the language of that message: a translated memory is
-     dropped (`other_language`), since keyword search in the user's own
-     language would not find it and the translation can change the meaning;
+   - it must be in the language of that message: a translation is never
+     stored, since keyword search in the user's own language would not find
+     it and the translation can change the meaning. When the model wrote a
+     statement of the user's only in another language, the user's own
+     quoted words are stored instead, character for character (a statement
+     of three or more words in the message's language, not a question, and
+     only if no other proposal already keeps it in that language); otherwise
+     the proposal is dropped (`other_language`). Measured with qwen3.5:4b
+     (0.6.2): the model wrote every ordinary Estonian statement in English
+     ("The user will drink kakao71687 tonight." for "Muide, ma joon igal
+     õhtul kakao71687 jooki."), so 0 of 4 Estonian statements were kept
+     before this and 4 of 5 after; the fifth produced no proposal at all;
    - the model is shown the user's messages; an assistant reply only in
      full when the user's next message agrees to it, as its closing
      question when it ends with one, and otherwise not at all (nothing else
@@ -158,6 +167,47 @@ placed in that prompt and why it was selected. This is a record of
 inclusion. Whether the model actually relied on a memory cannot be
 measured and is not claimed.
 
+## Exact values (application answer, no model)
+
+A question for one stored value — a code, reference, address, URL,
+commit hash, file path, command, setting, version, date or time, or a
+recorded decision — is answered by the application itself when one
+current memory clearly holds it: "What is the upgrade test reference?",
+"Mis on projekti Muide kood?", "Millal tehakse varundus?". The reply
+quotes the stored memory, gives the value exactly as stored (case and
+punctuation kept, never translated or retyped), and names its source
+(saved memory, date, confirmed or not, project). No model is called; the
+reply is stored like any other with the category `memory_recall` and the
+note "Answered by the application from your saved memory, word for word;
+no model was used."
+
+How it decides (`packages/core/src/exactRecall.ts`, wired in
+`lib/server/memoryTurn.ts` and `chatTurn.ts`):
+
+- Only short, single questions are considered (20 words, one question
+  mark). "Why", "how do I", "explain", "compare", "write", "change" and
+  their Estonian forms go to the model as before.
+- The kind of value asked for comes from words in either language
+  (reference/viide/kood/tunnus, address/aadress, command/käsk, date/millal,
+  …); values are found in memory text by pattern (URL, domain, path,
+  hash, version, code span, identifier, number, date, time), independent
+  of the language around them.
+- Candidates are the memories the normal recall found plus every current
+  memory of the conversation's project and of projects the question names,
+  under the same scope rules as recall: isolation, other projects only
+  when named, pending, deleted, forgotten and superseded memories never.
+  A memory the secret detector flags is never answered.
+- A memory must share the question's topic words, or a concept and most
+  of them. Inside a project, the one project memory holding the asked kind
+  of value answers even a question in the other language ("Mis on viide?"
+  to "The project reference is UPG-4471-kask.").
+- Two current memories that fit about equally well with different values,
+  or a recorded contradiction, are shown side by side and the application
+  says it is not choosing between them.
+- When nothing clearly holds the value, the model answers as before, with
+  one added instruction not to guess a value that is not in the supplied
+  memory.
+
 ## Projects
 
 A project (`/projects`) has a name, other names, description,
@@ -173,6 +223,19 @@ project.
 - The project summary is compiled from the project's current memories at
   the moment it is shown or used. No model writes it.
 - Deleting a project keeps its conversations and memories, unassigned.
+
+**Isolation is not confidentiality.** "Only this project's memory" limits
+what a conversation *inside* the project reads. It does not hide the
+project's memories from anything else: a conversation that belongs to no
+project reads every project's memories, by design, and a conversation in
+another project reads them when it names the project. There is no setting
+that keeps a project's memories away from other conversations, and none
+that limits who can read a project — the app has one user. Checked for
+0.6.2 on the installed 0.6.1 and in tests: an isolated conversation in
+project B received nothing from project A; a conversation with no project
+received project A's memory. Enforceable project confidentiality and a
+check of which user may read which project are required before any remote
+access (Phase 8, `DEVELOPMENT-ROADMAP.md`).
 
 This is the basic set of controls. The visual redesign is Phase 6.
 
@@ -566,4 +629,17 @@ installed model.
   applied to memories.
   A question whose only link to a memory is meaning, not a shared word,
   needs the embedding model.
+- Exact-value answers depend on the question naming the kind of value
+  and sharing a topic word with the memory (or, inside a project, being
+  the only project memory with that kind of value). Across languages
+  without a shared word or a project, the question goes to the model,
+  whose recall then depends on meaning search; with EmbeddingGemma,
+  Estonian paraphrase and cross-language questions measured 0.27–0.50
+  similarity, overlapping unrelated questions (up to 0.39), so the 0.55
+  threshold was not lowered (`PHASE6-VERIFICATION.md`). On the installed
+  0.6.1, an Estonian question about an English memory was not supplied
+  and the model made up an answer. The concept word lists are bounded,
+  not a dictionary.
+- Exact-value answers quote the stored memory; they do not rephrase it
+  into a sentence, so a reply in Estonian may quote an English memory.
 - Deleting a memory does not delete the conversation it was said in.

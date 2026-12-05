@@ -172,6 +172,13 @@ export function getOllamaRuntime(): OllamaRuntime {
 }
 
 const SNAPSHOT_TTL_MS = 15_000;
+/**
+ * An unanswered probe is remembered only briefly: right after start-up the
+ * computer can be busy enough for one request to Ollama to time out, and a
+ * cached "unreachable" would otherwise tell the user to install Ollama for
+ * the next 15 seconds while it is in fact running.
+ */
+const UNREACHABLE_TTL_MS = 2_000;
 /** `/api/show` results by model digest: a model's facts do not change while its digest stays the same. */
 
 async function llamaCppSnapshot(): Promise<RuntimeSnapshot['llamacpp']> {
@@ -232,7 +239,8 @@ async function takeSnapshot(): Promise<RuntimeSnapshot> {
 }
 
 export function getRuntimeSnapshot(force = false): Promise<RuntimeSnapshot> {
-  if (!force && state.snapshotCache && Date.now() - state.snapshotCache.at < SNAPSHOT_TTL_MS) return Promise.resolve(state.snapshotCache.value);
+  const ttl = state.snapshotCache && !state.snapshotCache.value.ollama.reachable ? UNREACHABLE_TTL_MS : SNAPSHOT_TTL_MS;
+  if (!force && state.snapshotCache && Date.now() - state.snapshotCache.at < ttl) return Promise.resolve(state.snapshotCache.value);
   if (!state.snapshotPending) {
     state.snapshotPending = takeSnapshot()
       .then((value) => {
@@ -333,7 +341,9 @@ const REGISTRY_TTL_MS = 5_000;
 
 export async function getRegistry(force = false): Promise<DynamicRegistry> {
   const localOnly = isLocalOnly();
-  if (!force && state.registryCache && state.registryCache.localOnly === localOnly && Date.now() - state.registryCache.at < REGISTRY_TTL_MS) {
+  // A registry built while Ollama did not answer is rebuilt as soon as the probe may be repeated.
+  const registryTtl = state.snapshotCache && !state.snapshotCache.value.ollama.reachable ? Math.min(REGISTRY_TTL_MS, UNREACHABLE_TTL_MS) : REGISTRY_TTL_MS;
+  if (!force && state.registryCache && state.registryCache.localOnly === localOnly && Date.now() - state.registryCache.at < registryTtl) {
     return state.registryCache.value;
   }
   const snapshot = await getRuntimeSnapshot(force);

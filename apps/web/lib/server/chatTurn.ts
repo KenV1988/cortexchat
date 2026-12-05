@@ -8,6 +8,7 @@ import {
   estimateMessageTokens,
   estimateTokens,
   providerErrorKind,
+  renderExactAnswer,
   type Category,
   type EvidenceSource,
   type ChatParams,
@@ -218,6 +219,9 @@ const REVIEW_INSTRUCTION =
   'If the answer is correct and complete, reply with exactly: OK\n' +
   'Otherwise reply with the full corrected answer only, in the language of the request, without mentioning this check.';
 const REVIEW_OK = /^\s*["'`*]*ok["'`*]*[.!]?\s*$/i;
+
+/** Shown with a reply the application wrote from stored memory (the client translates it). */
+export const EXACT_ANSWER_NOTE = 'Answered by the application from your saved memory, word for word; no model was used.';
 
 class TurnAbort extends Error {}
 
@@ -468,6 +472,27 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
       return;
     }
     const turnImages = localDocuments?.images ?? [];
+
+    // ---- A request for one exact stored value that memory clearly answers: the application replies with the stored text ----
+    // Small local models change codes, numbers and addresses when they retell them, so no model is called here.
+    // Attached files or pictures make the question about them; a memory command makes it about memory itself.
+    const exact = localMemory?.exact;
+    if (exact && exact.decision.kind !== 'none' && !commandNote && !(localDocuments?.sources.length) && turnImages.length === 0) {
+      const text = renderExactAnswer(exact.decision, exact.request.language);
+      const messageId = randomUUID();
+      const at = now();
+      deps.db.transaction((tx) => {
+        tx.insert(messagesTable)
+          .values({ id: messageId, conversationId, role: 'assistant', content: text, model: null, provider: null, category: 'memory_recall', tier: null, escalated: false, status: null, createdAt: at, parentId: latest.id })
+          .run();
+        tx.update(conversationsTable).set({ updatedAt: at }).where(eq(conversationsTable.id, conversationId)).run();
+      });
+      deps.memory?.recordUse(messageId, exact.used);
+      yield { type: 'context', notes: localMemory?.notes ?? [], promptTokens: 0, contextWindow: 0, memory: { used: exact.used, recalledMessages: 0, ...(localMemory?.project ? { project: localMemory.project.name } : {}) } };
+      yield { type: 'delta', text };
+      yield { type: 'done', messageId, status: 'complete', note: EXACT_ANSWER_NOTE, performance: { totalMs: Math.max(0, now() - at) } };
+      return;
+    }
 
     const baseSystemPrompt = [deps.systemPrompt, ...(localMemory?.systemAdditions ?? []), ...(commandNote ? [commandNote] : [])].join('\n\n');
     /** The system text for one attempt: the base plus what is true about the evidence and pictures this model gets. */

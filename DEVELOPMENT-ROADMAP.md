@@ -419,6 +419,14 @@ Planned parts (recorded 2026-12-05; **nothing implemented or deployed**):
 Goal: every device reaches the same personal memories, conversations,
 projects and documents through one secure, authenticated connection.
 
+Mandatory before any project information is reachable remotely (set by
+the owner, 2026-12-05): enforceable project confidentiality (a project
+whose memories, documents and conversations no other conversation reads,
+not only the current per-conversation isolation; `docs/MEMORY.md` →
+Projects) and authorization of each remote user and device against
+projects. Ollama and the CortexChat backend are never exposed to the
+internet directly.
+
 Prepared by the owner, not used by the application: the subdomain
 `cortexchat.ainiki.ee` (Zone.ee; document root `cortexchat`, HTTP/2, a
 Let's Encrypt certificate requested, application proxy port not set).

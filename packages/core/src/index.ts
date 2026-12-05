@@ -21,3 +21,4 @@ export { uw } from './unicodeWord.js';
 export * from './documentModel.js';
 export * from './imageGeneration.js';
 export * from './thinking.js';
+export * from './exactRecall.js';

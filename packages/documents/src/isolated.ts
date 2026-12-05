@@ -41,7 +41,9 @@ export async function parseIsolated(bytes: Uint8Array, type: DetectedType, limit
   try {
     return await runHost(hostFile, temp, bytes, type, limits, options);
   } finally {
-    await rm(temp, { recursive: true, force: true }).catch(() => undefined);
+    // On Windows a process that was just ended still holds its working directory for a moment; without
+    // retries the folder of every stopped parse was left behind (found on the owner's Windows PC).
+    await rm(temp, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 }).catch(() => undefined);
   }
 }
 

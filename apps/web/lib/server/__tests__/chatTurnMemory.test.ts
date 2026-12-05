@@ -106,6 +106,7 @@ describe('long-term memory in the chat pipeline', () => {
     const done = events.find((e): e is Extract<ChatStreamEvent, { type: 'done' }> => e.type === 'done');
     return { events, context, done, model };
   }
+  const reply = (events: ChatStreamEvent[]) => events.filter((e): e is Extract<ChatStreamEvent, { type: 'delta' }> => e.type === 'delta').map((e) => e.text).join('');
   const manual = (content: string, extra: object = {}) => ingestor.ingest({ kind: 'fact', content, provenance: 'user_explicit', createdBy: 'manual', ...extra }, { sensitive: 'ask' });
 
   it('remembers across conversations: saved in one, supplied in another, with the record of what was used', async () => {
@@ -116,8 +117,10 @@ describe('long-term memory in the chat pipeline', () => {
     // The model is told what really happened.
     expect(saved.model.system()).toContain('Saved to long-term memory');
 
+    // A request for one stored value is answered by the application from the stored text (exact-value recall), not by the model.
     const asked = await ask('b', 'What is the Kenshop staging address?');
-    expect(asked.model.system()).toContain('https://stage2.kenshop.ee');
+    expect(asked.model.calls).toHaveLength(0);
+    expect(reply(asked.events)).toContain('Value: `https://stage2.kenshop.ee`');
     expect(asked.context?.memory?.used.map((m) => m.content)).toEqual(['the Kenshop staging server is at https://stage2.kenshop.ee']);
 
     const recorded = ctx.db.select().from(messageMemories).where(eq(messageMemories.messageId, asked.done!.messageId)).all();
@@ -213,8 +216,10 @@ describe('long-term memory in the chat pipeline', () => {
     manual('The Kenshop staging server is at https://stage2.kenshop.ee');
 
     settings.mode = 'read_only';
+    // Read-only still reads: the stored value is answered from memory.
     const readOnly = await ask('a', 'What is the Kenshop staging address?');
-    expect(readOnly.model.system()).toContain('stage2.kenshop.ee');
+    expect(reply(readOnly.events)).toContain('https://stage2.kenshop.ee');
+    expect(readOnly.model.calls).toHaveLength(0);
     const refused = await ask('a', 'Remember that the production server is prod.kenshop.ee');
     expect(refused.events.find((e) => e.type === 'memory')).toMatchObject({ action: 'refused', reason: 'read_only' });
 
@@ -307,6 +312,85 @@ describe('long-term memory in the chat pipeline', () => {
     // The only trace left is the question history of this conversation, which never contained it.
     expect(prompt).not.toContain('Brevo');
     expect(prompt).toContain('Montonio');
+  });
+
+  describe('exact-value recall', () => {
+    it('answers an Estonian project code word for word from memory, without the model, and stores the reply', async () => {
+      const project = projects.create({ name: 'Muide' });
+      manual('Projekti Muide kood on reede79527.', { projectId: project.id });
+      conversation('p', { projectId: project.id });
+      const asked = await ask('p', 'Mis on projekti Muide kood?');
+      expect(asked.model.calls).toHaveLength(0);
+      const text = reply(asked.events);
+      expect(text).toContain('> Projekti Muide kood on reede79527.');
+      expect(text).toContain('Väärtus: `reede79527`');
+      expect(text).toContain('projekt „Muide”');
+      expect(asked.done).toMatchObject({ status: 'complete', note: expect.stringMatching(/no model was used/) });
+      expect(asked.context?.memory?.used.map((m) => m.content)).toEqual(['Projekti Muide kood on reede79527.']);
+      const stored = ctx.db.select().from(messages).where(eq(messages.id, asked.done!.messageId)).get();
+      expect(stored).toMatchObject({ role: 'assistant', category: 'memory_recall', content: text, model: null, status: null });
+      expect(store.usedBy(asked.done!.messageId)).toHaveLength(1);
+    });
+
+    it('never answers from another project, and under isolation not from outside the project', async () => {
+      const alpha = projects.create({ name: 'Alpha' });
+      const beta = projects.create({ name: 'Beta' });
+      manual('The staging address is https://stage2.alpha-shop.ee', { projectId: alpha.id });
+      conversation('beta', { projectId: beta.id });
+      const fromBeta = await ask('beta', 'What is the staging address?');
+      expect(fromBeta.model.calls).toHaveLength(1);
+      expect(fromBeta.model.system()).not.toContain('stage2.alpha-shop.ee');
+      expect(reply(fromBeta.events)).not.toContain('stage2.alpha-shop.ee');
+
+      manual('The staging address is https://global.example.ee');
+      conversation('alpha-only', { projectId: alpha.id, isolated: true });
+      const isolated = await ask('alpha-only', 'What is the staging address?');
+      expect(isolated.model.calls).toHaveLength(0);
+      expect(reply(isolated.events)).toContain('https://stage2.alpha-shop.ee');
+      expect(reply(isolated.events)).not.toContain('global.example.ee');
+    });
+
+    it('a deleted memory never answers; with nothing stored the model is told not to guess', async () => {
+      conversation('a');
+      const saved = manual('The production database port is 54329');
+      if (saved.status !== 'stored') throw new Error('setup failed');
+      expect(reply((await ask('a', 'What is our production database port?')).events)).toContain('`54329`');
+      store.delete(saved.record.id, { suppress: true, by: 'user' });
+      // A new conversation: the earlier reply stays in conversation "a" as that conversation's own history.
+      conversation('b');
+      const after = await ask('b', 'What is our production database port?');
+      expect(after.model.calls).toHaveLength(1);
+      expect(JSON.stringify(after.model.calls[0]!.params)).not.toContain('54329');
+      expect(after.model.system()).toContain('No saved memory clearly holds it');
+    });
+
+    it('a temporary conversation does not read memory, so nothing is answered from it', async () => {
+      manual('The production database port is 54329');
+      conversation('tmp', { temporary: true });
+      const asked = await ask('tmp', 'What is our production database port?');
+      expect(asked.model.calls).toHaveLength(1);
+      expect(JSON.stringify(asked.model.calls[0]!.params)).not.toContain('54329');
+    });
+
+    it('shows conflicting stored values and chooses none', async () => {
+      conversation('a');
+      manual('The staging address is https://staging.kenshop.ee');
+      manual('The staging address is https://stage2.kenshop.ee');
+      const asked = await ask('a', 'What is the staging address?');
+      expect(asked.model.calls).toHaveLength(0);
+      const text = reply(asked.events);
+      expect(text).toContain('https://staging.kenshop.ee');
+      expect(text).toContain('https://stage2.kenshop.ee');
+      expect(text).toMatch(/not choosing between them/);
+    });
+
+    it('a request for more than the value goes to the model as before', async () => {
+      conversation('a');
+      manual('The staging address is https://stage2.kenshop.ee');
+      const asked = await ask('a', 'Explain why the staging address uses stage2.');
+      expect(asked.model.calls).toHaveLength(1);
+      expect(asked.model.system()).toContain('https://stage2.kenshop.ee');
+    });
   });
 
   it('a failing memory layer never costs the user a reply', async () => {

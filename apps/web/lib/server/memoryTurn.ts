@@ -1,4 +1,4 @@
-import { analyzeRecallIntent, condenseText, interpretMemoryCommand, neutralizeForPrompt, type RecallIntent } from '@cortexchat/core';
+import { analyzeRecallIntent, condenseText, decideExactAnswer, detectExactRequest, interpretMemoryCommand, neutralizeForPrompt, type ExactCandidate, type ExactDecision, type ExactRequest, type RecallIntent } from '@cortexchat/core';
 import { LOCAL_OWNER, conversations, type Db } from '@cortexchat/db';
 import {
   compileProjectSummary,
@@ -12,6 +12,7 @@ import {
   type MemoryRetriever,
   type ProjectStore,
   type RecallReason,
+  type RecalledMemory,
   type SqliteMemoryStore,
 } from '@cortexchat/memory';
 import { eq } from 'drizzle-orm';
@@ -46,6 +47,12 @@ export interface TurnMemoryContext {
   /** Things the user should see about memory for this turn. */
   notes: string[];
   project?: { id: string; name: string };
+  /**
+   * The message asks for one exact stored value. `decision` says whether
+   * stored memory answers it (then the application replies with the stored
+   * text, not the model), holds conflicting values, or does not hold it.
+   */
+  exact?: { request: ExactRequest; decision: ExactDecision; used: UsedMemory[] };
 }
 
 export interface ConversationMemoryState {
@@ -79,6 +86,8 @@ export interface TurnMemoryDeps {
 }
 
 const PROJECT_INSTRUCTIONS_TOKENS = 500;
+/** The message is about the user's own saved things ("our", "saved", "meie", "salvestatud"). */
+const OWN_DATA_RE = /\b(my|our|saved|stored|we)\b|(?<![\p{L}])(minu|mu|meie|meil|mul|salvest\p{L}*|oma)(?![\p{L}])/iu;
 const PROJECT_SUMMARY_TOKENS = 250;
 const RECALLED_MESSAGE_TOKENS = 160;
 
@@ -266,17 +275,62 @@ export class TurnMemory {
         ];
       }
 
+      // ---- A request for one exact stored value: answered from the stored text when memory clearly holds it ----
+      const exact = input.commandHandled ? undefined : this.exactValue(input.text, result.memories.concat(result.standing), state);
+      if (exact?.decision.kind === 'none' && (state.projectId || intent.need === 'broad' || OWN_DATA_RE.test(input.text))) {
+        systemAdditions.push(
+          'The user asked for one specific stored value. No saved memory clearly holds it. Do not guess or make up a value: say that it is not in the saved memory, and use only what the supplied context really says.',
+        );
+      }
+
       const notes: string[] = [];
       if (result.stats.withheldSensitive > 0) notes.push(`${result.stats.withheldSensitive} sensitive memor${result.stats.withheldSensitive === 1 ? 'y was' : 'ies were'} not sent to the hosted model`);
       if (state.isolated) notes.push('project isolation: only this project\'s memory was searched');
       if (state.mode === 'read_only') notes.push('memory is read-only: nothing new is being remembered');
       if (state.noMemory) notes.push('this conversation is not being remembered');
 
-      return { context, systemAdditions, offered, notes, ...(summarized ? { project: { id: summarized.id, name: summarized.name } } : {}) };
+      return { context, systemAdditions, offered, notes, ...(summarized ? { project: { id: summarized.id, name: summarized.name } } : {}), ...(exact ? { exact } : {}) };
     } catch (error) {
       console.warn('[memory] recall failed; answering without long-term memory:', error instanceof Error ? error.message : error);
       return { ...empty, notes: ['long-term memory could not be read for this reply'] };
     }
+  }
+
+  /**
+   * Decides a request for one exact value from memories this conversation may
+   * read: what recall found plus, independent of wording and language, the
+   * project's and recent memories that hold values — all under the same
+   * scope rules as recall. Never the model's job.
+   */
+  private exactValue(text: string, recalled: RecalledMemory[], state: ConversationMemoryState): TurnMemoryContext['exact'] {
+    const request = detectExactRequest(text);
+    if (!request) return undefined;
+    const pool = new Map<string, RecalledMemory>();
+    for (const m of recalled) if (!m.historical) pool.set(m.record.id, m);
+    for (const m of this.deps.retriever.exactCandidates({ text, ...(state.projectId ? { projectId: state.projectId } : {}), isolated: state.isolated, hosted: false })) {
+      if (!pool.has(m.record.id)) pool.set(m.record.id, m);
+    }
+    const candidate = (m: RecalledMemory): ExactCandidate => ({
+      id: m.record.id,
+      content: m.record.content,
+      kind: m.record.kind,
+      createdAt: m.record.createdAt,
+      confirmation: m.record.confirmation,
+      provenance: m.record.provenance,
+      status: m.record.status,
+      ...(m.record.projectId ? { projectId: m.record.projectId } : {}),
+      ...(m.projectName ? { projectName: m.projectName } : {}),
+      ...(m.record.conflictWith ? { conflictWith: m.record.conflictWith } : {}),
+    });
+    // Under isolation another project cannot be named into scope; otherwise a named project is what the question is about.
+    const named = state.isolated ? [] : this.deps.projects.mentionedIn(text).map((m) => m.project.id);
+    const decision = decideExactAnswer(request, [...pool.values()].map(candidate), { ...(state.projectId ? { projectId: state.projectId } : {}), ...(named.length ? { namedProjectIds: named } : {}) });
+    const answered = decision.kind === 'answer' ? [decision.memory] : decision.kind === 'conflict' ? decision.memories.map((m) => m.memory) : [];
+    const used: UsedMemory[] = answered.map((c) => {
+      const m = pool.get(c.id)!;
+      return { id: c.id, kind: c.kind, content: c.content, reasons: m.reasons.length ? m.reasons : ['identifier'], standing: false, historical: false, ...(c.projectName ? { projectName: c.projectName } : {}) };
+    });
+    return { request, decision, used };
   }
 
   /** Records, for a saved reply, the memories that were really in its prompt. */

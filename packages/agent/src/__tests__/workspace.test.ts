@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { checkPathLexically, checkWorkspaceRootLexically, isProtectedPath, resolveInWorkspace, validateWorkspaceRoot } from '../workspace.js';
-import { tempDir, workspaceOf } from './helpers.js';
+import { canLinkFiles, DIR_LINK, tempDir, workspaceOf } from './helpers.js';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
@@ -52,6 +52,9 @@ describe('lexical path check, Windows rules (tested on any machine)', () => {
     expect(check('src\\a.ts')).toMatchObject({ ok: true });
     expect(check('src/a.ts')).toMatchObject({ ok: true });
     expect(check('c:\\users\\U\\PROJECT\\src\\a.ts')).toMatchObject({ ok: true });
+    // Regression (owner's Windows PC): git prints its top folder with forward slashes; that is the same drive.
+    expect(check('C:/Users/u/project/src/a.ts')).toMatchObject({ ok: true });
+    expect(check('D:/data/x')).toEqual({ ok: false, reason: 'other_drive' });
   });
 
   it.each([
@@ -93,18 +96,23 @@ describe('real path check', () => {
     expect(r.relative).toBe('src/a.txt');
   });
 
-  it('refuses a symbolic link that leaves the workspace', async () => {
+  it.skipIf(!canLinkFiles)('refuses a symbolic link to a file that leaves the workspace', async () => {
     const outside = dir({ 'secret.txt': 'top secret' });
     const root = dir({ 'a.txt': 'x' });
     symlinkSync(path.join(outside, 'secret.txt'), path.join(root, 'link.txt'));
-    symlinkSync(outside, path.join(root, 'linkdir'), 'dir');
     await expect(resolveInWorkspace(workspaceOf(root), 'link.txt')).rejects.toMatchObject({ code: 'link_escape' });
+  });
+
+  it('refuses a directory link that leaves the workspace (a junction on Windows)', async () => {
+    const outside = dir({ 'secret.txt': 'top secret' });
+    const root = dir({ 'a.txt': 'x' });
+    symlinkSync(outside, path.join(root, 'linkdir'), DIR_LINK);
     await expect(resolveInWorkspace(workspaceOf(root), 'linkdir/secret.txt')).rejects.toMatchObject({ code: 'link_escape' });
     // A file that does not exist yet, under a linked directory, is refused too.
     await expect(resolveInWorkspace(workspaceOf(root), 'linkdir/new.txt')).rejects.toMatchObject({ code: 'link_escape' });
   });
 
-  it('refuses a link inside the workspace that points at a protected file', async () => {
+  it.skipIf(!canLinkFiles)('refuses a link inside the workspace that points at a protected file', async () => {
     const root = dir({ '.env': 'KEY=1', 'a.txt': 'x' });
     symlinkSync(path.join(root, '.env'), path.join(root, 'innocent.txt'));
     await expect(resolveInWorkspace(workspaceOf(root), 'innocent.txt')).rejects.toMatchObject({ code: 'protected_file' });
@@ -112,7 +120,7 @@ describe('real path check', () => {
 
   it('allows a link that stays inside', async () => {
     const root = dir({ 'real/a.txt': 'x' });
-    symlinkSync(path.join(root, 'real'), path.join(root, 'alias'), 'dir');
+    symlinkSync(path.join(root, 'real'), path.join(root, 'alias'), DIR_LINK);
     const r = await resolveInWorkspace(workspaceOf(root), 'alias/a.txt');
     expect(r.relative).toBe('real/a.txt');
   });
@@ -168,7 +176,7 @@ describe('choosing a workspace root', () => {
     const root = dir();
     mkdirSync(path.join(root, 'real'));
     writeFileSync(path.join(root, 'real', 'a.txt'), 'x');
-    symlinkSync(path.join(root, 'real'), path.join(root, 'alias'), 'dir');
+    symlinkSync(path.join(root, 'real'), path.join(root, 'alias'), DIR_LINK);
     expect(await validateWorkspaceRoot(path.join(root, 'alias'))).toEqual({ ok: true, rootPath: path.join(root, 'real') });
   });
 });
