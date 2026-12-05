@@ -6,7 +6,7 @@ There are two ways to run CortexChat on Windows 10 or 11.
 | --- | --- | --- |
 | What you get | `CortexChat-Setup-<version>.exe`, a Start menu entry, one window | The repository folder, started by `start-cortexchat.bat`, used in your browser |
 | Needs Node.js | No (included) | Yes |
-| Status | **Installer configuration written; no installer has been built or run yet** | Described in [`installers/windows/README.md`](../installers/windows/README.md) |
+| Status | **Installer configuration and Windows checks written; no installer has been built or run yet (GitHub Actions locked)** | Described in [`installers/windows/README.md`](../installers/windows/README.md) |
 
 Neither includes an AI model. Models are chosen and downloaded inside the
 application, with the size shown and a confirmation each time.
@@ -16,16 +16,38 @@ application, with the size shown and a confirmation each time.
 The installer can only be built on Windows (it contains a native database
 module). It is built by GitHub Actions:
 
-1. GitHub → **Actions** → **Windows installer** → **Run workflow**, on the
-   branch you want.
-2. When the run finishes, download `cortexchat-windows-installer` from the
-   run's page. It contains `CortexChat-Setup-<version>.exe`.
+1. GitHub → **Actions** → **Windows desktop verification** → **Run
+   workflow**, on the branch you want (a push whose commit message contains
+   `[win-ci]` starts it too). It builds the installer, then installs, upgrades
+   and uninstalls it on separate throw-away Windows machines and runs the
+   app with a real Ollama and a small model.
+2. When the run finishes, download `CortexChat-Setup-<version>-unsigned-dev`
+   from the run's page. It contains `CortexChat-Setup-<version>.exe`,
+   `SHA256SUMS.txt` and this page. Check the file before running it:
 
-Nothing is published by a manual run. Only pushing a version tag
-(`v0.6.0`) attaches the installer to a GitHub release.
+   ```powershell
+   Get-FileHash .\CortexChat-Setup-0.6.0.exe -Algorithm SHA256
+   ```
 
-**This workflow has not had a successful run.** Until it has, there is no
-installer, and nothing below about the installer has been observed.
+   The hash must equal the one in `SHA256SUMS.txt` and in the run summary.
+
+This is an **unsigned development build**, not a release. Nothing is
+published by a run. (The older **Windows installer** workflow attaches an
+installer to a GitHub release only when a version tag is pushed; no tag has
+been pushed.)
+
+**No run has succeeded yet.** On 2026-12-05 GitHub refused to start the jobs
+because the account is locked for a billing issue (Settings → Billing and
+plans on github.com). Until a run succeeds there is no installer, and nothing
+below about the installer has been observed.
+
+### System requirements
+
+- Windows 10 or 11, 64-bit (x64). Windows 11 is the main target.
+- About 1 GB of disk for the program, plus your models (0.4–20 GB each).
+- 8 GB of memory is enough for small models; more allows larger ones. No
+  graphics card is required.
+- [Ollama](https://ollama.com) for local models (see below).
 
 ## What the installer does
 
@@ -34,8 +56,10 @@ installer, and nothing below about the installer has been observed.
   changed.
 - Language of the installer: English or Estonian.
 - Shows the licence (MIT).
-- Creates a Start menu entry and a desktop shortcut. The installer has no
-  checkbox for the desktop shortcut; delete it if you do not want it.
+- Creates a Start menu entry, and a desktop shortcut if the box on the
+  "desktop shortcut" page is ticked (it is by default). An upgrade keeps your
+  earlier choice. A silent install (`/S`) creates one unless started with
+  `--no-desktop-shortcut`.
 - Installing a newer version over an older one replaces the program and
   keeps your data.
 - Registers an uninstaller under Settings → Apps.
@@ -109,13 +133,25 @@ By hand (a script cannot see these):
 12. Install a newer build over this one: conversations are still there.
 13. Uninstall: `%APPDATA%\CortexChat` is still there.
 
-There is also a **Windows verification** workflow (Actions → Windows
-verification → Run workflow) that builds, runs every test and starts the
-server on a Windows machine. It has not been run yet either.
+The automatic checks the GitHub workflow runs are in
+`scripts/verify-windows/`. **Do not run those scripts on a computer you use:**
+they install and uninstall CortexChat. On your own PC, use the steps above.
+
+## Troubleshooting
+
+| What you see | What to do |
+|---|---|
+| "Windows protected your PC" | Expected for the unsigned build; see above |
+| The window stays on "starting" | Open the log folder (Help → Open log folder) and look at the newest file; a port or database problem is named there |
+| "Local AI not running" in the status bar | Start Ollama yourself, or install it if missing; CortexChat starts an installed Ollama on its own unless that was switched off |
+| A model is listed but replies fail | The model may not fit in free memory; the Models page shows the fit and offers a smaller one |
+| A start-up warning says a stored key could not be read | It was encrypted under another Windows account or computer; enter it again in Settings |
+| Anything else | Run the diagnostics script above and keep its two report files; they contain no names, paths, keys or conversation text |
 
 ## Not verified
 
 No part of this document has been observed on Windows: the installer was
-not built, the application was not started, and the diagnostics script's
-new sections were never executed (no PowerShell was available to even
-parse them).
+not built, the application was not started, and the diagnostics script
+was never executed. The desktop app itself has run on Linux (Electron 33,
+self-test passing apart from secure storage, which Linux without a keyring
+correctly refuses) — see `PHASE6-VERIFICATION.md`.

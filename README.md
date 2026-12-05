@@ -298,6 +298,7 @@ honest list of what's next and in what order.
   [Localization](docs/LOCALIZATION.md) ·
   [Accessibility](docs/ACCESSIBILITY.md)
 - [Phase 6 verification record](docs/PHASE6-VERIFICATION.md)
+- [User guide](docs/USER-GUIDE-EN.md) · [Kasutusjuhend](docs/USER-GUIDE-ET.md)
 - [Windows one-click installer](installers/windows/README.md) — a
   double-click `.bat` that installs Node, downloads cortexchat, builds it,
   and creates a Desktop shortcut
