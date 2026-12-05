@@ -127,6 +127,23 @@ describe('bounded execution loop', () => {
     }
   });
 
+  it('does not leave plan steps "not started" after the task ended, and marks none done without evidence', async () => {
+    const objective = 'Find the failing test in the repo, fix the bug in src/price.js, then run the tests and commit the change.';
+    h = harness({ files: { 'a.txt': 'x' }, script: [say('{"steps":["Read the code","Fix it","Run the tests"]}'), say('Nothing to do.')] });
+    const task = await h.run(h.create(objective).id);
+    expect(task.state).toBe('COMPLETED');
+    expect(task.plan.map((p) => p.status)).toEqual(['untracked', 'untracked', 'untracked']);
+    expect(h.store.getTask(task.id)!.plan.some((p) => p.status === 'done' || p.status === 'pending')).toBe(false);
+  });
+
+  it('keeps plan steps that were recorded as done when the task ends, and marks the rest untracked on cancel', async () => {
+    h = harness({ files: { 'a.txt': 'x' }, script: [] });
+    const t = h.create('Say done');
+    h.store.saveProgress(t.id, { plan: [{ title: 'A', status: 'done' }, { title: 'B', status: 'active' }, { title: 'C', status: 'pending' }] });
+    const cancelled = h.store.transition(t.id, 'CANCELLED');
+    expect(cancelled.plan.map((p) => p.status)).toEqual(['done', 'untracked', 'untracked']);
+  });
+
   it('works through the structured-output adapter when the model has no tool calling', async () => {
     h = harness({
       files: { 'notes.txt': 'hello\n' },

@@ -177,6 +177,33 @@ const text = async (locator) => ((await locator.textContent().catch(() => '')) ?
     check('a command that exited with an error shows a failure mark, not a success mark', /✗/.test(failedText) && !/✓/.test(failedText), failedText.slice(0, 200));
   });
 
+  await step('agent task: pause and resume from the task page', async () => {
+    const created = await page.evaluate(async () => {
+      const r = await fetch('/api/agent/tasks', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ objective: 'MOCK:slow Do twenty small calculations' }) });
+      return r.json();
+    });
+    const id = created.task?.id;
+    if (!id) throw new Error(`task not created: ${JSON.stringify(created).slice(0, 200)}`);
+    await page.goto(`${BASE}/agents/${id}`);
+    await page.click('[data-testid=task-pause]', { timeout: 20000 });
+    await page.waitForSelector('[data-testid=task-state][data-state=PAUSED]', { timeout: 30000 });
+    const stepsAtPause = await page.locator('[data-testid=timeline-step]').count();
+    await page.waitForTimeout(2500);
+    await page.reload();
+    await page.waitForSelector('[data-testid=task-state][data-state=PAUSED]', { timeout: 15000 });
+    const toolStepsPaused = await page.evaluate(async (taskId) => (await (await fetch(`/api/agent/tasks/${taskId}`)).json()).steps?.filter((s) => s.kind === 'tool').length ?? -1, id);
+    await page.waitForTimeout(1500);
+    const toolStepsLater = await page.evaluate(async (taskId) => (await (await fetch(`/api/agent/tasks/${taskId}`)).json()).steps?.filter((s) => s.kind === 'tool').length ?? -1, id);
+    check('clicking Pause stops the task: it stays paused after a reload and runs no further tool calls', toolStepsPaused >= 0 && toolStepsPaused === toolStepsLater && toolStepsPaused < 20, `steps at pause ${stepsAtPause}, tool calls ${toolStepsPaused} → ${toolStepsLater}`);
+    await page.click('[data-testid=task-resume]');
+    await page.waitForSelector('[data-testid=task-state][data-state=COMPLETED]', { timeout: 120000 });
+    const finalTools = await page.evaluate(async (taskId) => (await (await fetch(`/api/agent/tasks/${taskId}`)).json()).steps?.filter((s) => s.kind === 'tool' && s.status === 'ok').length ?? -1, id);
+    check('clicking Resume continues the task to the end without repeating finished calls', finalTools === 20, `successful tool calls ${finalTools}`);
+    const notStarted = await page.locator('[data-testid=task-plan] li[data-status=pending]').count();
+    check('after completion no plan step is still shown as not started', notStarted === 0, `${notStarted} pending`);
+    await page.screenshot({ path: path.join(WORK, 'ui-agent-pause-resume.png'), fullPage: true });
+  });
+
   await step('mobile width', async () => {
     await page.setViewportSize({ width: 390, height: 800 });
     await page.goto(BASE + '/knowledge');

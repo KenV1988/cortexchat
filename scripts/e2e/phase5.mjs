@@ -250,7 +250,8 @@ function makeRepo() {
 
 let failed = false;
 try {
-  start('ollama', ['scripts/dev/mock-ollama.mjs', String(OLLAMA_PORT)], { MOCK_VISION: '1' });
+  // A short delay per scripted agent step leaves time to pause a task from the browser.
+  start('ollama', ['scripts/dev/mock-ollama.mjs', String(OLLAMA_PORT)], { MOCK_VISION: '1', MOCK_AGENT_DELAY_MS: '250' });
   start('web', ['scripts/dev/mock-web.mjs', String(WEB_PORT)]);
   await sleep(700);
   await startApp();

@@ -4,7 +4,7 @@ import { analyzeRecallIntent, interpretMemoryCommand } from '@cortexchat/core';
 import { conversations, messages } from '@cortexchat/db';
 import { eq } from 'drizzle-orm';
 import { executeMemoryCommand } from '../commands.js';
-import { consolidateMemories } from '../consolidation.js';
+import { compileProjectSummary, consolidateMemories, projectSummarySections } from '../consolidation.js';
 import { extractConversationMemories, type ExtractFn } from '../extraction.js';
 import { MemoryGraph } from '../graph.js';
 import { MemoryIngestor, type IngestPolicy, type MemoryCandidate } from '../ingest.js';
@@ -272,6 +272,18 @@ describe('retrieval', () => {
 });
 
 describe('projects', () => {
+  it('gives the project summary as keyed sections, so headings can be shown in the user\'s language, with stored text unchanged', () => {
+    const shop = projects.create({ name: 'Kenshop' });
+    say('Otsustasime kasutada WooCommerce\'i', { projectId: shop.id, kind: 'decision' });
+    say('Lisa käibemaksuarvutus arvele', { projectId: shop.id, kind: 'task' });
+    const sections = projectSummarySections(store, shop.id);
+    expect(sections.map((s) => s.key)).toEqual(['decisions', 'openTasks']);
+    expect(sections[0]!.items).toEqual(['Otsustasime kasutada WooCommerce\'i']);
+    // No English heading is part of the structured form; the plain-text form (prompts) keeps its own.
+    expect(JSON.stringify(sections)).not.toMatch(/Decisions|Open tasks/);
+    expect(compileProjectSummary(store, shop.id)).toContain('Decisions:\n- Otsustasime');
+  });
+
   it('keeps one project\'s memories out of another project\'s conversation', () => {
     const shop = projects.create({ name: 'Kenshop', urls: ['https://kenshop.ee'] });
     const crm = projects.create({ name: 'Northstar CRM' });

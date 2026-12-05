@@ -25,6 +25,7 @@ import { api } from '../../lib/client/api';
 import type { ArtifactRow, CollectionRow } from '../../lib/client/knowledgeTypes';
 import type { ProjectDetail } from '../../lib/client/memoryTypes';
 import { useI18n } from '../../lib/i18n/client';
+import type { MessageKey } from '../../lib/i18n';
 import {
   Button,
   Card,
@@ -339,7 +340,24 @@ export function ProjectWorkspace({ id }: { id: string }) {
                   </h2>
                   {p.summary ? (
                     <>
-                      <p className="text-fg text-sm break-words whitespace-pre-wrap">{p.summary}</p>
+                      {p.summarySections?.length ? (
+                        <div className="space-y-3" data-testid="project-summary">
+                          {p.summarySections.map((sec) => (
+                            <div key={sec.key}>
+                              <h3 className="text-fg-muted text-xs font-semibold">
+                                {t(`projects.overview.sections.${sec.key}` as MessageKey)}
+                              </h3>
+                              <ul className="text-fg mt-1 list-disc space-y-0.5 pl-5 text-sm break-words">
+                                {sec.items.map((item, i) => (
+                                  <li key={i}>{item}</li>
+                                ))}
+                              </ul>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-fg text-sm break-words whitespace-pre-wrap">{p.summary}</p>
+                      )}
                       <p className="text-fg-muted mt-2 text-xs">
                         {t('projects.overview.summaryHint', {
                           date: p.summaryUpdatedAt

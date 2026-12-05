@@ -37,7 +37,12 @@ export const EMPTY_USAGE: TaskUsage = { modelCalls: 0, toolCalls: 0, iterations:
 
 export interface PlanStep {
   title: string;
-  status: 'pending' | 'active' | 'done' | 'skipped';
+  /**
+   * `untracked`: the task ended and nothing recorded whether this step was
+   * carried out. A model-written plan is a guide; its steps are never marked
+   * done without evidence, and they do not stay "not started" after the end.
+   */
+  status: 'pending' | 'active' | 'done' | 'skipped' | 'untracked';
 }
 
 export interface VerificationResult {
@@ -364,6 +369,9 @@ export class AgentStore {
         ...(task.startedAt === undefined && to !== 'CANCELLED' && to !== 'FAILED' ? { startedAt: t } : {}),
         ...(final ? { finishedAt: t } : {}),
         ...(detail.error !== undefined ? { error: detail.error.slice(0, 2000) } : to === 'CREATED' ? { error: null, finishedAt: null } : {}),
+        ...(final && task.plan.some((p) => p.status === 'pending' || p.status === 'active')
+          ? { plan: JSON.stringify(task.plan.map((p) => (p.status === 'pending' || p.status === 'active' ? { ...p, status: 'untracked' as const } : p))) }
+          : {}),
       })
       .where(eq(agentTasks.id, id))
       .run();

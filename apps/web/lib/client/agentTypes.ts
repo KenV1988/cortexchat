@@ -88,7 +88,7 @@ export interface TaskRow {
   profile: string;
   objective: string;
   state: TaskState;
-  plan: Array<{ title: string; status: 'pending' | 'active' | 'done' | 'skipped' }>;
+  plan: Array<{ title: string; status: 'pending' | 'active' | 'done' | 'skipped' | 'untracked' }>;
   budget: Budget;
   usage: Usage;
   verification: Verification[];

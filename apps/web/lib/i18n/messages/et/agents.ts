@@ -225,8 +225,10 @@ export const agents: Shape<typeof en> = {
       active: 'Pooleli',
       done: 'Tehtud',
       skipped: 'Vahele jäetud',
+      untracked: 'Ei jälgitud',
     },
     counts: '{done} / {total} tehtud',
+    untrackedHint: 'Samme ei jälgita ükshaaval. Allolev ajajoon näitab iga tööriista kutset ja selle tulemust.',
   },
 
   usage: {
@@ -248,6 +250,24 @@ export const agents: Shape<typeof en> = {
   },
 
   timeline: {
+    text: {
+      created: 'Ülesanne loodud',
+      noPlan: 'Jätkab ilma plaanita',
+      badPlan: 'Plaan ei olnud korrektne JSON',
+      modelFailed: 'Mudeli kutse ebaõnnestus',
+      badReply: 'Vastus ei olnud kehtiv toiming',
+      closing: 'Andis lõppvastuse',
+      nothingToVerify: 'Deterministlikult pole midagi kontrollida',
+      sentBack: 'Kontroll ei läbinud; saadeti üks kord tööle tagasi',
+      memoryFailed: 'Edenemist ei õnnestunud mällu salvestada',
+      reviewFailed: 'Täiendavat ülevaatust ei saanud teha',
+      plan: { one: 'Plaan, {count} samm', other: 'Plaan, {count} sammu' },
+      plannedSearches: { one: 'Planeeritud {count} otsing', other: 'Planeeritud {count} otsingut' },
+      needsApproval: 'Vajab kinnitust: {detail}',
+      denied: 'Sina keelasid: {detail}',
+      search: 'Otsing: {detail}',
+      read: 'Loetud: {detail}',
+    },
     title: 'Ajajoon',
     hint: 'Iga samm koos tegeliku tulemusega. Ava samm, et näha taotlust ja vastust.',
     empty: 'Midagi pole veel juhtunud.',

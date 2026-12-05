@@ -230,23 +230,38 @@ export function consolidateMemories(deps: { db: Db; store: SqliteMemoryStore; gr
   return report;
 }
 
-/** A short factual digest of a project: decisions, open tasks and key facts, most important first. No model involved. */
-export function compileProjectSummary(store: SqliteMemoryStore, projectId: string, maxChars = 1200): string {
+export type ProjectSummarySection = { key: 'decisions' | 'openTasks' | 'facts'; items: string[] };
+
+/**
+ * The project digest as structured sections: the interface puts the headings
+ * in the user's language; the items are the user's stored memories, unchanged.
+ */
+export function projectSummarySections(store: SqliteMemoryStore, projectId: string): ProjectSummarySection[] {
   const records = store.select({ projectId, limit: 200 }).filter((r) => r.kind !== 'summary' && r.sensitivity === 'normal');
   const top = (kinds: string[], n: number, filter: (r: MemoryRecord) => boolean = () => true) =>
     records
       .filter((r) => kinds.includes(r.kind) && filter(r))
       .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.importance - a.importance || b.updatedAt - a.updatedAt)
       .slice(0, n)
-      .map((r) => `- ${r.content}`);
-  const sections: Array<[string, string[]]> = [
-    ['Decisions', top(['decision'], 5)],
-    ['Open tasks', top(['task'], 6, (r) => r.taskState !== 'done')],
-    ['Facts', top(['fact', 'project', 'entity_relation', 'goal'], 8)],
+      .map((r) => r.content);
+  const sections: ProjectSummarySection[] = [
+    { key: 'decisions', items: top(['decision'], 5) },
+    { key: 'openTasks', items: top(['task'], 6, (r) => r.taskState !== 'done') },
+    { key: 'facts', items: top(['fact', 'project', 'entity_relation', 'goal'], 8) },
   ];
-  const text = sections
-    .filter(([, lines]) => lines.length > 0)
-    .map(([title, lines]) => `${title}:\n${lines.join('\n')}`)
+  return sections.filter((s) => s.items.length > 0);
+}
+
+const SECTION_TITLES: Record<ProjectSummarySection['key'], string> = { decisions: 'Decisions', openTasks: 'Open tasks', facts: 'Facts' };
+
+/**
+ * A short factual digest of a project: decisions, open tasks and key facts, most important first. No model involved.
+ * This plain-text form goes into prompts and the stored project row; the interface shows `projectSummarySections` with
+ * translated headings.
+ */
+export function compileProjectSummary(store: SqliteMemoryStore, projectId: string, maxChars = 1200): string {
+  const text = projectSummarySections(store, projectId)
+    .map((s) => `${SECTION_TITLES[s.key]}:\n${s.items.map((i) => `- ${i}`).join('\n')}`)
     .join('\n\n');
   return text.length > maxChars ? `${text.slice(0, maxChars - 1).trimEnd()}…` : text;
 }

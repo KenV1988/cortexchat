@@ -151,6 +151,8 @@ export interface ProjectRow {
   repository?: string;
   urls: string[];
   summary: string;
+  /** Headings are keys; the interface translates them. Items are stored memory text. */
+  summarySections?: Array<{ key: 'decisions' | 'openTasks' | 'facts'; items: string[] }>;
   summaryUpdatedAt?: number;
   confirmed: boolean;
   createdAt: number;

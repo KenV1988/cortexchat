@@ -219,8 +219,10 @@ export const agents = {
       active: 'In progress',
       done: 'Done',
       skipped: 'Skipped',
+      untracked: 'Not tracked',
     },
     counts: '{done} of {total} done',
+    untrackedHint: 'Steps are not tracked one by one. The timeline below shows each tool call and its result.',
   },
 
   usage: {
@@ -242,6 +244,24 @@ export const agents = {
   },
 
   timeline: {
+    text: {
+      created: 'Task created',
+      noPlan: 'Continuing without a plan',
+      badPlan: 'The plan was not valid JSON',
+      modelFailed: 'The model call failed',
+      badReply: 'The reply was not a valid action',
+      closing: 'Gave a closing answer',
+      nothingToVerify: 'Nothing to verify deterministically',
+      sentBack: 'Verification did not pass; sent back to work once',
+      memoryFailed: 'Progress could not be saved to memory',
+      reviewFailed: 'The supplementary review could not be run',
+      plan: { one: 'Plan with {count} step', other: 'Plan with {count} steps' },
+      plannedSearches: { one: 'Planned {count} search', other: 'Planned {count} searches' },
+      needsApproval: 'Needs approval: {detail}',
+      denied: 'Denied by you: {detail}',
+      search: 'Search: {detail}',
+      read: 'Read: {detail}',
+    },
     title: 'Timeline',
     hint: 'Every step with its actual result. Open a step to see the request and what came back.',
     empty: 'Nothing has happened yet.',

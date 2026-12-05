@@ -3,6 +3,7 @@
 import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useState } from 'react';
 import type { StepRow } from '../../lib/client/agentTypes';
+import { stepSummary } from '../../lib/client/stepSummary';
 import type { MessageKey } from '../../lib/i18n';
 import { useI18n } from '../../lib/i18n/client';
 import { Checkbox, cn } from '../ui';
@@ -158,7 +159,7 @@ function StepItem({ step, approval }: { step: StepRow; approval: Approval | unde
                 ]
               </span>
             )}
-            <span className="text-fg break-words">{step.summary}</span>
+            <span className="text-fg break-words">{stepSummary(t, step.summary)}</span>
           </span>
           {step.status !== 'ok' && (
             <span

@@ -335,6 +335,7 @@ export function AgentTaskView({ id }: { id: string }) {
         : 'info';
 
   const planDone = task.plan.filter((p) => p.status === 'done').length;
+  const planUntracked = task.plan.some((p) => p.status === 'untracked');
 
   return (
     <Page width="wide">
@@ -584,11 +585,18 @@ export function AgentTaskView({ id }: { id: string }) {
                   <h2 id="plan-title" className="text-fg text-md font-semibold">
                     {t('agents.plan.title')}
                   </h2>
-                  <span className="text-fg-muted text-xs tabular-nums">
-                    {t('agents.plan.counts', { done: planDone, total: task.plan.length })}
-                  </span>
+                  {!planUntracked && (
+                    <span className="text-fg-muted text-xs tabular-nums">
+                      {t('agents.plan.counts', { done: planDone, total: task.plan.length })}
+                    </span>
+                  )}
                 </div>
                 <p className="text-fg-muted mt-0.5 text-xs">{t('agents.plan.hint')}</p>
+                {planUntracked && (
+                  <p className="text-fg-muted mt-0.5 text-xs" data-testid="plan-untracked">
+                    {t('agents.plan.untrackedHint')}
+                  </p>
+                )}
                 <ol className="mt-2 space-y-1.5">
                   {task.plan.map((p, i) => (
                     <li key={i} className="flex items-start gap-2 text-sm" data-status={p.status}>
@@ -597,7 +605,7 @@ export function AgentTaskView({ id }: { id: string }) {
                       </span>
                       <span
                         className={
-                          p.status === 'done' || p.status === 'skipped'
+                          p.status === 'done' || p.status === 'skipped' || p.status === 'untracked'
                             ? 'text-fg-muted min-w-0 flex-1 break-words'
                             : p.status === 'active'
                               ? 'text-fg min-w-0 flex-1 font-medium break-words'

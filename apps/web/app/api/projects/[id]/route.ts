@@ -1,6 +1,6 @@
 import { and, desc, eq, isNull } from 'drizzle-orm';
 import { conversations } from '@cortexchat/db';
-import { compileProjectSummary } from '@cortexchat/memory';
+import { compileProjectSummary, projectSummarySections } from '@cortexchat/memory';
 import { z } from 'zod';
 import { getDb } from '../../../../lib/server/db';
 import { PublicError, readJson, route } from '../../../../lib/server/http';
@@ -26,7 +26,7 @@ export const GET = route('api/projects/[id]', async (_req: Request, context: Rou
     memory.select({ projectId: id, ...(kinds ? { kinds } : {}), limit: 100, ...extra }).map((r) => presentMemory(r, names));
   return Response.json({
     // The summary is compiled from what is stored now, so a memory deleted since the last tidy-up is not in it.
-    project: { ...project, summary: compileProjectSummary(memory, id) },
+    project: { ...project, summary: compileProjectSummary(memory, id), summarySections: projectSummarySections(memory, id) },
     stats: store.stats(id),
     conversations: getDb()
       .select({ id: conversations.id, title: conversations.title, updatedAt: conversations.updatedAt })

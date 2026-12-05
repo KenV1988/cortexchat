@@ -31,7 +31,7 @@
     "@radix-ui/react-tabs": "^1.2.1",
     "@radix-ui/react-tooltip": "^1.4.1",
     "@tanstack/react-virtual": "3.14.26",
-    "better-sqlite3": "^12.11.1",
+    "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.2",
     "highlight.js": "^11.10.0",
     "katex": "^0.19.1",

@@ -21,7 +21,7 @@
     "migrate": "tsx src/migrate.ts"
   },
   "dependencies": {
-    "better-sqlite3": "^12.11.1",
+    "better-sqlite3": "^13.2.0",
     "drizzle-orm": "^0.45.2"
   },
   "devDependencies": {

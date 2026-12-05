@@ -60,6 +60,7 @@ export const projects: Shape<typeof en> = {
     settings: 'Seaded',
   },
   overview: {
+    sections: { decisions: 'Otsused', openTasks: 'Lahtised ülesanded', facts: 'Faktid' },
     summary: 'Kokkuvõte',
     summaryHint:
       'Koostatud selle projekti salvestatud mälestustest{date}; mudel seda ei kirjutanud.',

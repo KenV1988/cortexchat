@@ -10,7 +10,7 @@ export { MemoryRetriever, renderMemoryLine, RECALL_DEFAULTS } from './recall.js'
 export type { RecallRequest, RecallResult, RecalledMemory, RecallReason } from './recall.js';
 export { extractConversationMemories, parseExtractionReply, groundCandidate, buildExtractionPrompt, supportIn, EXTRACTION_SCHEMA, EXTRACTION_LIMITS } from './extraction.js';
 export type { ExtractFn, ExtractionRequest, ExtractionRun, ExtractionDeps, DropReason, ExtractedItem } from './extraction.js';
-export { consolidateMemories, compileProjectSummary } from './consolidation.js';
+export { consolidateMemories, compileProjectSummary, projectSummarySections, type ProjectSummarySection } from './consolidation.js';
 export type { ConsolidationOptions, ConsolidationReport } from './consolidation.js';
 export { executeMemoryCommand } from './commands.js';
 export type { CommandContext, CommandResult, CommandAction, MemoryMode } from './commands.js';

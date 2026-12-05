@@ -2,14 +2,17 @@
 /**
  * Builds the CortexChat desktop application from this repository:
  * packages -> production web build -> self-contained web bundle ->
- * desktop shell dependencies -> better-sqlite3 rebuilt for Electron ->
- * installer (Windows: NSIS .exe) -> SHA-256 checksums.
+ * desktop shell dependencies -> native-module checks -> installer (Windows:
+ * NSIS .exe) -> SHA-256 checksums.
  *
  * Used by the Windows launcher (installers/windows/build-installer.bat) and
- * by CI (.github/workflows/windows-desktop.yml), so both run the same steps.
+ * by CI (.github/workflows/windows-desktop.yml, release-windows.yml), so all
+ * run the same steps.
  *
  *   node scripts/build-desktop.mjs                 installer for this OS (Windows: NSIS)
  *   node scripts/build-desktop.mjs --dir           unpacked application only (any OS; used for tests)
+ *   node scripts/build-desktop.mjs --win           Windows x64 installer from Linux or macOS (cross-build;
+ *                                                  the result has NOT run on Windows until someone runs it there)
  *   node scripts/build-desktop.mjs --also-version 0.5.99   a second installer with another version (CI upgrade test)
  *   node scripts/build-desktop.mjs --skip-install  reuse installed dependencies
  *
@@ -17,10 +20,13 @@
  * only inside this repository (dist-deploy/, apps/desktop/dist*). It never
  * touches an installed CortexChat or its data in %APPDATA%.
  *
- * Native modules: the web bundle is deployed with real file copies
- * (package-import-method=copy, flat node_modules without links). The Electron
- * build of better-sqlite3 then replaces only the bundle's copy; the workspace copy that tests and
- * `pnpm start` use stays built for Node. Both are checked at the end.
+ * Native modules: every native module in the bundle uses Node-API, so one
+ * binary loads in Node and in Electron. better-sqlite3 (13+) ships those
+ * binaries for every platform inside its npm package; nothing is rebuilt
+ * for Electron and no C++ compiler is needed. The bundle is deployed with
+ * real file copies in a flat layout, so it shares no file with the
+ * workspace. For a cross-build the Windows variants of the platform
+ * packages (sharp, canvas) are added at the exact versions the bundle pins.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -41,6 +47,9 @@ const option = (name) => {
   return i >= 0 ? argv[i + 1] : undefined;
 };
 const DIR_ONLY = flag('--dir');
+const CROSS_WIN = flag('--win') && !WIN;
+const TARGET = WIN || CROSS_WIN ? 'win32' : process.platform;
+const TARGET_ARCH = 'x64';
 const SKIP_INSTALL = flag('--skip-install');
 const ALSO_VERSION = option('--also-version');
 if (ALSO_VERSION !== undefined && !/^\d+\.\d+\.\d+$/.test(ALSO_VERSION)) fail('--also-version needs a version like 0.5.99');
@@ -82,7 +91,7 @@ function capture(cmd, args, opts = {}) {
 // ---------- prerequisites ----------
 step('Checking prerequisites');
 const [major] = process.versions.node.split('.').map(Number);
-if (major < 20) fail(`Node.js ${process.versions.node} is too old; install Node.js 22 LTS (20 is the minimum).`);
+if (major < 22) fail(`Node.js ${process.versions.node} is too old; install Node.js 22 LTS or newer from https://nodejs.org (22 is the minimum).`);
 console.log(`Node.js ${process.versions.node}`);
 
 const wantedPnpm = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')).packageManager?.replace(/^pnpm@/, '') ?? '9.12.0';
@@ -98,6 +107,35 @@ if (!direct || !direct.startsWith(wantedPnpm.split('.')[0] + '.')) {
 const pnpm = (args, opts) => run(PNPM[0], [...PNPM.slice(1), ...args], { ...opts, env: { COREPACK_ENABLE_DOWNLOAD_PROMPT: '0', ...(opts?.env ?? {}) } });
 
 if (!capture('npm', ['--version'])) fail('npm was not found (it comes with Node.js).');
+
+// The installer is for 64-bit Windows on Intel/AMD processors; Node on another architecture would bundle the wrong binaries.
+if (TARGET === 'win32' && process.arch !== 'x64') fail(`this Node.js is for ${process.arch}; the Windows installer is built for x64. Install the x64 version of Node.js 22 LTS.`);
+console.log(`Architecture: ${process.arch}`);
+
+// Git is not needed to build, but says which version of the code this is.
+const gitBranch = capture('git', ['rev-parse', '--abbrev-ref', 'HEAD']);
+if (!gitBranch) console.log('Git: not found or not a Git checkout (fine; the version of the code cannot be shown).');
+else {
+  const commit = capture('git', ['rev-parse', '--short', 'HEAD']);
+  const dirty = capture('git', ['status', '--porcelain', '--untracked-files=no']);
+  console.log(`Code: branch ${gitBranch}, commit ${commit}${dirty ? ' (with local changes)' : ''}`);
+  if (process.env.CORTEXCHAT_EXPECT_BRANCH && process.env.CORTEXCHAT_EXPECT_BRANCH !== gitBranch) {
+    fail(`this checkout is on branch ${gitBranch}, not ${process.env.CORTEXCHAT_EXPECT_BRANCH}. Run: git checkout ${process.env.CORTEXCHAT_EXPECT_BRANCH}`);
+  }
+}
+
+// Native modules ship as prebuilt Node-API binaries; no C++ compiler is needed. Downloads come from these hosts.
+if (!SKIP_INSTALL || !fs.existsSync(path.join(DESKTOP, 'node_modules', 'electron', 'dist'))) {
+  for (const url of ['https://registry.npmjs.org/', 'https://github.com/']) {
+    const host = new URL(url).host;
+    try {
+      const res = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(15000) });
+      console.log(`Network: ${host} reachable (HTTP ${res.status})`);
+    } catch (error) {
+      fail(`${host} cannot be reached (${error.cause?.code ?? error.message}). The first build downloads packages and Electron from it; check the internet connection, proxy or firewall.`);
+    }
+  }
+}
 
 if (typeof fs.statfsSync === 'function') {
   const s = fs.statfsSync(REPO);
@@ -141,35 +179,44 @@ run('npm', ['ci', '--no-audit', '--no-fund'], { cwd: DESKTOP });
 // Newer Electron packages fetch their binary on first use instead of at install; fetch it now (from GitHub releases).
 if (!fs.existsSync(path.join(DESKTOP, 'node_modules', 'electron', 'path.txt'))) run(process.execPath, [path.join('node_modules', 'electron', 'install.js')], { cwd: DESKTOP });
 
-step('Fetching the Electron build of better-sqlite3 for the bundle');
-// Only the bundle's own copy is replaced. (@electron/rebuild was not used: it also
-// walks up into the repository's node_modules and rebuilt the workspace copy that
-// the tests and `pnpm start` load in Node.)
-const electronVersion = JSON.parse(fs.readFileSync(path.join(DESKTOP, 'node_modules', 'electron', 'package.json'), 'utf8')).version;
-const sqliteDir = path.join(DEPLOY, 'node_modules', 'better-sqlite3');
-const prebuildInstall = path.join(DEPLOY, 'node_modules', 'prebuild-install', 'bin.js');
-const target = ['--runtime', 'electron', '--target', electronVersion, '--arch', process.arch, '--platform', process.platform];
-const fetched = fs.existsSync(prebuildInstall) && spawnSync(process.execPath, [prebuildInstall, ...target, '--verbose'], { cwd: sqliteDir, stdio: 'inherit' }).status === 0;
-if (fetched) console.log(`Ready-made better-sqlite3 for Electron ${electronVersion} installed in the bundle.`);
-else {
-  console.log('No ready-made build could be downloaded; compiling (needs Visual Studio Build Tools with the C++ workload on Windows).');
-  run(process.execPath, [path.join(DESKTOP, 'node_modules', 'node-gyp', 'bin', 'node-gyp.js'), 'rebuild', '--release', `--target=${electronVersion}`, `--arch=${process.arch}`, '--dist-url=https://electronjs.org/headers'], { cwd: sqliteDir });
+if (CROSS_WIN) {
+  step('Adding the Windows x64 variants of platform-specific native packages (cross-build)');
+  addTargetVariants('win32-x64');
 }
 
-step('Checking native modules for both runtimes');
-const electronBin = path.join(DESKTOP, 'node_modules', 'electron', 'dist', WIN ? 'electron.exe' : process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron');
+step('Checking native modules');
+const electronVersion = JSON.parse(fs.readFileSync(path.join(DESKTOP, 'node_modules', 'electron', 'package.json'), 'utf8')).version;
+const sqlitePrebuild = path.join(DEPLOY, 'node_modules', 'better-sqlite3', 'prebuilds', `${TARGET}-${TARGET_ARCH}.node`);
+if (!fs.existsSync(sqlitePrebuild)) fail(`the bundle has no better-sqlite3 binary for ${TARGET}-${TARGET_ARCH} (better-sqlite3 13 or newer ships one)`);
+if (fs.existsSync(path.join(DEPLOY, 'node_modules', 'better-sqlite3', 'build', 'Release', 'better_sqlite3.node'))) {
+  fail('the bundle has a compiled better-sqlite3 that would be loaded instead of the shipped Node-API binary; delete dist-deploy and build again');
+}
+for (const pkg of TARGET === 'win32' ? ['@img/sharp-win32-x64', '@napi-rs/canvas-win32-x64-msvc'] : []) {
+  if (!fs.existsSync(path.join(DEPLOY, 'node_modules', ...pkg.split('/'), 'package.json'))) fail(`the bundle is missing ${pkg}`);
+}
 const probe = "const D=require(require.resolve('better-sqlite3',{paths:[process.cwd()]}));new D(':memory:').prepare('select 1').get();console.log('ok')";
-const electronOk = spawnSync(electronBin, ['-e', probe], { cwd: DEPLOY, encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
-if (electronOk.status !== 0 || !/ok/.test(electronOk.stdout)) fail(`the bundle's better-sqlite3 does not load in Electron:\n${electronOk.stderr}`);
-console.log('Bundle: loads in Electron.');
+if (TARGET === process.platform) {
+  const electronBin = path.join(DESKTOP, 'node_modules', 'electron', 'dist', WIN ? 'electron.exe' : process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron');
+  const electronOk = spawnSync(electronBin, ['-e', probe], { cwd: DEPLOY, encoding: 'utf8', env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } });
+  if (electronOk.status !== 0 || !/ok/.test(electronOk.stdout)) fail(`the bundle's better-sqlite3 does not load in Electron ${electronVersion}:\n${electronOk.stderr}`);
+  console.log(`Bundle: better-sqlite3 loads in Electron ${electronVersion}.`);
+} else console.log(`Bundle: Windows binaries present; they cannot be loaded on ${process.platform}, so loading them is left to Windows.`);
 const nodeOk = spawnSync(process.execPath, ['-e', probe], { cwd: path.join(REPO, 'apps', 'web'), encoding: 'utf8' });
-if (nodeOk.status !== 0) fail(`the workspace copy of better-sqlite3 no longer loads in Node (it must not be changed by the Electron rebuild):\n${nodeOk.stderr}`);
-console.log('Workspace: still loads in Node.');
+if (nodeOk.status !== 0) fail(`the workspace copy of better-sqlite3 does not load in Node:\n${nodeOk.stderr}`);
+console.log('Workspace: loads in Node.');
 
 // ---------- package ----------
-if (!DIR_ONLY && !WIN) fail('an installer can only be built on Windows; use --dir elsewhere');
-const builderTarget = DIR_ONLY ? ['--dir'] : ['--win', 'nsis'];
-step(DIR_ONLY ? 'Packaging the unpacked application' : 'Building the Windows installer (unsigned)');
+if (CROSS_WIN) {
+  // electron-builder writes the program's icon and version with a Windows tool and creates the uninstaller by running
+  // the installer, both through Wine; without a working Wine no Windows package can be finished here.
+  const wine = spawnSync('wine', ['cmd', '/c', 'exit', '0'], { encoding: 'utf8', env: { ...process.env, WINEDEBUG: '-all' }, timeout: 120000 });
+  if (wine.status !== 0) {
+    fail('a Windows package can be built on ' + process.platform + ' only with a working Wine (https://electron.build/multi-platform-build), and Wine ' + (wine.error ? 'is not installed' : 'did not run (exit ' + (wine.status ?? wine.signal) + ')') + ' here. Build on Windows instead: installers\\windows\\build-installer.bat');
+  }
+}
+if (!DIR_ONLY && TARGET !== 'win32') fail('an installer is built for Windows only: run this on Windows, add --win for a cross-build, or use --dir');
+const builderTarget = DIR_ONLY ? ['--dir', ...(CROSS_WIN ? ['--win', '--x64'] : [])] : ['--win', 'nsis', '--x64'];
+step(DIR_ONLY ? 'Packaging the unpacked application' : `Building the Windows installer (unsigned${CROSS_WIN ? ', cross-built on ' + process.platform : ''})`);
 for (const d of ['dist', 'dist-old']) fs.rmSync(path.join(DESKTOP, d), { recursive: true, force: true });
 run('npx', ['--no-install', 'electron-builder', ...builderTarget, '--publish', 'never'], { cwd: DESKTOP, env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
 if (ALSO_VERSION && !DIR_ONLY) {
@@ -196,3 +243,39 @@ console.log(`Size:      ${mb} MB`);
 console.log(`SHA-256:   ${hash}`);
 console.log(`Checksum file: ${path.join(DESKTOP, 'dist', 'SHA256SUMS.txt')}`);
 console.log('\nThis is an UNSIGNED development build. Windows SmartScreen will warn before it runs.');
+if (CROSS_WIN) console.log(`It was built on ${process.platform}. It has not run on Windows until someone installs and checks it there.`);
+
+/**
+ * For a cross-build: puts the target's variant of each platform-specific
+ * package into the bundle, at the exact version the parent package pins.
+ * Fetched with `npm pack` from the npm registry and unpacked in place.
+ */
+function addTargetVariants(suffix) {
+  const nm = path.join(DEPLOY, 'node_modules');
+  const parents = [];
+  for (const entry of fs.readdirSync(nm)) {
+    const dirs = entry.startsWith('@') ? fs.readdirSync(path.join(nm, entry)).map((d) => path.join(entry, d)) : [entry];
+    for (const d of dirs) {
+      const file = path.join(nm, d, 'package.json');
+      if (fs.existsSync(file)) parents.push(JSON.parse(fs.readFileSync(file, 'utf8')));
+    }
+  }
+  const tmp = fs.mkdtempSync(path.join(REPO, 'dist-deploy', 'variants-'));
+  for (const parent of parents) {
+    for (const [name, version] of Object.entries(parent.optionalDependencies ?? {})) {
+      // @next/swc compiles source; it is needed to build, not to run the bundle.
+      if (!name.endsWith(suffix) && !name.endsWith(`${suffix}-msvc`)) continue;
+      if (name.startsWith('@next/swc')) continue;
+      const dest = path.join(nm, ...name.split('/'));
+      if (fs.existsSync(path.join(dest, 'package.json'))) continue;
+      const out = spawnSync('npm', ['pack', `${name}@${version}`, '--pack-destination', tmp, '--silent'], { encoding: 'utf8' });
+      const tgz = out.status === 0 ? path.join(tmp, out.stdout.trim().split('\n').pop()) : '';
+      if (!tgz || !fs.existsSync(tgz)) fail(`could not fetch ${name}@${version} for the Windows bundle`);
+      fs.mkdirSync(dest, { recursive: true });
+      const untar = spawnSync('tar', ['-xzf', tgz, '-C', dest, '--strip-components=1'], { stdio: 'inherit' });
+      if (untar.status !== 0) fail(`could not unpack ${name}`);
+      console.log(`added ${name}@${version} (for ${parent.name})`);
+    }
+  }
+  fs.rmSync(tmp, { recursive: true, force: true });
+}

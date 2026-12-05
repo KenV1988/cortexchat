@@ -56,6 +56,7 @@ export const projects = {
     settings: 'Settings',
   },
   overview: {
+    sections: { decisions: 'Decisions', openTasks: 'Open tasks', facts: 'Facts' },
     summary: 'Summary',
     summaryHint: 'Compiled from this project’s stored memories{date}; no model wrote it.',
     summaryDate: ' on {date}',

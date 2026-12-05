@@ -3,7 +3,7 @@
 //
 // Talks to the Ollama that is running on THIS computer and checks, with
 // real model calls, the behaviour cortexchat depends on. It is the proof
-// that mocked tests cannot give. Plain Node (20+), no dependencies.
+// that mocked tests cannot give. Plain Node (22+), no dependencies.
 //
 //   node scripts/verify-runtime.mjs                 test up to 2 installed chat models (smallest first)
 //   node scripts/verify-runtime.mjs --model NAME    test one model (repeatable)
@@ -15,6 +15,20 @@
 //   node scripts/verify-runtime.mjs --app URL --projects    a project with instructions and a conversation in it (then deleted)
 //   node scripts/verify-runtime.mjs --app URL --artifacts   a Word and an Excel file generated and downloaded (then deleted)
 //   node scripts/verify-runtime.mjs --out FILE      report path (default cortexchat-verify-report.json)
+//   node scripts/verify-runtime.mjs --no-models     skip the per-model checks (used for the second half after a restart)
+//   node scripts/verify-runtime.mjs --app URL --memory-eval write --state FILE
+//   node scripts/verify-runtime.mjs --app URL --memory-eval read  --state FILE
+//                                                   practical memory evaluation in two halves, with an app restart
+//                                                   in between (check-cortexchat does the restart in a temporary profile)
+//
+// Per model it also measures: cold and warm start, load time, time to first
+// output, prompt processing and generation speed, how much of the context
+// window a long prompt used, memory and graphics memory in use, CPU or GPU
+// placement, the extra cost of reasoning and of tool definitions; and it
+// writes hardware-aware suggestions computed from those numbers.
+//
+// Statuses: PASS, FAIL, SKIPPED (not asked for / not applicable),
+// UNAVAILABLE (cannot be measured on this computer or runtime).
 //
 // It never downloads a model, never changes a setting, runs one model call
 // at a time, and unloads each model when it is done with it. The report
@@ -51,14 +65,16 @@ const report = {
   checks: [],
   models: [],
   app: null,
-  summary: { passed: 0, failed: 0, skipped: 0, realRuntimeVerified: false },
+  summary: { passed: 0, failed: 0, skipped: 0, unavailable: 0, realRuntimeVerified: false },
+  recommendations: [],
 };
 
 const freeMb = () => Math.round(os.freemem() / 1048576);
+const MARK = { pass: 'PASS', fail: 'FAIL', skip: 'SKIPPED', unavailable: 'UNAVAILABLE' };
 function record(list, name, status, detail = {}) {
-  list.push({ name, status, ...detail });
-  report.summary[status === 'pass' ? 'passed' : status === 'fail' ? 'failed' : 'skipped']++;
-  const mark = status === 'pass' ? 'PASS' : status === 'fail' ? 'FAIL' : 'SKIP';
+  list.push({ name, status, result: MARK[status], ...detail });
+  report.summary[status === 'pass' ? 'passed' : status === 'fail' ? 'failed' : status === 'unavailable' ? 'unavailable' : 'skipped']++;
+  const mark = MARK[status];
   const extra = detail.note ? ` — ${detail.note}` : detail.error ? ` — ${detail.error}` : '';
   console.log(`  [${mark}] ${name}${extra}`);
 }
@@ -106,6 +122,7 @@ async function chat(model, messages, extra = {}, { signal, onFirst } = {}) {
   }
   const totalMs = Math.round(performance.now() - started);
   const evalSeconds = final?.eval_duration ? final.eval_duration / 1e9 : undefined;
+  const promptSeconds = final?.prompt_eval_duration ? final.prompt_eval_duration / 1e9 : undefined;
   return {
     text,
     thinking,
@@ -118,6 +135,8 @@ async function chat(model, messages, extra = {}, { signal, onFirst } = {}) {
     promptTokens: final?.prompt_eval_count,
     outputTokens: final?.eval_count,
     tokensPerSecond: evalSeconds && final?.eval_count ? Math.round((final.eval_count / evalSeconds) * 10) / 10 : undefined,
+    promptMs: promptSeconds !== undefined ? Math.round(promptSeconds * 1000) : undefined,
+    promptTokensPerSecond: promptSeconds && final?.prompt_eval_count ? Math.round(final.prompt_eval_count / promptSeconds) : undefined,
   };
 }
 
@@ -138,6 +157,35 @@ async function testModel(name, capabilities) {
   report.models.push(entry);
   const m = entry.measurements;
   const before = freeMb();
+  // Lowest free system memory while this model is tested: the peak it (and everything else) used.
+  let lowestFree = before;
+  let peakVramMb = 0;
+  const sampler = setInterval(() => { lowestFree = Math.min(lowestFree, freeMb()); }, 250);
+  const samplePs = async () => {
+    try {
+      const loaded = ((await getJson('/api/ps')).models ?? []).find((x) => x.name === name || x.name === `${name}:latest`);
+      if (loaded?.size_vram) peakVramMb = Math.max(peakVramMb, Math.round(loaded.size_vram / 1048576));
+    } catch {
+      // measurement only
+    }
+  };
+  try {
+    await testModelSteps();
+  } finally {
+    clearInterval(sampler);
+    m.peakSystemMemoryUsedMb = Math.round(os.totalmem() / 1048576) - lowestFree;
+    m.peakModelVramMb = peakVramMb || null;
+  }
+
+  async function testModelSteps() {
+  // 0. Cold start is measured only when the model is not already in memory; a model another program loaded is left alone.
+  let wasLoaded = false;
+  try {
+    wasLoaded = ((await getJson('/api/ps')).models ?? []).some((x) => x.name === name || x.name === `${name}:latest`);
+  } catch {
+    // reported below by the first call
+  }
+  m.coldStartMeasured = !wasLoaded;
 
   // 1. Loads and answers, inside an explicit context window.
   let first;
@@ -149,6 +197,22 @@ async function testModel(name, capabilities) {
     record(entry.checks, 'loads and answers', 'fail', { error: String(error.message ?? error).slice(0, 300) });
     await unload(name);
     return;
+  }
+  await samplePs();
+  if (wasLoaded) {
+    record(entry.checks, 'cold start', 'unavailable', { note: 'the model was already in memory (loaded by another program or an earlier call); it was not unloaded to measure this' });
+  } else {
+    m.coldStartMs = first.totalMs;
+    m.coldTtftMs = first.ttftMs;
+    record(entry.checks, 'cold start', 'pass', { kind: 'measurement', note: `${first.totalMs} ms to the end of a one-word answer, of which loading ${first.loadMs ?? '?'} ms` });
+  }
+  try {
+    const warm = await chat(name, [{ role: 'user', content: 'Reply with exactly one word: OK' }], capabilities.includes('thinking') ? { think: false } : {});
+    m.warmTtftMs = warm.ttftMs;
+    m.warmTotalMs = warm.totalMs;
+    record(entry.checks, 'warm start', warm.finished ? 'pass' : 'fail', { kind: 'measurement', note: `first output ${warm.ttftMs} ms, whole answer ${warm.totalMs} ms, loading ${warm.loadMs ?? '?'} ms` });
+  } catch (error) {
+    record(entry.checks, 'warm start', 'fail', { error: String(error.message ?? error).slice(0, 200) });
   }
 
   // 2. Ollama really allocated the context window that was asked for, and reports where the model sits.
@@ -179,6 +243,20 @@ async function testModel(name, capabilities) {
     record(entry.checks, 'sustained generation', long.finished && long.text.trim().length > 40 ? 'pass' : 'fail', { note: `${long.outputTokens ?? '?'} tokens${long.tokensPerSecond ? ` at ${long.tokensPerSecond} tokens/s` : ''}` });
   } catch (error) {
     record(entry.checks, 'sustained generation', 'fail', { error: String(error.message ?? error).slice(0, 200) });
+  }
+
+  // 3b. Prompt processing speed and context use, on a long synthetic prompt (about half the window).
+  try {
+    const lines = Array.from({ length: 160 }, (_, i) => `Line ${i + 1}: the warehouse recorded ${(i * 37) % 101} boxes on shelf ${String.fromCharCode(65 + (i % 26))}.`);
+    const out = await chat(name, [{ role: 'user', content: `${lines.join('\n')}\n\nHow many lines are above? Answer with the number only.` }], { ...(capabilities.includes('thinking') ? { think: false } : {}), options: { num_predict: 16 } });
+    m.longPromptTokens = out.promptTokens;
+    m.promptTokensPerSecond = out.promptTokensPerSecond;
+    m.longPromptMs = out.promptMs;
+    m.contextUtilization = out.promptTokens ? Math.round((out.promptTokens / NUM_CTX) * 100) / 100 : null;
+    await samplePs();
+    record(entry.checks, 'prompt processing', out.finished && out.promptTokens ? 'pass' : 'fail', { kind: 'measurement', note: `${out.promptTokens ?? '?'} prompt tokens (${Math.round((m.contextUtilization ?? 0) * 100)}% of the ${NUM_CTX}-token window) in ${out.promptMs ?? '?'} ms${out.promptTokensPerSecond ? `, ${out.promptTokensPerSecond} tokens/s` : ''}` });
+  } catch (error) {
+    record(entry.checks, 'prompt processing', 'fail', { error: String(error.message ?? error).slice(0, 200) });
   }
 
   // 4. Estonian in, Estonian letters out (not a quality score — only that the text survives).
@@ -256,6 +334,11 @@ async function testModel(name, capabilities) {
       const callMade = out.toolCalls.find((c) => c.function?.name === 'get_weather');
       const city = callMade && (typeof callMade.function.arguments === 'string' ? JSON.parse(callMade.function.arguments) : callMade.function.arguments)?.city;
       record(entry.checks, 'tool call', callMade && /tallinn/i.test(String(city)) ? 'pass' : 'fail', { note: callMade ? `get_weather(city=${JSON.stringify(city)})` : 'no tool call was returned' });
+      const plain = await chat(name, [{ role: 'user', content: 'What is the weather in Tallinn right now? Use the tool.' }], capabilities.includes('thinking') ? { think: false } : {});
+      m.toolDefinitionPromptTokens = out.promptTokens !== undefined && plain.promptTokens !== undefined ? out.promptTokens - plain.promptTokens : null;
+      m.toolCallMs = out.totalMs;
+      m.sameQuestionWithoutToolsMs = plain.totalMs;
+      record(entry.checks, 'tool-call overhead', 'pass', { kind: 'measurement', note: `one tool definition added ${m.toolDefinitionPromptTokens ?? '?'} prompt tokens; the tool call took ${out.totalMs} ms, the same question without tools ${plain.totalMs} ms` });
     } catch (error) {
       record(entry.checks, 'tool call', 'fail', { error: String(error.message ?? error).slice(0, 200) });
     }
@@ -268,6 +351,12 @@ async function testModel(name, capabilities) {
     try {
       const out = await chat(name, [{ role: 'user', content: 'What is 17 * 23? Think, then answer with the number.' }], { think: true, options: { num_predict: 600 } });
       record(entry.checks, 'thinking output separate from the answer', out.thinking.length > 0 && /391/.test(out.text) ? 'pass' : 'fail', { note: `${out.thinking.length} characters of reasoning; answer ${/391/.test(out.text) ? 'correct (391)' : 'did not contain 391'}` });
+      const direct = await chat(name, [{ role: 'user', content: 'What is 17 * 23? Answer with the number.' }], { think: false, options: { num_predict: 600 } });
+      m.reasoningMs = out.totalMs;
+      m.withoutReasoningMs = direct.totalMs;
+      m.reasoningOutputTokens = out.outputTokens;
+      m.withoutReasoningOutputTokens = direct.outputTokens;
+      record(entry.checks, 'reasoning overhead', 'pass', { kind: 'measurement', note: `with reasoning ${out.totalMs} ms / ${out.outputTokens ?? '?'} tokens; without ${direct.totalMs} ms / ${direct.outputTokens ?? '?'} tokens; answer without reasoning ${/391/.test(direct.text) ? 'correct' : 'wrong'}` });
     } catch (error) {
       record(entry.checks, 'thinking output separate from the answer', 'fail', { error: String(error.message ?? error).slice(0, 200) });
     }
@@ -290,7 +379,11 @@ async function testModel(name, capabilities) {
     record(entry.checks, 'cancel mid-answer, then answer again', 'fail', { error: String(error.message ?? error).slice(0, 200) });
   }
 
-  // 9. Unload on request (what cortexchat does to make room).
+  // 9. Unload on request (what cortexchat does to make room) — not for a model another program had loaded.
+  if (wasLoaded) {
+    record(entry.checks, 'unloads on request', 'skip', { note: 'the model was in memory before this run; it is left loaded' });
+    return;
+  }
   try {
     await unload(name);
     await new Promise((r) => setTimeout(r, 1500));
@@ -299,6 +392,7 @@ async function testModel(name, capabilities) {
     record(entry.checks, 'unloads on request', still ? 'fail' : 'pass', still ? { error: 'still listed by /api/ps' } : {});
   } catch (error) {
     record(entry.checks, 'unloads on request', 'fail', { error: String(error.message ?? error).slice(0, 200) });
+  }
   }
 }
 
@@ -333,7 +427,7 @@ async function main() {
   report.ollama.cloudBackedModelsListed = tags.length - local.length;
   record(report.checks, 'local chat model installed', chatModels.length > 0 ? 'pass' : 'fail', { note: chatModels.length ? chatModels.map((t) => t.name).join(', ') : 'none — install one first (cortexchat: /setup)' });
 
-  const selected = wanted.length ? chatModels.filter((t) => wanted.includes(t.name) || wanted.includes(t.name.replace(/:latest$/, ''))) : flag('--all') ? chatModels : chatModels.slice(0, 2);
+  const selected = flag('--no-models') ? [] : wanted.length ? chatModels.filter((t) => wanted.includes(t.name) || wanted.includes(t.name.replace(/:latest$/, ''))) : flag('--all') ? chatModels : chatModels.slice(0, 2);
   for (const name of wanted) {
     if (!selected.some((t) => t.name === name || t.name.replace(/:latest$/, '') === name)) record(report.checks, `model ${name} is installed`, 'fail', { error: 'not installed, or not a local chat model' });
   }
@@ -401,6 +495,8 @@ async function main() {
     if (flag('--documents')) await documentCheck();
     else record(report.app.checks, 'document round trip', 'skip', { note: 'add --documents to store, search, ask about and delete one small synthetic document' });
     if (flag('--memory')) await memoryCheck();
+    const evalPhase = values('--memory-eval')[0];
+    if (evalPhase === 'write' || evalPhase === 'read') await memoryEval(evalPhase, values('--state')[0] ?? 'cortexchat-memory-eval.json');
     if (flag('--projects')) await projectCheck();
     if (flag('--artifacts')) await artifactCheck();
     if (flag('--agent')) await agentCheck();
@@ -673,10 +769,127 @@ async function agentCheck() {
   }
 }
 
+/**
+ * Suggestions computed from what was measured on this computer. Each says
+ * which number it rests on. Nothing is changed and nothing is downloaded.
+ */
+function recommend() {
+  const out = report.recommendations;
+  const totalMb = report.system.totalMemoryMb;
+  for (const model of report.models) {
+    const m = model.measurements;
+    const add = (topic, text, basis) => out.push({ model: model.name, topic, text, basis });
+    if (m.placement === 'cpu') add('hardware', 'The model runs on the processor only. Expect a few words per second; a smaller model (or one that fits a graphics card, if you have one) answers faster.', `placement cpu, ${m.sustainedTokensPerSecond ?? '?'} tokens/s`);
+    if (m.placement === 'gpu+cpu') add('hardware', 'The model does not fit the graphics memory and is split with the processor, which is much slower. Choose a smaller model or a smaller quantization, or lower the context window.', `${m.vramMb} of ${m.memoryMb} MB in graphics memory`);
+    if (m.sustainedTokensPerSecond !== undefined && m.sustainedTokensPerSecond < 5) add('model size', 'Generation is under 5 tokens per second: a 300-word reply takes over a minute. A smaller model is recommended for everyday chat; keep this one for hard questions.', `${m.sustainedTokensPerSecond} tokens/s`);
+    if (m.promptTokensPerSecond !== undefined && m.promptTokensPerSecond < 100) add('context', 'Reading the prompt is slow on this computer. Long documents, memories and agent transcripts make every step wait; a smaller context window (for example 4,096 to 8,192 tokens) keeps answers quicker.', `${m.promptTokensPerSecond} prompt tokens/s`);
+    if (m.reasoningMs && m.withoutReasoningMs && m.reasoningMs > 3 * m.withoutReasoningMs) add('reasoning', 'Reasoning ("thinking") made the same answer much slower. Use the Fast mode for simple questions and keep reasoning for hard ones.', `${m.reasoningMs} ms with reasoning, ${m.withoutReasoningMs} ms without`);
+    if (m.coldStartMs && m.warmTotalMs && m.coldStartMs > 10_000 && m.coldStartMs > 4 * m.warmTotalMs) add('keep-alive', 'Loading the model takes most of the time of a first answer. Keeping it loaded longer (Ollama keep-alive) avoids that wait, at the cost of the memory it holds.', `cold ${m.coldStartMs} ms, warm ${m.warmTotalMs} ms`);
+    if (m.toolDefinitionPromptTokens && m.promptTokensPerSecond) add('agents', `Every tool definition is read again at each agent step. With ${m.promptTokensPerSecond} prompt tokens/s, an agent with 15 tools spends about ${Math.round((m.toolDefinitionPromptTokens * 15) / m.promptTokensPerSecond)} s per step only reading them; give agent tasks a smaller tool profile on this computer.`, `${m.toolDefinitionPromptTokens} tokens per tool definition`);
+    if (m.memoryMb && totalMb && m.memoryMb > totalMb * 0.5) add('background work', 'The model takes more than half of this computer\'s memory. Keep background work (summaries, embeddings) to one at a time and close other large programs while it runs.', `${m.memoryMb} MB of ${totalMb} MB`);
+  }
+}
+
+/**
+ * Practical memory evaluation through the running app, in two halves with an
+ * app restart in between. Deterministic checks (the application stored,
+ * found, superseded, deleted, kept a project apart) are reported apart from
+ * model checks (the model's reply used the supplied memory; extraction from
+ * an ordinary sentence). Against the development mock the model checks are
+ * SKIPPED: a stand-in is not evidence about a model.
+ */
+async function memoryEval(phase, stateFile) {
+  const checks = (report.app.memoryEvaluation ??= { phase, checks: [] }).checks;
+  const det = (name, ok, note) => record(checks, name, ok ? 'pass' : 'fail', { kind: 'deterministic', note });
+  const model = (name, ok, note) => record(checks, name, report.mock ? 'skip' : ok ? 'pass' : 'fail', { kind: 'model', note: report.mock ? 'development mock: scripted text, not a model' : note });
+  const find = async (word, status = 'current') => ((await (await appJson(`/api/memory?${new URLSearchParams({ q: word, status })}`)).json()).items ?? []).filter((m) => JSON.stringify(m).includes(word));
+  const supplied = (events, word) => JSON.stringify(events.find((e) => e.type === 'context')?.memory?.used ?? []).includes(word);
+  const { readFileSync } = await import('node:fs');
+  if (phase === 'write') {
+    const n = () => Math.floor(Math.random() * 90000 + 10000);
+    const st = { pref: `tumesinine${n()}`, newPref: `oranž${n()}`, decision: `reede${n()}`, gone: `kustuta${n()}`, enWord: `rooibos${n()}`, etWord: `kakao${n()}`, conversations: [], projects: [] };
+    const a = await (await appJson('/api/projects', { name: `eval-a-${Date.now()}` })).json();
+    const b = await (await appJson('/api/projects', { name: `eval-b-${Date.now()}` })).json();
+    st.projects = [a.project.id, b.project.id];
+    const keep = (r) => (r.conversationId && st.conversations.push(r.conversationId), r);
+    // 1. A preference by command (English) and recall in a new conversation.
+    keep(await appChat({ message: `Remember that my preferred colour for charts is ${st.pref}.` }));
+    det('preference saved by command (EN)', (await find(st.pref)).length === 1, 'found by keyword search');
+    const r1 = keep(await appChat({ message: 'What is my preferred colour for charts?' }));
+    det('preference supplied in a new conversation', supplied(r1.events, st.pref), 'listed in the reply\'s supplied memories');
+    model('model answers with the supplied preference', r1.reply.includes(st.pref), `reply contains it: ${r1.reply.includes(st.pref) ? 'yes' : 'no'}`);
+    // 2. A project decision by command (Estonian), inside project A.
+    keep(await appChat({ message: `Jäta meelde: projekti otsus on avaldada uued versioonid päeval ${st.decision}.`, projectId: a.project.id }));
+    const dec = await find(st.decision);
+    det('project decision saved by command (ET) in its project', dec.length === 1 && dec[0].projectId === a.project.id, `stored in project A: ${dec[0]?.projectId === a.project.id ? 'yes' : 'no'}`);
+    const inB = keep(await appChat({ message: 'Mis päeval avaldame uued versioonid?', projectId: b.project.id, isolated: true }));
+    det('project isolation: decision not supplied in another project', !supplied(inB.events, st.decision), 'isolated conversation in project B');
+    // 3. Update: the newer preference becomes current, the older one history.
+    keep(await appChat({ message: `Remember that my preferred colour for charts is ${st.newPref}.` }));
+    const oldNow = await find(st.pref);
+    const oldHistory = await find(st.pref, 'superseded');
+    det('updated preference: the old one is history, not current', oldNow.length === 0 && oldHistory.length === 1 && (await find(st.newPref)).length === 1, `old current: ${oldNow.length}, old in history: ${oldHistory.length}`);
+    const r3 = keep(await appChat({ message: 'What is my preferred colour for charts?' }));
+    det('only the current preference is supplied', supplied(r3.events, st.newPref) && !supplied(r3.events, st.pref), 'supplied memories of a new conversation');
+    model('model answers with the current preference', r3.reply.includes(st.newPref) && !r3.reply.includes(st.pref), `current in reply: ${r3.reply.includes(st.newPref) ? 'yes' : 'no'}, outdated in reply: ${r3.reply.includes(st.pref) ? 'yes' : 'no'}`);
+    // 4. Delete: gone from search and from new conversations.
+    keep(await appChat({ message: `Remember that my locker code word is ${st.gone}.` }));
+    const del = await find(st.gone);
+    if (del[0]) await appJson(`/api/memory/${del[0].id}`, undefined, 'DELETE');
+    const r4 = keep(await appChat({ message: 'What is my locker code word?' }));
+    det('deleted memory is not found and not supplied', del.length === 1 && (await find(st.gone)).length === 0 && !supplied(r4.events, st.gone), `existed before delete: ${del.length === 1 ? 'yes' : 'no'}`);
+    // 5. Extraction from ordinary sentences (needs the model), English and Estonian.
+    keep(await appChat({ message: `By the way, I drink ${st.enWord} tea every morning.` }));
+    keep(await appChat({ message: `Muide, ma joon igal õhtul ${st.etWord} jooki.` }));
+    st.writtenAt = Date.now();
+    writeFileSync(stateFile, JSON.stringify(st));
+    det('evaluation state saved for the second half', true, 'restart the app, then run --memory-eval read');
+    return;
+  }
+  // phase read: after a restart
+  let st;
+  try {
+    st = JSON.parse(readFileSync(stateFile, 'utf8'));
+  } catch {
+    return record(checks, 'memory evaluation state', 'fail', { error: 'no state from the first half; run --memory-eval write first' });
+  }
+  try {
+    det('after restart: current preference still stored', (await find(st.newPref)).length === 1, 'keyword search');
+    const dec = await find(st.decision);
+    det('after restart: project decision still stored in its project', dec.length === 1 && dec[0].projectId === st.projects[0], 'keyword search');
+    const conv = st.conversations[0] ? await appJson(`/api/conversations/${st.conversations[0]}`) : undefined;
+    det('after restart: conversations are still there', Boolean(conv?.ok), `HTTP ${conv?.status ?? 'none'}`);
+    const ra = await appChat({ message: 'Mis päeval avaldame uued versioonid?', projectId: st.projects[0] });
+    if (ra.conversationId) st.conversations.push(ra.conversationId);
+    det('after restart: project decision supplied in a new project conversation', supplied(ra.events, st.decision), 'project A');
+    model('after restart: model answers with the project decision', ra.reply.includes(st.decision), `reply contains it: ${ra.reply.includes(st.decision) ? 'yes' : 'no'}`);
+    det('after restart: deleted memory stays deleted', (await find(st.gone)).length === 0 && (await find(st.gone, 'superseded')).length === 0, 'keyword search, current and history');
+    // Extraction ran in the background; allow it time.
+    const until = Date.now() + 180_000;
+    let en = [];
+    let et = [];
+    while (Date.now() < until && !(en.length && et.length)) {
+      en = await find(st.enWord);
+      et = await find(st.etWord);
+      if (!(en.length && et.length)) await new Promise((r) => setTimeout(r, 5000));
+    }
+    model('extraction from an ordinary English sentence', en.length > 0, en.length ? `stored as ${en[0].provenance}/${en[0].confirmation}` : 'nothing stored within 3 minutes (memory learning may be off, or the model did not extract it)');
+    model('extraction from an ordinary Estonian sentence', et.length > 0, et.length ? `stored as ${et[0].provenance}/${et[0].confirmation}` : 'nothing stored within 3 minutes (memory learning may be off, or the model did not extract it)');
+  } finally {
+    for (const w of [st.pref, st.newPref, st.decision, st.enWord, st.etWord]) {
+      for (const status of ['current', 'superseded']) for (const m of await find(w, status).catch(() => [])) await appJson(`/api/memory/${m.id}`, undefined, 'DELETE').catch(() => {});
+    }
+    for (const id of st.conversations) await appJson(`/api/conversations/${id}`, undefined, 'DELETE').catch(() => {});
+    for (const id of st.projects) await appJson(`/api/projects/${id}`, undefined, 'DELETE').catch(() => {});
+    rmSync(stateFile, { force: true });
+  }
+}
+
 await main().catch((error) => {
   record(report.checks, 'verification run', 'fail', { error: String(error?.message ?? error).slice(0, 300) });
 });
 
+recommend();
 const testedAModel = report.models.some((m) => m.checks.some((c) => c.name === 'loads and answers' && c.status === 'pass'));
 report.summary.realRuntimeVerified = !report.mock && testedAModel && report.summary.failed === 0;
 // What this run is evidence of, in one place, so a report cannot be read as more than it is.
@@ -688,7 +901,11 @@ report.evidence = {
 };
 writeFileSync(outFile, JSON.stringify(report, null, 2) + '\n');
 
-console.log(`\n${report.summary.passed} passed, ${report.summary.failed} failed, ${report.summary.skipped} skipped`);
+if (report.recommendations.length) {
+  console.log('\nSuggestions for this computer (from the measurements above; nothing was changed)');
+  for (const r of report.recommendations) console.log(`  - ${r.model}: ${r.text} [${r.basis}]`);
+}
+console.log(`\n${report.summary.passed} passed, ${report.summary.failed} failed, ${report.summary.skipped} skipped, ${report.summary.unavailable} unavailable`);
 if (report.mock) console.log('This was the development MOCK server: no real model ran. This report is not evidence of real-runtime behaviour.');
 else if (report.summary.realRuntimeVerified) console.log('Real-runtime verification: PASSED on this computer.');
 else console.log('Real-runtime verification: NOT passed (see the failures above).');
