@@ -184,6 +184,12 @@ const text = async (locator) => ((await locator.textContent().catch(() => '')) ?
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     check('the Knowledge page does not scroll sideways at phone width', overflow <= 2, `overflow ${overflow}px`);
     await page.screenshot({ path: path.join(WORK, 'ui-mobile.png') });
+    // Regression: the conversation panel used to open over the chat at phone width.
+    const id = await page.evaluate(async () => (await (await fetch('/api/conversations?limit=1')).json())[0]?.id);
+    await page.goto(BASE + '/c/' + id);
+    await page.waitForSelector('[data-testid=composer]');
+    await page.waitForTimeout(1000);
+    check('at phone width the conversation panel starts closed', await page.locator('[data-testid=context-panel]').isHidden());
   });
 
   check('no script errors in the browser console', errors.length === 0, errors.slice(0, 3).join(' | '));

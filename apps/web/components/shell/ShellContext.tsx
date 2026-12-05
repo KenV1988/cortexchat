@@ -53,7 +53,10 @@ export function ShellProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     setSidebarCollapsed(readFlag(SIDEBAR_KEY, false));
-    setPanelOpenState(readFlag(PANEL_KEY, true));
+    // Below the xl breakpoint the panel covers the page, so it starts closed there
+    // whatever was saved; the saved choice applies to wide windows.
+    const wide = typeof window.matchMedia !== 'function' || window.matchMedia('(min-width: 80rem)').matches;
+    setPanelOpenState(wide && readFlag(PANEL_KEY, true));
   }, []);
 
   const toggleSidebar = useCallback(() => {
