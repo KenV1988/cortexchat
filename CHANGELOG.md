@@ -167,6 +167,18 @@ published as a release.
     Estonian test sentence was learned. Measured after the fix on the same
     conversations: 3 of 3 each.
 
+- Desktop 0.6.3 (personal beta), carries the extraction fixes above plus:
+  - A message that was a memory command ("Remember that …", "Jäta meelde,
+    et …", "Unusta …") is never a source for automatic extraction, in
+    either language: the command already stored or forgot it. Before, an
+    English command was stored a second time by extraction in 2 of 2 real-
+    model runs (focused scenarios, qwen3.5:4b). Regression test in
+    `packages/memory/src/__tests__/memorySystem.test.ts`.
+  - Focused real-model scenarios (14 × 2, English and Estonian): 26 of 28
+    after the fix; the two failures are one Estonian sentence for which the
+    model proposes nothing (model limitation, recorded in
+    `docs/PHASE6-VERIFICATION.md`).
+
 ### Not verified
 - Nothing in this section has run on Windows; GitHub Actions is blocked by
   an account billing lock, the local launcher has run on Linux only, and a

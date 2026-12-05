@@ -698,3 +698,41 @@ assistant's unanswered closing question was in the excerpt, and the
 statement in 3 of 3 without it. Fixed in the source with a regression test,
 together with a duplicate created from an Estonian memory command (found in
 the acceptance run) — **not in the 0.6.2 installer**.
+
+### The four installed-check failures on 0.6.2, classified
+
+| Check | Exact failure | Root cause | Kind | Correction | Blocks the beta |
+| --- | --- | --- | --- | --- | --- |
+| Thinking output separate from the answer | the check calls the model directly with thinking on and finds no separate thinking field | the check bypasses the app; in the app, thinking is decided by the app (0.6.1) | check design, not an app defect | none; assertion kept and reported | no |
+| After restart: model answers with the project decision | the model's reply did not repeat the decision | the decision **was supplied** in the prompt (the deterministic "supplied" check passed); qwen3.5:4b did not use it | model limitation | none; exact values are answered by the app without a model (0.6.2) | no |
+| English extraction | nothing stored within the check's wait | jobs were scheduled and ran without error (`-KeepProfile` rerun, job rows inspected); the excerpt contained the assistant's unanswered closing question and the model proposed nothing (3 of 3 replays), with the question left out it proposed the statement (3 of 3) | app defect (what the app put in the excerpt) | closing question only when the user's answer follows (`ff5930a`), regression test | yes → fixed for 0.6.3 |
+| Estonian extraction | same | same, plus the model rewrites Estonian in English (dropped by the language rule before 0.6.2's own-words fallback) | app defect | same | yes → fixed for 0.6.3 |
+
+A clean profile on 0.6.2 stored both sentences within 63 s because its
+replies did not end with a question — that is why the same build passed
+there and failed in the full check. Not the cause: the queue (jobs ran),
+the scheduler or another model task (no contention seen in job timing),
+validation, persistence or the check's detection (nothing was proposed).
+
+### Focused extraction scenarios (real model, source after `ff5930a`)
+
+`qwen3.5:4b`, temperature 0, thinking off, fresh SQLite per run, the real
+`extractConversationMemories` + `MemoryIngestor`; 14 scenarios × 2 runs.
+
+- Before the memory-command fix: 24 of 28. An English memory command was
+  stored a second time by extraction (2 of 2, **app defect**); one
+  Estonian sentence ("Muide, ma joon igal õhtul kakaod.") produced no
+  proposal (2 of 2, **model limitation**).
+- After the fix (a memory-command message is never an extraction source):
+  **26 of 28**. Passing: English statement after a question reply, English
+  stays English, identifiers unchanged (`staging-02.kenshop.ee`, 8443,
+  `Emajõe82819`), hypotheticals not stored (EN, ET), a confirmed proposal
+  kept, Estonian statements kept in Estonian, commands not duplicated (EN,
+  ET), an Estonian project decision kept in its project, no project
+  invented. Failing: the kakao sentence (model proposes nothing).
+- Seen, not counted as a failure: in the confirmed-proposal scenario the
+  model also proposes an `inferred` paraphrase beside the `user_confirmed`
+  memory.
+
+Full test run on Windows after the fix: 1,666 passed, 6 skipped, 0 failed;
+typecheck, lint and the package build pass.

@@ -98,8 +98,9 @@ statement is unconfirmed and is not treated as a standing instruction.
      before this and 4 of 5 after; the fifth produced no proposal at all.
      The same applies when the rewrite changed a code ("Emajõe82819" →
      "Emajõe 82819"): the user's words keep it. A memory command ("Jäta
-     meelde, et …") is never stored a second time this way — the command
-     already saved it;
+     meelde, et …", "Remember that …", "Unusta …") is never a source for
+     extraction in either language — the command already saved or forgot
+     it, so a proposal quoting it is dropped (`memory_command`);
    - the model is shown the user's messages; an assistant reply only in
      full when the user's next message agrees to it, as its closing
      question when it ends with one *and the user's answer follows* (an

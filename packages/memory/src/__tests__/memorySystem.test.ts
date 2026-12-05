@@ -573,13 +573,14 @@ describe('automatic extraction (scripted model; says nothing about a real model\
 
   it('keeps a standing rule the user set in their own words, and only observes an ordinary statement', async () => {
     addConversation('c1');
-    addMessage('c1', 'user', 'From now on always answer me in Estonian. I also like dark roast coffee quite a lot.');
+    // Not a memory command ("From now on…" is one, and the command, not extraction, keeps those).
+    addMessage('c1', 'user', 'I always want you to answer me in Estonian. I also like dark roast coffee quite a lot.');
     const run = await extractConversationMemories(
       deps(
         scripted([
           {
             memories: [
-              { content: 'Always answer in Estonian', kind: 'preference', source: 'user_stated', message: 'm1', quote: 'always answer me in Estonian' },
+              { content: 'Always answer in Estonian', kind: 'preference', source: 'user_stated', message: 'm1', quote: 'I always want you to answer me in Estonian' },
               { content: 'The user likes dark roast coffee', kind: 'preference', source: 'user_stated', message: 'm1', quote: 'I also like dark roast coffee' },
             ],
           },
@@ -676,7 +677,8 @@ describe('automatic extraction (scripted model; says nothing about a real model\
   // translated — and was then supplied next to the real memory. A code or number must be stored as written.
   it('drops a proposal that changes a code or number from the user\'s words (EN and ET)', async () => {
     addConversation('c1');
-    addMessage('c1', 'user', 'Jäta meelde: projekti otsus on avaldada uued versioonid päeval reede79527.');
+    // Not a memory command ("Jäta meelde: …" is one, and the command, not extraction, keeps those).
+    addMessage('c1', 'user', 'Muide, projekti otsus on avaldada uued versioonid päeval reede79527.');
     addMessage('c1', 'user', 'Our staging server is build-07 and the order limit is 250 items.');
     const extract = scripted([
       {
@@ -800,7 +802,28 @@ describe('automatic extraction (scripted model; says nothing about a real model\
     ]);
     const run = await extractConversationMemories(deps(extract), 'c1');
     expect(store.list().items.map((r) => r.content)).toEqual(['ma käin igal laupäeval Emajõe82819 ääres jooksmas']);
-    expect(run.dropped).toMatchObject({ other_language: 1 });
+    expect(run.dropped).toMatchObject({ memory_command: 1 });
+  });
+
+  // Found with qwen3.5:4b (focused extraction run, 2 of 2): "Remember that my favourite colour for charts is teal."
+  // was saved by the command and again by extraction as "The user's favourite colour for charts is teal.".
+  it('never takes a memory from a message that was a memory command, in either language', async () => {
+    addConversation('c1');
+    addMessage('c1', 'user', 'Remember that my favourite colour for charts is teal.');
+    addMessage('c1', 'user', 'Unusta, et ma elan Tartus.');
+    addMessage('c1', 'user', 'I drink rooibos tea every morning.');
+    const extract = scripted([
+      {
+        memories: [
+          { content: "The user's favourite colour for charts is teal.", kind: 'preference', source: 'user_stated', message: 'm1', quote: 'my favourite colour for charts is teal' },
+          { content: 'Kasutaja elab Tartus.', kind: 'fact', source: 'user_stated', message: 'm2', quote: 'ma elan Tartus' },
+          { content: 'The user drinks rooibos tea every morning.', kind: 'fact', source: 'user_stated', message: 'm3', quote: 'I drink rooibos tea every morning' },
+        ],
+      },
+    ]);
+    const run = await extractConversationMemories(deps(extract), 'c1');
+    expect(store.list().items.map((r) => r.content)).toEqual(['The user drinks rooibos tea every morning.']);
+    expect(run.dropped).toMatchObject({ memory_command: 2 });
   });
 
   it('never stores a secret or an injected instruction the model proposes', async () => {

@@ -178,7 +178,7 @@ export interface ExtractionRun {
   more: boolean;
 }
 
-export type DropReason = RejectionReason | 'invalid' | 'unknown_message' | 'quote_not_found' | 'assistant_only' | 'unsupported_procedure' | 'over_limit' | 'hypothetical' | 'example' | 'quotation' | 'joke' | 'identifier_changed' | 'other_language';
+export type DropReason = RejectionReason | 'invalid' | 'unknown_message' | 'quote_not_found' | 'assistant_only' | 'unsupported_procedure' | 'over_limit' | 'hypothetical' | 'example' | 'quotation' | 'joke' | 'identifier_changed' | 'other_language' | 'memory_command';
 
 type MessageRow = typeof messages.$inferSelect;
 
@@ -452,6 +452,9 @@ export function groundCandidate(
   if (!cited) return { dropped: 'unknown_message' };
   const quote = normalizeQuote(item.quote);
   if (quote.length < 2 || !normalizeQuote(cited.row.content).includes(quote)) return { dropped: 'quote_not_found' };
+  // A memory command ("Remember that…", "Jäta meelde…", "Forget…") was carried out by the application when it was
+  // sent; extraction never takes a second memory from it (found: a reworded copy of every remembered preference).
+  if (cited.row.role === 'user' && interpretMemoryCommand(cited.row.content)) return { dropped: 'memory_command' };
   // "In the language the user used": a translated memory is not found by a keyword search in the user's
   // own language, and the 4B model's translations changed the meaning ("Muide" read as a place name).
   const changed = changesAnIdentifier(item.content, cited.row.content);
@@ -463,11 +466,10 @@ export function groundCandidate(
     // The 4B model rewrote every ordinary Estonian statement in English (measured, 0.6.1), sometimes splitting a
     // code on the way ("Emajõe82819" → "Emajõe 82819"). The rewrite is never stored; the user's own quoted words
     // are, character for character — but only a statement by the user, in the message's language, that no other
-    // proposal already keeps in that language, and never a memory command (the command already saved it).
+    // proposal already keeps in that language.
     const quoted = item.quote.trim();
     const ownWords =
       cited.row.role === 'user' &&
-      !interpretMemoryCommand(cited.row.content) &&
       !context.keptInOwnLanguage?.has(quoteKey(item)) &&
       !/\?\s*$/.test(quoted) &&
       tokenizeWords(quoted).length >= 3 &&
