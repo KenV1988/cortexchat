@@ -15,6 +15,10 @@
  *                                                  the result has NOT run on Windows until someone runs it there)
  *   node scripts/build-desktop.mjs --also-version 0.5.99   a second installer with another version (CI upgrade test)
  *   node scripts/build-desktop.mjs --skip-install  reuse installed dependencies
+ *   node scripts/build-desktop.mjs --fast-compression   personal beta builds: 7-Zip level FAST_LEVEL instead of
+ *                                                  electron-builder's level 9; a larger installer, built faster.
+ *                                                  The same integrity checks apply (NSIS CRC of the whole file,
+ *                                                  7-Zip CRC of every file, SHA256SUMS.txt). Releases use the default.
  *
  * It needs no administrator rights, changes no system setting, and writes
  * only inside this repository (dist-deploy/, apps/desktop/dist*) and
@@ -55,6 +59,9 @@ const TARGET = WIN || CROSS_WIN ? 'win32' : process.platform;
 const TARGET_ARCH = 'x64';
 const SKIP_INSTALL = flag('--skip-install');
 const ALSO_VERSION = option('--also-version');
+const FAST_COMPRESSION = flag('--fast-compression');
+/** 7-Zip level for --fast-compression, chosen from a measurement on the owner's PC (docs/PHASE6-VERIFICATION.md). */
+const FAST_LEVEL = 3;
 if (ALSO_VERSION !== undefined && !/^\d+\.\d+\.\d+$/.test(ALSO_VERSION)) fail('--also-version needs a version like 0.5.99');
 
 let stepNo = 0;
@@ -218,10 +225,12 @@ const builderTarget = DIR_ONLY ? ['--dir', ...(CROSS_WIN ? ['--win', '--x64'] : 
 step(DIR_ONLY ? 'Packaging the unpacked application' : `Building the Windows installer (unsigned${CROSS_WIN ? ', cross-built on ' + process.platform : ''})`);
 for (const d of ['dist', 'dist-old']) fs.rmSync(path.join(DESKTOP, d), { recursive: true, force: true });
 if (WIN) await prepareWindowsTools();
-run('npx', ['--no-install', 'electron-builder', ...builderTarget, '--publish', 'never'], { cwd: DESKTOP, env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
+const builderEnv = { CSC_IDENTITY_AUTO_DISCOVERY: 'false', ...(FAST_COMPRESSION ? { ELECTRON_BUILDER_COMPRESSION_LEVEL: String(FAST_LEVEL) } : {}) };
+if (FAST_COMPRESSION) console.log(`Beta build: 7-Zip compression level ${FAST_LEVEL} (release builds use 9).`);
+run('npx', ['--no-install', 'electron-builder', ...builderTarget, '--publish', 'never'], { cwd: DESKTOP, env: builderEnv });
 if (ALSO_VERSION && !DIR_ONLY) {
   step(`Building a second installer with version ${ALSO_VERSION} (upgrade test)`);
-  run('npx', ['--no-install', 'electron-builder', ...builderTarget, '--publish', 'never', `-c.extraMetadata.version=${ALSO_VERSION}`, '-c.directories.output=dist-old'], { cwd: DESKTOP, env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
+  run('npx', ['--no-install', 'electron-builder', ...builderTarget, '--publish', 'never', `-c.extraMetadata.version=${ALSO_VERSION}`, '-c.directories.output=dist-old'], { cwd: DESKTOP, env: builderEnv });
 }
 
 // ---------- result ----------

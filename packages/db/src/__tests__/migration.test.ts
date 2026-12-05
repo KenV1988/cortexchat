@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -6,7 +7,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { createDb } from '../client.js';
 import { conversations, memoryItems, messages } from '../schema.js';
 
-const MIGRATIONS = new URL('../../drizzle', import.meta.url).pathname;
+const MIGRATIONS = fileURLToPath(new URL('../../drizzle', import.meta.url));
 
 /** A copy of the migrations folder containing only the first `count` migrations. */
 function migrationsUpTo(count: number): string {

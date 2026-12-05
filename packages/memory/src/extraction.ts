@@ -4,6 +4,7 @@ import {
   ENTITY_TYPES,
   MEMORY_KINDS,
   condenseText,
+  detectLanguage,
   estimateTokens,
   foldText,
   significantStems,
@@ -176,7 +177,7 @@ export interface ExtractionRun {
   more: boolean;
 }
 
-export type DropReason = RejectionReason | 'invalid' | 'unknown_message' | 'quote_not_found' | 'assistant_only' | 'unsupported_procedure' | 'over_limit' | 'hypothetical' | 'example' | 'quotation' | 'joke';
+export type DropReason = RejectionReason | 'invalid' | 'unknown_message' | 'quote_not_found' | 'assistant_only' | 'unsupported_procedure' | 'over_limit' | 'hypothetical' | 'example' | 'quotation' | 'joke' | 'identifier_changed' | 'other_language';
 
 type MessageRow = typeof messages.$inferSelect;
 
@@ -190,6 +191,21 @@ const PROPOSAL_RE = uw(
 
 function normalizeQuote(text: string): string {
   return foldText(text).replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+/** Word-like tokens that contain a digit: codes, versions, amounts, identifiers ("reede79527", "build-07", "250"). */
+function numberTokens(text: string): string[] {
+  return (foldText(text).match(/[\p{L}\p{N}]*\p{N}[\p{L}\p{N}]*(?:[-_./:][\p{L}\p{N}]+)*/gu) ?? []);
+}
+
+/**
+ * True when a proposed memory contains a code or number that the cited message does not contain as written
+ * ("reede79527" -> "Friday 79527", "build-07" -> "build-7"). The prompt asks for identifiers to be kept
+ * exactly; this holds the model to it. A memory may leave a number out, never change one.
+ */
+export function changesAnIdentifier(content: string, source: string): boolean {
+  const own = new Set(numberTokens(source));
+  return numberTokens(content).some((t) => !own.has(t));
 }
 
 /** Share of the statement's significant words that occur in the source text. */
@@ -221,6 +237,27 @@ export function parseExtractionReply(raw: string): { memories: ExtractedItem[]; 
     else invalidItems++;
   }
   return { memories, invalidItems, ...(reply.data.project ? { project: reply.data.project } : {}) };
+}
+
+/**
+ * What of each message the extraction model is shown. Nothing an assistant says can become a memory unless
+ * the user's next message agrees to it (groundCandidate), so an assistant reply enters the excerpt in full
+ * only then; one that ends with a question is shown as that question, so that an answer such as "Tallinn."
+ * can be understood; any other assistant reply is left out. Measured with qwen3.5:4b on Windows: with the
+ * assistant's ordinary (longer) replies in the excerpt, statements such as "I drink rooibos tea every
+ * morning" were extracted in 3 of 6 cases, without them in 5 of 6, with no extra memories from questions,
+ * hypotheticals or requests. Labels are kept, so a quote still points at its stored message.
+ */
+export function excerptForExtraction<T extends { label: string; role: string; content: string }>(chunk: T[]): T[] {
+  return chunk.flatMap((m, i) => {
+    if (m.role !== 'assistant') return [m];
+    const next = chunk[i + 1];
+    if (next?.role === 'user' && AFFIRM_RE.test(next.content.trim()) && tokenizeWords(next.content).length <= 12) return [m];
+    const text = m.content.trim();
+    if (!/\?\s*$/.test(text)) return [];
+    const question = (text.split(/(?<=[.!?…])\s+/u).pop() ?? text).slice(-300);
+    return [{ ...m, content: question }];
+  });
 }
 
 export function buildExtractionPrompt(input: { chunk: Array<{ label: string; role: string; content: string }>; projectName?: string; knownSlots: string[] }): string {
@@ -325,7 +362,7 @@ export async function extractConversationMemories(deps: ExtractionDeps, conversa
     const raw = await deps.extract({
       system: EXTRACTION_SYSTEM_PROMPT,
       prompt: buildExtractionPrompt({
-        chunk: labelled.map(({ label, row }) => ({ label, role: row.role, content: condenseText(row.content, limits.maxMessageTokens).text })),
+        chunk: excerptForExtraction(labelled.map(({ label, row }) => ({ label, role: row.role, content: condenseText(row.content, limits.maxMessageTokens).text }))),
         ...(project ? { projectName: project.name } : {}),
         knownSlots,
       }),
@@ -401,6 +438,12 @@ export function groundCandidate(
   if (!cited) return { dropped: 'unknown_message' };
   const quote = normalizeQuote(item.quote);
   if (quote.length < 2 || !normalizeQuote(cited.row.content).includes(quote)) return { dropped: 'quote_not_found' };
+  if (changesAnIdentifier(item.content, cited.row.content)) return { dropped: 'identifier_changed' };
+  // "In the language the user used": a translated memory is not found by a keyword search in the user's
+  // own language, and the 4B model's translations changed the meaning ("Muide" read as a place name).
+  const userLanguage = detectLanguage(cited.row.content).language;
+  const memoryLanguage = detectLanguage(item.content).language;
+  if (userLanguage !== 'unknown' && memoryLanguage !== 'unknown' && userLanguage !== memoryLanguage) return { dropped: 'other_language' };
 
   let provenance: MemoryProvenance;
   let longevity = item.longevity;

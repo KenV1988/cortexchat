@@ -8,7 +8,7 @@ export { MemoryIngestor, sameFacts, defaultLayer } from './ingest.js';
 export type { MemoryCandidate, IngestOutcome, IngestPolicy, RejectionReason, CandidateEntity, CandidateRelation } from './ingest.js';
 export { MemoryRetriever, renderMemoryLine, RECALL_DEFAULTS } from './recall.js';
 export type { RecallRequest, RecallResult, RecalledMemory, RecallReason } from './recall.js';
-export { extractConversationMemories, parseExtractionReply, groundCandidate, buildExtractionPrompt, supportIn, EXTRACTION_SCHEMA, EXTRACTION_LIMITS } from './extraction.js';
+export { extractConversationMemories, parseExtractionReply, groundCandidate, buildExtractionPrompt, excerptForExtraction, changesAnIdentifier, supportIn, EXTRACTION_SCHEMA, EXTRACTION_LIMITS } from './extraction.js';
 export type { ExtractFn, ExtractionRequest, ExtractionRun, ExtractionDeps, DropReason, ExtractedItem } from './extraction.js';
 export { consolidateMemories, compileProjectSummary, projectSummarySections, type ProjectSummarySection } from './consolidation.js';
 export type { ConsolidationOptions, ConsolidationReport } from './consolidation.js';

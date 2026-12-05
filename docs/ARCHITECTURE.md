@@ -109,6 +109,20 @@ place that wires a specific choice of each together (`lib/server/*.ts`).
    model marks as thinking is streamed separately (`thinking` events) and
    is not stored as part of the answer; nothing is invented when a model
    has none.
+6b. **Thinking is decided by the app** (`decideThinking`, `packages/core`),
+   never left to a model's default: off in Fast, for greetings, short
+   questions, translations, summaries and plain calculations; in Auto and
+   Private on only for an explicit, substantial reasoning request or a
+   large math/programming/planning task; in Balanced only for a long
+   reasoning request; in Coding only for a substantial task; always on in
+   Deep Think. When on, reasoning may use a share of the reply budget (half,
+   Deep Think three quarters) and a time limit (45 s, Deep Think 240 s,
+   counted from the first reasoning text). If it reaches either limit
+   without answer text the call is stopped and the model is asked once
+   more with thinking off; the answer carries a note saying so. A reply
+   that is reasoning only is never saved as an empty message. A stop by
+   the user or a stall is never retried. Background calls (summaries,
+   extraction, agents, file revisions) always send thinking off.
 7. **Persistence**: the assistant's text and routing metadata are written
    to `messages`. A reply that was stopped, cut off or failed mid-way is
    still saved, with `status` `partial` or `error`.

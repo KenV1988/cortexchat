@@ -1,9 +1,10 @@
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { loadModelRegistry } from '../config.js';
 import { Router } from '../router.js';
 import type { Category, Message } from '../types.js';
 
-const REGISTRY_PATH = new URL('../../../../config/models.yaml', import.meta.url).pathname;
+const REGISTRY_PATH = fileURLToPath(new URL('../../../../config/models.yaml', import.meta.url));
 
 // Categories the router can classify but which have no wired-up multimodal
 // adapter yet in this milestone (see config/models.yaml's header comment

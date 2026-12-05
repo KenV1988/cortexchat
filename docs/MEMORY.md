@@ -81,6 +81,17 @@ statement is unconfirmed and is not treated as a standing instruction.
    memories as structured JSON. The application then checks every
    proposal:
    - it must quote words that are really in a stored message;
+   - every code or number in it (identifiers, versions, amounts) must
+     appear in that message exactly as written — "reede79527" may not
+     become "Friday 79527" (`identifier_changed`);
+   - it must be in the language of that message: a translated memory is
+     dropped (`other_language`), since keyword search in the user's own
+     language would not find it and the translation can change the meaning;
+   - the model is shown the user's messages; an assistant reply only in
+     full when the user's next message agrees to it, as its closing
+     question when it ends with one, and otherwise not at all (nothing else
+     an assistant says can become a memory, and with qwen3.5:4b a longer
+     reply in the excerpt made the model miss the user's own statement);
    - hypothetical, example, quoted and joking statements are dropped, and
      temporary ones are kept short-lived (see "Confirmation policy");
    - if the quoted message is the assistant's, it must have been a proposal

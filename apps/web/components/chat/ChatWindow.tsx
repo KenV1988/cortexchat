@@ -56,7 +56,14 @@ function serverStatus(message: string, t: Translate): string {
   if (/cannot be loaded right now|could not answer/i.test(message)) return t('chat.state.switchingModel');
   if (/^Checking the draft/i.test(message)) return t('chat.state.reviewing');
   if (/smaller context|less memory|shorter/i.test(message)) return t('chat.state.retrySmaller');
+  if (/^The reasoning used its share/i.test(message)) return t('chat.state.reasoningCut');
   return message;
+}
+
+/** Known server notes, shown in the interface language; others as sent. */
+function serverNote(note: string | undefined, t: Translate): string | undefined {
+  if (note && /^The model reasoned until its budget ran out/i.test(note)) return t('chat.reasoningCutNote');
+  return note;
 }
 
 const newId = () => crypto.randomUUID();
@@ -434,7 +441,7 @@ export function ChatWindow({ conversationId, initialMessages = [], initialMemory
         const facts = [
           outcome.review === 'revised' ? t('chat.reviewRevised') : outcome.review === 'unchanged' ? t('chat.reviewUnchanged') : undefined,
           view.notice,
-          outcome.note,
+          serverNote(outcome.note, t),
           outcome.performance?.tokensPerSecond ? t('chat.performance', { rate: fmt.number(outcome.performance.tokensPerSecond, { maximumFractionDigits: 1 }), time: fmt.duration(outcome.performance.totalMs) }) : undefined,
         ].filter(Boolean);
         if (facts.length > 0) setNotice(facts.join(' '));

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { existsSync, rmSync } from 'node:fs';
 import { createDb } from '@cortexchat/db';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
@@ -12,7 +13,7 @@ describe('SqliteMemoryStore', () => {
 
   beforeEach(() => {
     ctx = createDb(TEST_DB_PATH);
-    migrate(ctx.db, { migrationsFolder: new URL('../../../db/drizzle', import.meta.url).pathname });
+    migrate(ctx.db, { migrationsFolder: fileURLToPath(new URL('../../../db/drizzle', import.meta.url)) });
     store = new SqliteMemoryStore(ctx.db);
   });
 

@@ -148,8 +148,15 @@ async function unload(model) {
   }
 }
 
-// The app's own extraction prompt, schema and parser, when the packages are built.
-const extraction = await import(new URL('../packages/memory/dist/extraction.js', import.meta.url).href).catch(() => undefined);
+// The app's own extraction prompt, schema and parser: from the built source tree
+// (scripts/), or from the installed application, where this file is in
+// resources\tools and the bundled package in resources\web\node_modules.
+const EXTRACTION_CANDIDATES = ['../packages/memory/dist/extraction.js', '../web/node_modules/@cortexchat/memory/dist/extraction.js'];
+let extraction;
+for (const rel of EXTRACTION_CANDIDATES) {
+  extraction = await import(new URL(rel, import.meta.url).href).catch(() => undefined);
+  if (extraction) break;
+}
 
 async function testModel(name, capabilities) {
   console.log(`\nModel ${name}`);
@@ -287,7 +294,7 @@ async function testModel(name, capabilities) {
   // 5b. Memory extraction: the same instructions and schema the app uses, on a fixed synthetic excerpt.
   //     A small probe of whether this model can do the job at all — not a quality score.
   if (!extraction) {
-    record(entry.checks, 'memory extraction (structured, grounded)', 'skip', { note: 'packages/memory is not built; run "pnpm build" first' });
+    record(entry.checks, 'memory extraction (structured, grounded)', 'skip', { note: 'the memory package was not found (source tree: run "pnpm build"; installed app: resources/web is missing)' });
   } else {
     try {
       const chunk = [

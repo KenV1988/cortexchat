@@ -31,6 +31,7 @@ export const chat: Shape<typeof en> = {
   partialNote: 'Vastus jäi pooleli. Juba kirjutatu on salvestatud.',
   stoppedNote: 'Peatatud. Juba kirjutatu on salvestatud.',
   reviewRevised: 'Mustand kontrolliti korra üle ja seda parandati.',
+  reasoningCutNote: 'Mudel arutles, kuni selleks ette nähtud maht sai otsa, seega anti see vastus ilma arutluskäiguta.',
   reviewUnchanged: 'Mustand kontrolliti korra üle ja jäeti samaks.',
   performance: '{rate} tokenit/s · {time}',
   emptyTitle: 'Millega soovid tegeleda?',
@@ -81,6 +82,7 @@ export const chat: Shape<typeof en> = {
     switchingModel: 'Mudel ei suutnud vastata; proovin teist kohalikku mudelit…',
     reviewing: 'Kontrollin mustandit vigade suhtes…',
     retrySmaller: 'Proovin uuesti väiksema kontekstiga…',
+    reasoningCut: 'Arutluskäik kasutas oma osa vastuse mahust ära; vastan otse…',
   },
   problem: {
     mode: 'Režiimi ei õnnestunud muuta.',

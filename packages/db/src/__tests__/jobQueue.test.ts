@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { existsSync, rmSync } from 'node:fs';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -13,7 +14,7 @@ describe('JobQueue', () => {
 
   beforeEach(() => {
     ctx = createDb(TEST_DB_PATH);
-    migrate(ctx.db, { migrationsFolder: new URL('../../drizzle', import.meta.url).pathname });
+    migrate(ctx.db, { migrationsFolder: fileURLToPath(new URL('../../drizzle', import.meta.url)) });
     now = 1_000_000;
     queue = new JobQueue(ctx.db, () => now);
   });
@@ -112,7 +113,7 @@ describe('JobRunner', () => {
 
   beforeEach(() => {
     ctx = createDb(TEST_DB_PATH);
-    migrate(ctx.db, { migrationsFolder: new URL('../../drizzle', import.meta.url).pathname });
+    migrate(ctx.db, { migrationsFolder: fileURLToPath(new URL('../../drizzle', import.meta.url)) });
     queue = new JobQueue(ctx.db);
   });
 

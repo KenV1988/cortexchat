@@ -409,6 +409,56 @@ describe('runChatTurn — Phase 2', () => {
     expect(model.calls[0]!.params.options?.think).toBe(false);
   });
 
+  // Found on Windows with qwen3.5:4b: left to its default, the model reasoned on every ordinary
+  // question (54 s for "17 * 23") and a reply could end as reasoning only, saved as an empty message.
+  describe('thinking is decided by the app, never left to the model default', () => {
+    const REASONING =
+      'Compare the long-term costs and risks of renting versus buying a flat in Tallinn for a family that may move abroad in five years, and explain which factors matter most and why.';
+
+    it.each(['auto', 'balanced', 'coding', 'private'] as const)('%s mode sends think: false for an ordinary question', async (mode) => {
+      seed('What is the capital of Estonia?');
+      const model = scriptedCalls([['Tallinn.', { done: 'stop' }]]);
+      await run(deps(model.chat, { models: [MID] }), { mode });
+      expect(model.calls[0]!.params.options?.think).toBe(false);
+    });
+
+    it('stops reasoning that outgrows its budget and answers directly, without reasoning', async () => {
+      seed(REASONING);
+      const model = scriptedCalls([[{ think: 'Let me think. '.repeat(1500) }, 'HANG'], ['Renting is safer if you may move.', { done: 'stop' }]]);
+      const events = await run(deps(model.chat, { models: [MID] }));
+      expect(model.calls).toHaveLength(2);
+      expect(model.calls[0]!.params.options?.think).toBe(true);
+      expect(model.calls[1]!.params.options?.think).toBe(false);
+      expect(of(events, 'status').map((e) => e.message)).toContainEqual(expect.stringMatching(/^The reasoning used its share/));
+      expect(text(events)).toBe('Renting is safer if you may move.');
+      expect(of(events, 'done')[0]).toMatchObject({ status: 'complete', note: expect.stringMatching(/budget ran out/) });
+      expect(saved()[0]).toMatchObject({ content: 'Renting is safer if you may move.', status: null });
+    });
+
+    // Found on Windows (qwen3.5:4b, GTX 1650 Ti): within its token share, reasoning ran 119 s before it was
+    // cut, so the answer started after 2 minutes. Reasoning is also bounded in time.
+    it('stops reasoning that runs longer than its time limit, even within its token share', async () => {
+      seed(REASONING);
+      let clock = 0;
+      const model = scriptedCalls([[...Array.from({ length: 60 }, () => ({ think: 'Hmm. ' })), 'HANG'], ['Renting is safer if you may move.', { done: 'stop' }]]);
+      const events = await run(deps(model.chat, { models: [MID], now: () => (clock += 1000) }));
+      expect(model.calls).toHaveLength(2);
+      expect(model.calls[1]!.params.options?.think).toBe(false);
+      expect(text(events)).toBe('Renting is safer if you may move.');
+      expect(of(events, 'thinking').length).toBeLessThan(60);
+    });
+
+    it('a reply that is reasoning only is not saved as an empty message', async () => {
+      seed(REASONING);
+      const model = scriptedCalls([[{ think: 'Considering…' }, { done: 'length' }], ['Buying pays off only if you stay.', { done: 'stop' }]]);
+      const events = await run(deps(model.chat, { models: [MID] }));
+      expect(model.calls).toHaveLength(2);
+      expect(text(events)).toBe('Buying pays off only if you stay.');
+      expect(saved()).toHaveLength(1);
+      expect(saved()[0]!.content).toBe('Buying pays off only if you stay.');
+    });
+  });
+
   // Regression: an Estonian question at the end of a long, mostly English
   // conversation must be answered locally, in a window sized by the guard.
   it('answers an Estonian question after 65k tokens of English history inside a 4096-token window', async () => {

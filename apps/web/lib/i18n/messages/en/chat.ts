@@ -28,6 +28,7 @@ export const chat = {
   partialNote: 'The reply was cut short. What had been written is saved.',
   stoppedNote: 'Stopped. What had been written is saved.',
   reviewRevised: 'The draft was checked once and revised.',
+  reasoningCutNote: 'The model reasoned until its budget ran out, so this answer was given without reasoning.',
   reviewUnchanged: 'The draft was checked once and kept.',
   performance: '{rate} tokens/s · {time}',
   emptyTitle: 'What would you like to work on?',
@@ -78,6 +79,7 @@ export const chat = {
     switchingModel: 'The model could not answer; trying another local model…',
     reviewing: 'Checking the draft for errors…',
     retrySmaller: 'Trying again with less context…',
+    reasoningCut: 'The reasoning used its share of the reply budget; answering directly…',
   },
   problem: {
     mode: 'The mode could not be changed.',

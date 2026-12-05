@@ -3,6 +3,7 @@ import {
   NoCapableModelError,
   checkCitations,
   classify,
+  decideThinking,
   describeLocator,
   estimateMessageTokens,
   estimateTokens,
@@ -230,7 +231,12 @@ interface StreamOutcome {
   ttftMs?: number;
   totalMs: number;
   timing?: StreamTiming;
+  /** Reasoning reached its share of the reply budget before any answer text, and the call was stopped. */
+  reasoningCut?: boolean;
 }
+
+/** Characters per token assumed when measuring streamed reasoning against its budget. */
+const REASONING_CHARS_PER_TOKEN = 4;
 
 function noModelMessage(error: NoCapableModelError, guidance: string): string {
   const names = error.blocked.join(', ');
@@ -335,16 +341,32 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
     messages: Message[],
     options: ChatParams['options'],
     onDelta: (text: string) => ChatStreamEvent[],
+    /** Stop the call when reasoning passes this many tokens, or runs this long, while no answer text has arrived. */
+    reasoningLimit?: { tokens: number; ms: number },
   ): AsyncGenerator<ChatStreamEvent, StreamOutcome> {
     const startedAt = now();
     const outcome: StreamOutcome = { text: '', sawTerminalChunk: false, totalMs: 0 };
+    // Its own controller, so stopping runaway reasoning ends this call, not the turn.
+    const call = new AbortController();
+    let reasoningChars = 0;
+    // Measured from the first reasoning text, so loading the model does not count against it.
+    let reasoningStartedAt: number | undefined;
     try {
       armStallTimer();
-      const stream = deps.chat(model, { model: model.id, messages, options: { ...options, signal: abort.signal } });
+      const stream = deps.chat(model, { model: model.id, messages, options: { ...options, signal: AbortSignal.any([abort.signal, call.signal]) } });
       for await (const chunk of stream) {
         if (abort.signal.aborted) break;
         armStallTimer();
-        if (chunk.thinking) yield { type: 'thinking', text: chunk.thinking };
+        if (chunk.thinking) {
+          yield { type: 'thinking', text: chunk.thinking };
+          reasoningChars += chunk.thinking.length;
+          reasoningStartedAt ??= now();
+          if (reasoningLimit !== undefined && !outcome.text && (reasoningChars / REASONING_CHARS_PER_TOKEN > reasoningLimit.tokens || now() - reasoningStartedAt > reasoningLimit.ms)) {
+            outcome.reasoningCut = true;
+            call.abort();
+            break;
+          }
+        }
         if (chunk.delta) {
           if (outcome.ttftMs === undefined) outcome.ttftMs = now() - startedAt;
           outcome.text += chunk.delta;
@@ -359,7 +381,7 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
         }
       }
     } catch (err) {
-      outcome.failure = err;
+      if (!outcome.reasoningCut) outcome.failure = err;
     } finally {
       disarmStallTimer();
     }
@@ -552,6 +574,7 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
       if (!deps.memory) memories ??= ((await deps.retrieveMemories?.(latest.content)) ?? []).filter((m) => m.id !== ownSummaryId).slice(0, MEMORY_LIMIT);
       const scale = Math.min(Math.max(deps.tokenScale?.(model) ?? 1, 1), 1.6);
       const deep = routing.mode === 'deep' && !TRIVIAL_CATEGORIES.has(routing.category);
+      const thinking = decideThinking({ ...(routing.mode ? { mode: routing.mode } : {}), category: verdict.category, confidence: verdict.confidence, estimatedTokens: verdict.estimatedTokens });
       const context = assembleContext({
         // Our token estimate runs low for some tokenizers; plan against a
         // correspondingly smaller window so the real prompt still fits.
@@ -615,13 +638,21 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
           : {}),
         ...(prepared.threads ? { threads: prepared.threads } : {}),
         ...(prepared.keepAliveSeconds !== undefined ? { keepAliveSeconds: prepared.keepAliveSeconds } : {}),
-        // Thinking is switched on for Deep Think, off where speed matters, and left to the model otherwise.
-        ...(thinks && deep ? { think: true } : {}),
-        ...(thinks && (routing.mode === 'fast' || TRIVIAL_CATEGORIES.has(routing.category)) ? { think: false } : {}),
+        // Reasoning is decided by the app for every request (decideThinking), never left to the model's default.
+        ...(thinks ? { think: thinking.think } : {}),
       };
+      const replyBudget = callOptions.maxTokens;
+      const reasoningLimit = thinks && thinking.think && replyBudget ? { tokens: Math.floor(replyBudget * thinking.budgetShare), ms: thinking.maxReasoningMs } : undefined;
 
       // ---- Stream the reply ----
-      const draft: StreamOutcome = yield* streamOnce(model, promptMessages, callOptions, (text) => [{ type: 'delta', text }]);
+      let draft: StreamOutcome = yield* streamOnce(model, promptMessages, callOptions, (text) => [{ type: 'delta', text }], reasoningLimit);
+      // Reasoning that used its budget, or a reply that is reasoning only, is not an answer: ask once more, directly.
+      let reasoningNote: string | undefined;
+      if (thinks && thinking.think && !draft.abortReason && !draft.failure && !draft.text.trim()) {
+        yield { type: 'status', message: 'The reasoning used its share of the reply budget without an answer; answering directly.' };
+        draft = yield* streamOnce(model, promptMessages, { ...callOptions, think: false }, (text) => [{ type: 'delta', text }]);
+        reasoningNote = 'The model reasoned until its budget ran out, so this answer was given without reasoning.';
+      }
       let fullText = draft.text;
 
       // ---- Recovery: nothing arrived and the failure is one a smaller footprint can fix ----
@@ -875,7 +906,7 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
       const messageId = persist(truncated ? 'partial' : null);
       handOffSummarization();
       handOffExtraction();
-      const note = truncated ? 'The reply reached the length limit for this model. Ask it to continue if you need the rest.' : reviewNote;
+      const note = truncated ? 'The reply reached the length limit for this model. Ask it to continue if you need the rest.' : (reviewNote ?? reasoningNote);
       yield {
         type: 'done',
         messageId,

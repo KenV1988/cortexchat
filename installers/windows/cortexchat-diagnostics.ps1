@@ -44,13 +44,25 @@ $NumCtx = 4096
 $Lines = New-Object System.Collections.Generic.List[string]
 $Notes = New-Object System.Collections.Generic.List[string]
 
+# Removes anything that looks like a path, user or computer name from free text. Error messages
+# quote file paths ("Cannot find path 'C:\Users\<name>\...'"); same rule as check-cortexchat.ps1.
+function Clean([string]$text) {
+  if ($null -eq $text) { return $null }
+  $t = $text
+  foreach ($v in @($env:USERPROFILE, $env:LOCALAPPDATA, $env:APPDATA, $env:TEMP, $env:USERNAME, $env:COMPUTERNAME)) {
+    if ($v -and $v.Length -ge 3) { $t = $t.Replace($v, '<hidden>') }
+  }
+  $t = [regex]::Replace($t, '[A-Za-z]:\\[^\s"'']*', '<path>')
+  return $t
+}
+
 function Say([string]$text) {
-  $Lines.Add($text) | Out-Null
+  $Lines.Add((Clean $text)) | Out-Null
   Write-Host $text
 }
 
 function Note([string]$text) {
-  $Notes.Add($text) | Out-Null
+  $Notes.Add((Clean $text)) | Out-Null
 }
 
 function ToMb($bytes) {
@@ -757,7 +769,7 @@ if ($app.reachable) {
 }
 
 # ---------------------------------------------------------------- process termination (opt-in)
-$processTest = [ordered]@{ ran = $false }
+$processTestResult = [ordered]@{ ran = $false }
 if ($ProcessTest) {
   Say ''
   Say '== Ending a process tree =='
@@ -767,7 +779,7 @@ if ($ProcessTest) {
   & taskkill.exe /pid $parent.Id /T /F 2>$null | Out-Null
   Start-Sleep -Seconds 1
   $left = @($children | Where-Object { Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue }).Count
-  $processTest = [ordered]@{ ran = $true; childrenStarted = $children.Count; childrenLeftRunning = $left; parentEnded = -not [bool](Get-Process -Id $parent.Id -ErrorAction SilentlyContinue) }
+  $processTestResult = [ordered]@{ ran = $true; childrenStarted = $children.Count; childrenLeftRunning = $left; parentEnded = -not [bool](Get-Process -Id $parent.Id -ErrorAction SilentlyContinue) }
   Say ('Started 1 process with ' + $children.Count + ' child process(es); left running after ending the tree: ' + $left + '.')
 }
 
@@ -841,7 +853,7 @@ $report = [ordered]@{
   desktop      = $desktop
   isolation    = $isolation
   pathChecks   = @($pathChecks)
-  processTest  = $processTest
+  processTest  = $processTestResult
   backup       = $backupCheck
   manualChecks = $manual
   suggestion   = [ordered]@{ model = $suggestion; basis = 'estimate from memory size; not a measurement' }

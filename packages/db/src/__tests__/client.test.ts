@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url';
 import { existsSync, rmSync } from 'node:fs';
 import { eq } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
@@ -12,7 +13,7 @@ describe('db client', () => {
 
   beforeEach(() => {
     ctx = createDb(TEST_DB_PATH);
-    migrate(ctx.db, { migrationsFolder: new URL('../../drizzle', import.meta.url).pathname });
+    migrate(ctx.db, { migrationsFolder: fileURLToPath(new URL('../../drizzle', import.meta.url)) });
   });
 
   afterEach(() => {

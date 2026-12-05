@@ -305,7 +305,7 @@ $counts = [ordered]@{ PASS = 0; FAIL = 0; SKIPPED = 0; UNAVAILABLE = 0 }
 foreach ($c in $Checks) { if ($counts.Contains($c.status)) { $counts[$c.status]++ } }
 $Report.finishedAt = (Get-Date).ToUniversalTime().ToString('o')
 $Report.counts = $counts
-$Report.checks = @($Checks)
+$Report.checks = $Checks.ToArray()  # @($Checks) throws "Argument types do not match" in Windows PowerShell 5.1
 $Report.result = $(if ($counts.FAIL -eq 0) { 'passed' } else { 'problems found' })
 
 Step ('Summary: ' + $counts.PASS + ' PASS, ' + $counts.FAIL + ' FAIL, ' + $counts.SKIPPED + ' SKIPPED, ' + $counts.UNAVAILABLE + ' UNAVAILABLE')
