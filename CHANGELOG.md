@@ -42,6 +42,12 @@ published as a release.
   better-sqlite3 11 → 12.11.1.
 - Spreadsheet formulas refuse `INFO`, `CELL` and `INDIRECT`.
 - KaTeX pinned to ≥ 0.19.1 (advisory GHSA-238p-pmpm-9mq7).
+- An MCP server is refused up front in offline mode where only a
+  workspace-bound isolation backend (bubblewrap) works, instead of failing
+  later with a misleading message.
+
+### Fixed
+- A failed command's exit code was shown twice in a task's result.
 
 ### Windows build and checks
 - `scripts/build-desktop.mjs` and `installers/windows/build-installer.bat`:

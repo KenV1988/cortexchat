@@ -225,6 +225,8 @@ describe('timeline states (regression: a failed command showed a success mark)',
     // The failed command still counts as evidence for verification and in the outcome.
     const final = h.store.getTask(task.id)!;
     expect(final.outcome!.commands.map((c) => c.exitCode)).toEqual([0, 3]);
+    // Regression: the outcome showed "… — exit code 3 — exit code 3": the command text must not carry the failure, the exit code is its own field.
+    for (const c of final.outcome!.commands) expect(c.command).not.toMatch(/exit code|timed out|without an exit code/);
     expect(final.verification.find((v) => v.check === 'The last command succeeded')).toMatchObject({ passed: false });
     h.close();
   });

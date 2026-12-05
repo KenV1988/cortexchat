@@ -1,4 +1,4 @@
-# Phase 6 verification record
+# Phase 6 and 7 verification record
 
 What was run for Phase 6, on what, and with what result. Nothing here was
 run on Windows: the Windows checks are written (`.github/workflows/windows-desktop.yml`,
@@ -95,3 +95,77 @@ the UI end-to-end run).
   management, diagnostics script, process-tree ending with `taskkill`).
 - Any real model answer through the app (Ollama could not run here).
 - Screen-reader use and an automated accessibility scan (see `ACCESSIBILITY.md`).
+
+## Phase 7 (release preparation), 2026-12-05 — final integrated tree
+
+All of this ran in the Linux build environment. **Nothing ran on Windows.**
+
+### Automated checks
+
+| Check | Result |
+|---|---|
+| `pnpm build` (packages and web) | pass |
+| `pnpm lint`, `pnpm typecheck` | pass |
+| `pnpm test` | **1,604 passed, 2 skipped, 0 failed**: core 346, web 355, agent 243, memory 156, documents 137, research 134, artifacts 85, providers 53, system 44, db 38, eval 13 |
+| Skipped | agent: real container isolation (no Docker daemon here); web: opt-in search-latency benchmark (`SEARCH_BENCH`). The bubblewrap isolation test, skipped earlier, **ran and passed** after bubblewrap was installed |
+| Desktop shell tests | 40 passed |
+| `pnpm audit --prod` | no known vulnerabilities |
+| `pnpm bench:memory --all` | pass; recall 0.995 / 0.998 / 0.999 at 1k / 10k / 100k memories; irregular Estonian 0.875 (precision 0.70); p95 8.2 / 19.2 / 175 ms |
+| `pnpm bench:documents --all` | pass; recall@5 0.984 at 200 and 2,000 distractors (English 1, Estonian 0.973); unanswerable → nothing 32/40 |
+| `pnpm bench:agent`, `bench:research`, `bench:artifacts` | pass (scripted model / local fixtures; criteria unchanged) |
+| `node scripts/e2e/phase5.mjs --ui` on the built app | **94 of 94** (stand-in model runtime and web) |
+
+Two defects were found by this run and fixed with regression tests: the
+execution router reported network isolation for MCP servers on a machine
+where only bubblewrap works (it then failed to start them with a misleading
+message); the task outcome showed a failed command's exit code twice.
+
+### Desktop build and Electron (real Electron 42.11.18, Linux, virtual display)
+
+`node scripts/build-desktop.mjs --dir --skip-install` on the final tree:
+bundle created with no symbolic links outside `.bin`; ready-made
+better-sqlite3 for Electron 42 placed in the bundle; bundle loads in
+Electron **and** the workspace copy still loads in Node; unpacked app built.
+
+Self-test of the unpacked app, twice (write, then read), in a separate
+profile (`--cortexchat-profile`):
+
+| Item | Result |
+|---|---|
+| Window shown; `contextIsolation` on, `sandbox` on, `nodeIntegration` off | pass |
+| Page, sidebar, status bar, `cortexDesktop` bridge | pass |
+| Menu (File, Edit, View, Help); tray on and off | pass |
+| Backend `/api/health` 200, database ok | pass |
+| Canary secret in the data folder | none |
+| Start to exit (self-test cycle) | about 5.2 s each; no process left, port released |
+| Secure storage | refused (Linux without keyring offers only `basic_text`) — expected; DPAPI not verified |
+| All data in the separate profile folder | yes |
+
+### Screenshots
+
+Built app, stand-in model, 13 pages (chat, home, knowledge, memory,
+settings, models, conversations, files, projects, a project, agents, an
+agent task, agent setup) at 1920×1080, 1440×900, 1366×768, 1024×768 and
+390×844, light/English and dark/Estonian: **130 page loads, no horizontal
+overflow, no script errors**, page language correct in every pass.
+
+### Performance (Linux, not Windows)
+
+| Measurement | Result | How |
+|---|---|---|
+| Conversation with 2,000 messages | about 917 page elements instead of 68,281; first rows 0.36–0.43 s instead of 4.9–8.4 s | development server, Chromium; rough (machine under load) |
+| Conversation with 500 messages | about 900 elements instead of 17,281; 0.27–0.39 s instead of 1.9–2.2 s | same |
+| Desktop app start to exit | about 5.2 s per self-test cycle | Electron 42, Xvfb |
+| Memory search p95 | 8.2 ms (1k), 19.2 ms (10k), 175 ms (100k) | `bench:memory` |
+| Document search p95 | 9.2 ms (200 distractors), 34 ms (2,000) | `bench:documents` |
+
+No figure here is a Windows measurement or a model speed. The installation
+check (`check-cortexchat.bat`) measures start-up, idle memory and processor
+use, and shutdown on Windows; it has not been run.
+
+### Not run
+
+- Anything on Windows: the local build launcher, the installer, the
+  installation check, the diagnostics script, DPAPI, tray and start-up there.
+- Any real model, real website or real search service.
+- `check-cortexchat.ps1` was never parsed by PowerShell (not available here).
