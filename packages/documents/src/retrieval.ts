@@ -56,14 +56,31 @@ export interface DocumentSearchOptions {
  * measured with a real embedding model.
  */
 export const RELEVANCE = {
-  minQuestionCoverage: 0.6,
-  minPassageCoverage: 0.45,
+  minQuestionCoverage: 0.4,
+  minPassageCoverage: 0.3,
   /**
    * The most a word that occurs nowhere in the searched documents can
-   * weigh. Such a word is the sign of a question about something else,
-   * but it is as often a verb form the documents phrase differently.
+   * weigh. Such a word is the sign of a question about something else, and
+   * also, sometimes, a verb the documents phrase differently. On the
+   * benchmark an uncapped weight gave the best balance, so the cap is
+   * above any weight that occurs.
    */
-  absentWeightCap: 2,
+  absentWeightCap: 99,
+  /**
+   * A passage must also hold at least this share of what the best passage
+   * of the search holds: when one passage answers, the near-misses beside
+   * it are not supplied as well.
+   */
+  relativeToBest: 0.6,
+  /**
+   * A question whose every subject word occurs in the documents and that
+   * names several things at once ("forklift speed, fire assembly point,
+   * opening hours") is answered by several passages, each holding a part.
+   * For such a question a passage is also kept when it holds a subject
+   * word that no passage kept before it holds — at most one passage per
+   * word.
+   */
+  listQuestionCoverage: 0.95,
   /** Weight of a question word against an ordinary word. */
   genericWeight: 0.2,
   /** How much a match in the other consonant grade counts. */
@@ -74,7 +91,9 @@ export const RELEVANCE = {
   vectorSigmas: 2.5,
 };
 /** The longest ending after a stem that is still the same word and not a compound (as in `stemMatches`). */
-const MAX_ENDING = 6;
+const MAX_ENDING = 5;
+/** Longer tails that are still endings: Estonian verb forms and stacked case endings ("kontroll-itakse", "tagast-amiseks"). */
+const LONG_ENDING = /^[\p{L}]{0,4}(?:takse|dakse|tavad|davad|miseks|misel|misest|mise|mine|mist|tud|dud|nud|tega|dega|tele|dele)$/u;
 
 export interface RetrievedChunk {
   chunkId: number;
@@ -311,16 +330,36 @@ export class DocumentRetriever {
       const covered = total ? passageCoverage(row, weights, words) / total : 0;
       foundWords.set(id, words);
       coverage.set(id, covered);
-      entry.score *= 1 + 2 * covered;
+      entry.score *= 8 ** covered;
     }
     const applied = options.relevanceBar !== false;
     const exactIds = new Set<number>([...identifierIds, ...phraseIds]);
-    const relevant = (id: number): boolean =>
-      exactIds.has(id) || vectorRelevant.has(id) || (questionCoverage >= RELEVANCE.minQuestionCoverage && (coverage.get(id) ?? 0) >= RELEVANCE.minPassageCoverage);
     const considered = fused.size;
     let best = 0;
     for (const value of coverage.values()) best = Math.max(best, value);
-    const kept = applied ? [...fused.entries()].filter(([id]) => relevant(id)) : [...fused.entries()];
+    const subjects = new Set(weights.filter((w) => w.term && !w.term.generic).map((w) => w.term!.word));
+    const relevant = (id: number): boolean => {
+      if (exactIds.has(id) || vectorRelevant.has(id)) return true;
+      const covered = coverage.get(id) ?? 0;
+      return questionCoverage >= RELEVANCE.minQuestionCoverage && covered >= RELEVANCE.minPassageCoverage && covered >= RELEVANCE.relativeToBest * best;
+    };
+    let kept = [...fused.entries()];
+    if (applied) {
+      const byScore = [...kept].sort((a, b) => b[1].score - a[1].score || a[0] - b[0]);
+      const keep = new Set(byScore.filter(([id]) => relevant(id)).map(([id]) => id));
+      if (questionCoverage >= RELEVANCE.listQuestionCoverage) {
+        // Complementary passages: each adds a subject word of the question that the kept ones lack.
+        const held = new Set([...keep].flatMap((id) => (foundWords.get(id) ?? []).filter((w) => subjects.has(w))));
+        for (const [id] of byScore) {
+          if (keep.has(id)) continue;
+          const adds = (foundWords.get(id) ?? []).filter((w) => subjects.has(w) && !held.has(w));
+          if (!adds.length) continue;
+          keep.add(id);
+          for (const w of adds) held.add(w);
+        }
+      }
+      kept = kept.filter(([id]) => keep.has(id));
+    }
     const relevance = { applied, questionCoverage: Math.round(questionCoverage * 1000) / 1000, considered, rejected: considered - kept.length, best: Math.round(best * 1000) / 1000, terms: weights.map((w) => ({ word: w.term?.word ?? w.number ?? '', weight: Math.round(w.weight * 100) / 100, present: w.present, generic: w.term?.generic ?? false })) };
     const ordered = kept.sort((a, b) => b[1].score - a[1].score || a[0] - b[0]);
 
@@ -446,7 +485,9 @@ export class DocumentRetriever {
     const sqlite = this.store.sqlite;
     let chunksTotal = 1;
     try {
-      chunksTotal = Math.max(1, (sqlite.prepare('SELECT count(*) AS n FROM document_chunks').get() as { n: number }).n);
+      // In a small index every word is "rare" and frequency says nothing; counting as if there were at least
+      // 1000 passages makes the words that were found weigh about as much as a word that was not.
+      chunksTotal = Math.max(1000, (sqlite.prepare('SELECT count(*) AS n FROM document_chunks').get() as { n: number }).n);
     } catch {
       /* keep 1 */
     }
@@ -472,6 +513,8 @@ export class DocumentRetriever {
       const frequency = count(match);
       const idf = Math.log(1 + chunksTotal / (1 + frequency));
       const here = frequency > 0 && present(match);
+      // A question word that occurs nowhere says nothing about the subject: it is left out of the sum.
+      if (term.generic && !here) continue;
       out.push({ term, weight: (here ? idf : Math.min(idf, RELEVANCE.absentWeightCap)) * (term.generic ? RELEVANCE.genericWeight : 1), present: here });
     }
     for (const number of numbers) {
@@ -550,7 +593,7 @@ function passageCoverage(row: Row, weights: WeightedTerm[], found?: string[]): n
     let best = 0;
     for (const w of list) {
       if (!w.startsWith(prefix)) continue;
-      if (w.length - prefix.length <= MAX_ENDING) return 1;
+      if (w.length - prefix.length <= MAX_ENDING || LONG_ENDING.test(w.slice(prefix.length))) return 1;
       best = RELEVANCE.compoundMatch;
     }
     return best;

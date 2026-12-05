@@ -498,6 +498,12 @@ installed model.
   changes its stem and is not in the table, and compound words, are
   matched less well than regular ones, and forms that are also ordinary
   words ("last" for *laps*, "joon", "soon") are deliberately not listed.
+  Phase 6 added question-time rules for consonant gradation, stacked
+  plural endings and compounds to **document** search
+  ([`DOCUMENTS.md`](DOCUMENTS.md#retrieval)); memory search does not use
+  them yet, and the stored stems (including "forget" signatures) were not
+  changed. Irregular-form recall in the memory benchmark is unchanged at
+  0.75.
   A question whose only link to a memory is meaning, not a shared word,
   needs the embedding model.
 - Deleting a memory does not delete the conversation it was said in.

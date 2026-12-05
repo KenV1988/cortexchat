@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,7 +9,7 @@ import sharp from 'sharp';
 import { DEFAULT_LIMITS, DocumentError } from '../limits.js';
 import { TesseractOcrEngine, type OcrEngine } from '../ocr.js';
 import { DocumentPipeline } from '../pipeline.js';
-import { RELEVANCE, buildEvidence, DocumentRetriever, type RetrievedChunk } from '../retrieval.js';
+import { buildEvidence, DocumentRetriever, type RetrievedChunk } from '../retrieval.js';
 import { DocumentStore, type StoredChunk, type StoredDocument } from '../store.js';
 
 /**
@@ -778,24 +778,6 @@ async function runRetrieval(size: number, ocr: OcrEngine | undefined, ocrAvailab
       byType[type] = { questions: list.length, recallAt5: round(recall(list)) };
     }
 
-    // Calibration aid: CORTEXCHAT_BENCH_CALIBRATE=<file> writes, for a grid of bar settings, how many answers are
-    // still found and how many unanswerable questions (development half, then all) return nothing.
-    if (process.env.CORTEXCHAT_BENCH_CALIBRATE) {
-      const saved = { ...RELEVANCE };
-      const rows: string[] = ['absentCap questionCoverage passageCoverage answersFound devEmpty allEmpty'];
-      for (const absentWeightCap of [1, 2, 3, 4, 99]) {
-        for (const minQuestionCoverage of [0, 0.3, 0.4, 0.5, 0.6]) {
-          for (const minPassageCoverage of [0.3, 0.4, 0.45, 0.5, 0.6, 0.7]) {
-            Object.assign(RELEVANCE, { absentWeightCap, minQuestionCoverage, minPassageCoverage });
-            const found = questions.filter((q) => search(q.q).some((c) => c.documentId === ids.get(q.file) && c.text.includes(q.must))).length;
-            const counts = UNANSWERED_QUESTIONS.map((q) => search(q).length);
-            rows.push(`${absentWeightCap} ${minQuestionCoverage} ${minPassageCoverage} ${found} ${counts.filter((n, i) => i % 2 === 0 && n === 0).length} ${counts.filter((n) => n === 0).length}`);
-          }
-        }
-      }
-      Object.assign(RELEVANCE, saved);
-      writeFileSync(process.env.CORTEXCHAT_BENCH_CALIBRATE, rows.join('\n'));
-    }
     const unknownEmpty = UNKNOWN_WORD_QUESTIONS.filter((q) => search(q).length === 0).length;
     const unansweredCounts = UNANSWERED_QUESTIONS.map((q) => search(q).length);
     const unansweredFree = UNANSWERED_QUESTIONS.map((q) => search(q, main.id, false).length);
@@ -871,7 +853,11 @@ export interface CitationResult {
 
 function runCitations(env: Env): CitationResult {
   const collection = env.store.listCollections()[0]!;
-  const evidence = buildEvidence(env.retriever.search('forklift speed fire assembly opening hours', { collectionIds: [collection.id] }, { limit: 3, expand: false }).chunks);
+  // This section measures the citation check on a fixed set of three supplied passages, not retrieval relevance:
+  // the relevance bar is off for this one setup search so the evidence stays the three passages it was before the
+  // bar existed (the bar itself keeps two of them for this question — the third, a slide that only says "opened",
+  // is exactly the loosely related passage the bar drops; that is measured in the retrieval section).
+  const evidence = buildEvidence(env.retriever.search('forklift speed fire assembly opening hours', { collectionIds: [collection.id] }, { limit: 3, expand: false, relevanceBar: false }).chunks);
   const supplied = evidence.map((e) => e.n);
   const cases: CitationResult['cases'] = [];
   let inventedMarkers = 0;

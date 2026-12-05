@@ -121,6 +121,23 @@ describe('TurnDocumentSource', () => {
       expect(JSON.stringify(result.sources)).not.toMatch(/1111|2222/);
     });
 
+    it('supplies nothing and says the evidence is insufficient when no passage is about the question', async () => {
+      const collection = store.createCollection({ name: 'Project docs', projectId: 'p1' });
+      await add(fixture('notes.md'), 'notes.md', { collectionId: collection.id });
+
+      // Ordinary words the notes share ("server"), but nothing in them answers this.
+      const result = await gather({ text: 'Which airline delivers the insurance premium to the Helsinki server?' });
+      expect(result.inScope).toBe(true);
+      expect(result.sources).toEqual([]);
+      expect(result.insufficient).toBe(true);
+      expect(result.notes.join(' ')).toMatch(/no passage in them is about this question/);
+
+      // A question the notes do answer is not marked.
+      const answered = await gather();
+      expect(answered.insufficient).toBe(false);
+      expect(answered.sources.length).toBeGreaterThan(0);
+    });
+
     it('withholds project collections from a hosted model and says so', async () => {
       const collection = store.createCollection({ name: 'Project docs', projectId: 'p1' });
       await add(fixture('notes.md'), 'notes.md', { collectionId: collection.id });

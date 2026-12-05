@@ -201,19 +201,59 @@ returned.
    - `verbalNounStem` — an Estonian *-mine* noun also searches for its
      verb stem ("tagastamine" finds "tagastada", "tagastatakse");
    - `stemSearchVariants` — the table of irregular forms, as exact words;
+   - `pluralStem` — the stem under a stacked plural ending
+     ("tulekustutite" also finds "tulekustuteid");
+   - `gradationVariants` — Estonian consonant gradation as rules, not a
+     word list ("kauba" also finds "kaupa", "hinna" finds "hind"); a weaker
+     sign, ranked in a list of its own, because the rules look only at
+     letters and can fire on a word of another language;
+   - compounds, from the index's own word list (an SQLite `fts5vocab`
+     view, nothing stored): indexed words that contain a question word are
+     searched too ("kustutite" finds "tulekustuteid"), and a long question
+     word the documents do not hold is split into two parts that both
+     begin indexed words ("puhkuseajakava" → "puhkuse" + "ajakava");
    - numbers, identifiers and quoted phrases as written.
 
-   Stemming is rule-based with a table of common irregular forms. Compounds
-   and rarer irregular forms match less well.
+   All of this happens at question time; the stems stored for memory and
+   for "forget" signatures are unchanged. It is rule-based, not a
+   morphological analyser: no maintained, permissively licensed Estonian
+   stemmer or analyser that runs offline in Node was found (Snowball's
+   Estonian stemmer is not in the npm Snowball ports; `dictionary-et` is a
+   Hunspell spelling dictionary under LGPL-2.1, 4.5 MB, and would need a
+   Hunspell engine; Vabamorf and EstNLTK are not Node libraries).
 2. **Meaning search**, when a local embedding model is installed. Chunks
    are embedded in the background by the local Ollama embedding model, 16
    at a time. A question is compared only with vectors made by the same
    `provider:model`; a chunk with no vector, or one from another model, is
    still found by keyword. **Document text is never sent to a hosted
    embedding service.**
-3. **Fusion.** The two rankings are merged by reciprocal rank, with a
-   bonus for passages that contain more of the question's stems.
-4. **Assembly.** Duplicate text is dropped; neighbouring passages under
+3. **Fusion.** The rankings are merged by reciprocal rank, then weighted
+   by how much of the question each passage holds.
+4. **Relevance bar** (Phase 6). A passage is supplied only when it is
+   about the question, not merely the best of what there is. Each
+   significant word of the question gets a weight — rare words more
+   (inverse document frequency over the index), question words such as
+   "how many" or "kui pikk" little, and a question word that occurs nowhere
+   is left out. A passage passes when the question's words occur in the
+   searched documents (at least 40% of the weight), the passage holds at
+   least 30% of the weight, and at least 60% of what the best passage
+   holds. A word that is only the beginning of a longer compound in the
+   passage counts half; a word in the other consonant grade 70%. Always
+   passing: an exact identifier or quoted phrase of the question, and a
+   vector match at or above 0.5 cosine that also stands 2.5 standard
+   deviations above the other passages. When a question names several
+   things whose words all occur in the documents, a passage is also kept
+   when it adds a question word no kept passage holds (at most one per
+   word).
+
+   When documents were searched and nothing passes, the search reports
+   `insufficient: true`; the chat turn then supplies no passage, adds a
+   note, and the model is given the rule for "no evidence" instead of
+   loosely related text. The figures were chosen on half of the
+   benchmark's unanswerable questions and checked on the other half
+   ([`PHASE6-VERIFICATION.md`](PHASE6-VERIFICATION.md));
+   the vector figures were not measured with a real embedding model.
+5. **Assembly.** Duplicate text is dropped; neighbouring passages under
    the same heading are added while they fit; a long passage is trimmed to
    its relevant part. By default at most 8 passages and 2,400 tokens are
    supplied, and never more than the `documents` share of the context

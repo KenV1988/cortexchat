@@ -60,6 +60,13 @@ Two further rules:
 - **Greetings.** A message that is only a greeting does not search
   collections.
 
+Within that scope, only passages that are about the question are supplied:
+the retriever's relevance bar ([`DOCUMENTS.md`](DOCUMENTS.md#retrieval))
+returns nothing rather than the closest loosely related text, and the reply
+is then told the documents were searched and do not cover the question.
+Document search and memory search stay separate: the bar applies to
+documents only.
+
 A freshly attached file that is still being read is waited for, up to 45
 seconds; after that the reply carries a note that the file's content was
 not available for it.

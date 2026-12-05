@@ -27,6 +27,13 @@ export interface TurnDocuments {
   sources: EvidenceSource[];
   /** True when this conversation has documents it may read (even if nothing matched). */
   inScope: boolean;
+  /**
+   * True when the documents were searched and no passage in them is about
+   * the question (the retriever's relevance bar): the evidence is
+   * insufficient, and nothing was supplied rather than the best of what
+   * there was.
+   */
+  insufficient?: boolean;
   notes: string[];
   /** Pictures attached to the latest message. */
   images: TurnImage[];
@@ -172,7 +179,9 @@ export class TurnDocumentSource {
       if (ids.length) add(retriever.overview({ documentIds: ids }, { tokenBudget: budget, perDocument: 4 }));
     }
 
-    return { sources: buildEvidence(chunks), inScope: true, notes, images };
+    const insufficient = found.insufficient && chunks.length === 0;
+    if (insufficient) notes.push('The documents were searched and no passage in them is about this question; none was supplied.');
+    return { sources: buildEvidence(chunks), inScope: true, insufficient, notes, images };
   }
 
   /** Stores what was supplied to a reply and which markers the reply used. */
