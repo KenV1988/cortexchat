@@ -48,7 +48,7 @@ jobs:
           pnpm --filter @cortexchat/web exec next build
       - name: Desktop shell unit tests
         working-directory: apps/desktop
-        run: node --test test/
+        run: node --test "test/*.test.js"
       - name: Deploy web app bundle
         shell: bash
         run: |
