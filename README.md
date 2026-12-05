@@ -290,12 +290,20 @@ honest list of what's next and in what order.
   [Permissions and MCP](docs/PERMISSIONS.md) ·
   [Agent benchmarks](docs/AGENT-BENCHMARKS.md)
 - [Development roadmap](DEVELOPMENT-ROADMAP.md)
+- Desktop app: [Desktop application](docs/DESKTOP.md) ·
+  [Installing on Windows](docs/WINDOWS-INSTALLATION.md) ·
+  [Backup and restore](docs/BACKUP-RESTORE.md) ·
+  [Execution isolation](docs/EXECUTION-ISOLATION.md)
+- Interface: [Design system](docs/DESIGN-SYSTEM.md) ·
+  [Localization](docs/LOCALIZATION.md) ·
+  [Accessibility](docs/ACCESSIBILITY.md)
+- [Phase 6 verification record](docs/PHASE6-VERIFICATION.md)
 - [Windows one-click installer](installers/windows/README.md) — a
   double-click `.bat` that installs Node, downloads cortexchat, builds it,
   and creates a Desktop shortcut
 - [Native Windows .exe pipeline](apps/desktop/README.md) — an Electron
   shell + GitHub Actions workflow that builds `cortexchat-Setup.exe` on
-  GitHub's Windows runners (experimental until Actions are unlocked)
+  GitHub's Windows runners (not yet run: Actions is locked on this account)
 
 ## Architecture
 

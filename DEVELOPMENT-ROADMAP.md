@@ -20,7 +20,7 @@ backlog").
 | 3 | Intelligent persistent memory | **partly** — implemented, covered by automated tests, a benchmark and an end-to-end run of the built app against the stand-in; extraction quality with a real model and behaviour on Windows are not verified (§7) |
 | 4 | Advanced reasoning, autonomous agents and tool execution | **partly** — implemented, covered by automated tests, a control benchmark with a scripted model and an end-to-end run of the built app against the stand-in; **no real model has driven an agent task**, nothing was run on Windows, and programs are not sandboxed (§3, §7) |
 | 5 | Document intelligence, knowledge collections, vision, internet research and artifact generation | **partly** — implemented, covered by automated tests, five benchmarks with criteria fixed beforehand and an end-to-end run of the built app (with a browser) against stand-ins for the model runtime and the web; **no real model has answered from a document, seen a picture or written a research report, no real website or search service was contacted**, nothing was run on Windows, folder sync is on request only and image generation is not implemented (§3, §7) |
-| 6 | Professional Windows desktop application, complete UI/UX modernization and localization | not started (next) |
+| 6 | Professional Windows desktop application, complete UI/UX modernization and localization | **partly** — new interface (design system, shell, chat, conversations, search, knowledge, files, settings, models, first run), English and Estonian throughout, desktop app with installer, credential storage, backup and restore, folder watching, parse isolation and the Phase 5 corrections are implemented and pass the automated checks and a browser end-to-end run against stand-ins; the Memory, Projects, Agents and Research pages were not redesigned; **nothing was run on Windows** — the Windows workflow exists but GitHub Actions refused to start (account billing lock). See `docs/PHASE6-VERIFICATION.md` |
 | 7 | Optimization and local production release | not started |
 | 8 | Remote access and cloud infrastructure | not started |
 | 9 | Commercial SaaS platform | not started |
@@ -166,23 +166,31 @@ All have a regression test that fails without the fix.
 
 ### Open
 
+| Defect / limit (Phase 6) | Impact | Planned |
+| --- | --- | --- |
+| **Nothing was run on Windows.** The Windows workflow (`.github/workflows/windows-desktop.yml`) was refused by GitHub: account locked for billing | Installer, upgrade, uninstall, DPAPI credential storage, tray, start with Windows, Ollama management and the diagnostics script are unverified on Windows | Clear the GitHub billing lock and run the workflow, or follow `docs/WINDOWS-INSTALLATION.md` on the PC |
+| The installer is unsigned | Windows SmartScreen warns on first run | Code-signing certificate before a public release (Phase 7) |
+| Memory, Projects, Agents and Research pages keep their Phase 5 layout | Translated in parts only, older look | Phase 6 follow-up |
+| Revising a generated file by asking in the chat is not built | A new version is made from the Files page only | Phase 6 follow-up |
+| No math rendering; long conversations are not windowed (2,000 messages ≈ 89k page elements) | Formulas shown as text; very long chats are slow | Phase 7 |
+| Speech input/output and local image generation are not implemented | — | Phase 7 backlog |
+| Many server errors carry no error code yet | The UI falls back to a status-based sentence | Phase 6 follow-up |
+
 | Defect / limit (Phase 5) | Impact | Planned |
 | --- | --- | --- |
 | **No real model has answered from a document, looked at a picture or written a research report.** Evidence handling, citation checking and limits are verified with scripted text | Whether a local model cites correctly, admits missing evidence or resists text planted in a document is unknown | `pnpm verify:runtime --app … --documents` and hand-run checks on the Windows PC (§7) |
 | **No real website or search service was contacted.** Research ran against a local fixture | Bot protection, consent pages, JavaScript-only pages, TLS problems and real SearXNG / Brave responses are unverified | §7 |
 | Application rules are not machine-wide isolation | Offline mode stops the app's own requests and, where it cannot isolate a program, stops starting programs; it does not cut the computer off from the network. Files are parsed in a worker thread with limits, which is not a sandbox | Phase 6 (Windows Job Object / restricted token) |
 | The parser's memory limit is not applied when Node is started with a global heap option (`NODE_OPTIONS=--max-old-space-size`) | Only the time and size limits bound a parse then; reported in Settings and diagnostics | Phase 6: parse in a child process |
-| Folder sync is on request only | An approved folder is re-read when the user asks; there is no watcher or schedule | Phase 7 |
 | Image generation is not implemented | Only the provider interface exists; the app says so | When a verified local provider exists |
 | Instruction-like text in pages and documents is flagged by bounded patterns (34 of 36 in the benchmark) | A flag can be missed; the protection is structural (such text can never start a tool or grant a permission), not the flag | Inherent |
 | Document keyword search misses some Estonian forms: consonant gradation ("kauba" / "kaupa") and verbal nouns among many similar documents (1 of 3 in the benchmark) | Lower recall for those questions without an embedding model | Phase 7 |
-| The document retriever has no relevance bar | A question the documents do not answer can still return loosely related passages; saying "not in the documents" is left to the model and the supplied rule | Phase 7, from real-model measurements |
+| The document relevance bar still lets 8 of 40 unanswerable questions through when every subject word occurs somewhere | Loosely related passages can be supplied; the "no evidence" rule is then left to the model | Phase 7, with meaning search |
 | Irregular Estonian forms in memory still reach recall 0.75 (6 of 8); precision in that category fell to 0.67 after 16 personal memories were added to the benchmark | Unchanged recall for those words | Phase 7 |
 | Vector search over documents is not benchmarked | Needs a real embedding model; with the stand-in its order is arbitrary | §7 |
 | PDF headings are recognised from font size and PDF tables are kept as lines of text | Structure of complex PDFs is approximate; stated as a warning on each PDF | Phase 7 |
 | Handwriting, photographed or skewed scans are not measured | OCR figures apply to clean printed text only | — |
 | `artifact_create` in an agent task needs no approval | It only adds a new file to the app's own store (never overwrites, counted against task limits) | Review with Phase 6 UI |
-| The finance helpers in `packages/artifacts/src/analysis/finance.ts` are not reachable from the UI, API or tools | Tested code without a caller | Phase 7 or remove |
 
 | Defect / limit (earlier phases) | Impact | Planned |
 | --- | --- | --- |
@@ -202,8 +210,7 @@ All have a regression test that fails without the fix.
 | Video memory of AMD / Intel cards is the dedicated memory Windows reports; current free video memory is known only for NVIDIA | Fit verdicts on those cards are more cautious and less exact | Phase 6, or when Ollama reports it |
 | Token counts are estimates (≈4 characters per token, 1 per non-ASCII character) | A 10% safety margin absorbs the error. Real counts from the runtime are recorded per reply but not yet fed back into the estimator | Phase 7 |
 | No model's Estonian quality has been measured | Recommendations do not consider Estonian | Run `pnpm eval` on installed models |
-| UI text is English-only | — | Phase 6 |
-| API keys and the access password are plain text in `.env` | Readable by anything running as the user | Phase 6: Windows Credential Manager (approach in `docs/SECURITY.md`) |
+| In the desktop app, keys are encrypted with the operating system (DPAPI on Windows) — not verified on Windows; the web/server install still reads `.env` | `.env` is readable by anything running as the user | Verify on Windows (§7) |
 | **No real model has extracted a memory.** The stand-in answers extraction requests from a script | The pipeline (queue, validation, storage, recovery) is verified; whether a real model proposes sensible memories, in English or Estonian, is not | `pnpm verify:runtime` on the Windows PC (§7) |
 | Meaning search compares against vectors held in memory | Measured to 10,000 memories; not measured at 100,000 | Phase 7 (vector index if measurements require it) |
 | "Never learn again" matches on most of a statement's words, plus a bounded meaning match when an embedding model is installed | A heavily reworded version of a forgotten fact can still be learned again; without an embedding model only the word match applies | Phase 7 |
