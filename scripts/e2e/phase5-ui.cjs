@@ -41,7 +41,7 @@ const text = async (locator) => ((await locator.textContent().catch(() => '')) ?
 
   await step('knowledge page: create a collection, upload, see it processed', async () => {
     await page.goto(BASE + '/');
-    await page.click('aside >> text=Knowledge');
+    await page.click('[data-testid=nav-knowledge]');
     await page.waitForSelector('[data-testid=collection-list]');
     await page.fill('[data-testid=collection-name]', 'Browser collection');
     await page.click('[data-testid=collection-create]');
