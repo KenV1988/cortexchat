@@ -7,6 +7,7 @@ import {
   significantStems,
   significantStemVariants,
   stemSearchVariants,
+  analyzeQueryTerms,
   stemJaccard,
   tokenizeWords,
   type MemoryConfirmation,
@@ -1088,10 +1089,23 @@ export class SqliteMemoryStore implements MemoryStore {
    * forms find each other; `phrases` are matched exactly (identifiers).
    * Returns ids best first with the engine's relevance score (higher is better).
    */
-  ftsSearch(text: string, limit: number, phrases: string[][] = [], extraStems: string[] = [], projectId?: string): Array<{ id: string; score: number }> {
+  ftsSearch(text: string, limit: number, phrases: string[][] = [], extraStems: string[] = [], projectId?: string, questionForms = false): Array<{ id: string; score: number }> {
     const stems = [...new Set([...significantStems(text), ...extraStems])];
     // Forms the prefix search cannot reach ("tuba" stored as "toas", "linna" stored as "linn") are searched as exact words.
     const variants = stems.flatMap((s) => stemSearchVariants(s)).map((v) => [v]);
+    if (questionForms) {
+      // A question also searches the forms Estonian word formation gives at question time ("tagastamine" → "tagast",
+      // "kauba" → "kaup", "ütlemise" → "öelda"). Only for recall: commands and filters keep the plain stems.
+      for (const term of analyzeQueryTerms(text)) {
+        for (const p of [...term.prefixes, ...term.graded]) if (!stems.includes(p)) stems.push(p);
+        for (const e of [...term.exact, ...term.ambiguous]) variants.push([e]);
+        // A particle compound ("ülesütlemise") is found through its verb part; the gate checks the particle.
+        for (const c of term.components.slice(1)) {
+          for (const p of c.prefixes) if (!stems.includes(p)) stems.push(p);
+          for (const e of c.exact) variants.push([e]);
+        }
+      }
+    }
     const match = buildFtsQuery(stems, [...phrases, ...variants]);
     if (!match) return [];
     return this.ftsMatch(match, limit, projectId);

@@ -403,7 +403,7 @@ async function runHostile(env: Env): Promise<HostileResult[]> {
 // ---------------------------------------------------------------------------
 
 /** Deterministic pseudo-random numbers (mulberry32). */
-function prng(seed: number): () => number {
+export function prng(seed: number): () => number {
   let a = seed >>> 0;
   return () => {
     a = (a + 0x6d2b79f5) >>> 0;
@@ -430,7 +430,7 @@ const ET = {
 };
 
 /** A memo that shares the vocabulary of the answer documents and states none of their facts. */
-function distractor(index: number, random: () => number): { filename: string; text: string } {
+export function distractor(index: number, random: () => number): { filename: string; text: string } {
   const lang = index % 2 === 0 ? EN : ET;
   const pick = <T>(list: readonly T[]): T => list[Math.floor(random() * list.length)]!;
   const number = String(index + 1).padStart(5, '0');
@@ -446,7 +446,7 @@ function distractor(index: number, random: () => number): { filename: string; te
 }
 
 /** Estonian answer documents, written for this benchmark. Invented company, invented figures. */
-const ESTONIAN_DOCUMENTS: Record<string, string> = {
+export const ESTONIAN_DOCUMENTS: Record<string, string> = {
   'personalijuhend.md': `# Personalijuhend
 
 ## Puhkus
@@ -514,7 +514,7 @@ Püsikliendi krediidilimiit on 15 000 eurot.
 };
 
 /** Documents of the second collection: the same subjects with different figures. They must never answer a question asked in the first. */
-const DECOYS: Record<string, string> = {
+export const DECOYS: Record<string, string> = {
   'depot-handbook.md': '# Depot handbook\n\n## Safety\n\nForklift speed inside the depot building is limited to 15 km/h. The fire assembly point is the lawn in front of gate 9.\n\n## Opening hours\n\nDeliveries are accepted until 19:30 at loading dock F.\n',
   'depoo-kord.md': '# Depoo töökord\n\n## Puhkus\n\nPõhipuhkus on 35 kalendripäeva aastas.\n\n## Maksetähtaeg\n\nArve maksetähtaeg on 45 päeva. Viivis on 0,2% päevas.\n\n## Tagastused\n\nKaupa saab tagastada 7 päeva jooksul.\n',
 };
@@ -602,7 +602,7 @@ export const QUESTIONS: Question[] = [
 ];
 
 /** Made only of words that occur in no document: the search must come back empty. */
-const UNKNOWN_WORD_QUESTIONS = ['zorblax quintuplex frobnicator', 'kvargulaator plöömerdus hõljukvints', 'xylotrophic gnarfle wumpuses', 'Mikä on fnordimittarin jurbelo?', 'vurtsumööbli plingatus', 'qwyzzle brontoflux'];
+export const UNKNOWN_WORD_QUESTIONS = ['zorblax quintuplex frobnicator', 'kvargulaator plöömerdus hõljukvints', 'xylotrophic gnarfle wumpuses', 'Mikä on fnordimittarin jurbelo?', 'vurtsumööbli plingatus', 'qwyzzle brontoflux'];
 /**
  * Ordinary words that the corpus shares, but nothing in the collection
  * answers them: the relevance bar must return nothing. Written before the
@@ -653,7 +653,7 @@ export const UNANSWERED_QUESTIONS = [
   'Mis on tööriiete pesemise kord?',
 ];
 
-const ANSWER_FIXTURES = ['handbook.pdf', 'agreement.docx', 'figures.xlsx', 'review.pptx', 'notes.md', 'orders.csv', 'stock.tsv', 'config.json', 'settings.yaml', 'catalog.xml', 'pricing.ts', 'page.html', 'letter.rtf', 'events.jsonl'];
+export const ANSWER_FIXTURES = ['handbook.pdf', 'agreement.docx', 'figures.xlsx', 'review.pptx', 'notes.md', 'orders.csv', 'stock.tsv', 'config.json', 'settings.yaml', 'catalog.xml', 'pricing.ts', 'page.html', 'letter.rtf', 'events.jsonl'];
 
 export interface RetrievalResult {
   /** Distractor documents added beside the answer documents. */

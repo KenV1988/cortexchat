@@ -87,6 +87,8 @@ export const RELEVANCE = {
   gradedMatch: 0.7,
   /** How much a word counts when the passage only holds a longer compound that begins with it ("kauba" in "kaubaaluste"). */
   compoundMatch: 0.5,
+  /** Passages are ordered by the share of the question they hold, in this many steps, before the fused score. */
+  coverageSteps: 10,
   vectorFloor: 0.5,
   vectorSigmas: 2.5,
 };
@@ -361,7 +363,12 @@ export class DocumentRetriever {
       kept = kept.filter(([id]) => keep.has(id));
     }
     const relevance = { applied, questionCoverage: Math.round(questionCoverage * 1000) / 1000, considered, rejected: considered - kept.length, best: Math.round(best * 1000) / 1000, terms: weights.map((w) => ({ word: w.term?.word ?? w.number ?? '', weight: Math.round(w.weight * 100) / 100, present: w.present, generic: w.term?.generic ?? false })) };
-    const ordered = kept.sort((a, b) => b[1].score - a[1].score || a[0] - b[0]);
+    // Order by how much of the question a passage holds, in steps of a tenth, then by the fused score. A passage
+    // that holds the question's words as words ranks above many that hold them only as parts of compounds, however
+    // often those match ("kaupa … tagastada" above a thousand memos on "kaubaaluste" and "tagastuste"). A passage
+    // that passes on its own (exact identifier, quoted phrase, strong vector match) is in the first step.
+    const step = (id: number) => (exactIds.has(id) || vectorRelevant.has(id) ? RELEVANCE.coverageSteps : Math.floor((coverage.get(id) ?? 0) * RELEVANCE.coverageSteps + 1e-9));
+    const ordered = kept.sort((a, b) => step(b[0]) - step(a[0]) || b[1].score - a[1].score || a[0] - b[0]);
 
     // 6. Duplicate elimination: the same text in two documents (or two versions of a page) is supplied once.
     const seenText = new Set<string>();
@@ -581,7 +588,11 @@ function strongForms(term: SearchTerm): string[] {
 }
 
 function weakForms(term: SearchTerm): string[] {
-  return [...term.graded, ...term.parts].filter((p) => ftsTerm(p)).map((p) => `"${p}"*`);
+  const out = [...term.graded, ...term.parts].filter((p) => ftsTerm(p)).map((p) => `"${p}"*`);
+  // A particle written together with its verb ("ülesütlemise"): the text must hold every part ("üles … öelda").
+  const groups = term.components.map((c) => [...c.prefixes.filter((p) => ftsTerm(p)).map((p) => `"${p}"*`), ...c.exact.filter((e) => ftsTerm(e)).map((e) => `"${e}"`)]);
+  if (groups.length && groups.every((g) => g.length)) out.push(`(${groups.map((g) => `(${g.join(' OR ')})`).join(' AND ')})`);
+  return out;
 }
 
 /** The weight of the question's words this passage holds. */
@@ -612,6 +623,7 @@ function passageCoverage(row: Row, weights: WeightedTerm[], found?: string[]): n
     let factor = Math.max(0, ...term.prefixes.map(starts));
     if (term.exact.some((e) => words.has(e)) || term.inside.some((e) => words.has(e))) factor = 1;
     if (factor < 1 && term.parts.length && term.parts.every((p) => starts(p) > 0)) factor = 1;
+    if (factor < 1 && term.components.length && term.components.every((c) => c.exact.some((e) => words.has(e)) || c.prefixes.some((p) => starts(p) === 1))) factor = 1;
     if (factor < RELEVANCE.gradedMatch && term.graded.some((g) => starts(g) === 1)) factor = RELEVANCE.gradedMatch;
     if (factor === 0) continue;
     sum += w.weight * factor;

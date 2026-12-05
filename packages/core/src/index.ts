@@ -11,6 +11,7 @@ export { planContextBudget } from './contextBudget.js';
 export type { ContextBudgetRequest, ContextBudgetPlan } from './contextBudget.js';
 export { loadModelRegistry, parseModelRegistry } from './config.js';
 export * from './memoryText.js';
+export * from './estonianMorphology.js';
 export * from './sensitive.js';
 export * from './memoryIntent.js';
 export * from './memoryCommands.js';

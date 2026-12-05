@@ -1,3 +1,6 @@
+import { estonianDerivedStems, estonianVerbalNoun, splitVerbParticle } from './estonianMorphology.js';
+import { detectLanguage } from './language.js';
+
 /**
  * Text helpers shared by memory search, duplicate detection, entity
  * recognition and the natural-language memory commands. Pure and
@@ -128,6 +131,18 @@ for (const [lemma, forms] of Object.entries(IRREGULAR_ET_FORMS)) for (const form
 IRREGULAR.poega = 'poeg';
 delete IRREGULAR.naha; // also "of the skin / leather"
 
+/**
+ * Forms of listed words that are also ordinary English words, so they are
+ * kept out of the stemming tables above ("last" is the partitive of "laps",
+ * "load" the plural of "luba", "toad" of "tuba"). They are searched only
+ * from a question that reads as Estonian, and only as whole words.
+ */
+const ENGLISH_LOOKING_ET_FORMS: Record<string, string[]> = {
+  laps: ['last'],
+  luba: ['load'],
+  tuba: ['toad'],
+};
+
 /** The stem by the ending rules alone, without the irregular-form tables. */
 export function regularStem(word: string): string {
   let w = foldText(word);
@@ -176,21 +191,21 @@ export function stemSearchVariants(stemmed: string): string[] {
   return [...out];
 }
 
-const VERBAL_NOUN = /^(.{3,}[aeiu])(?:mine|mise|mist|misel|misest|miseks|misega|mised|miste)$/;
-
 /**
  * The verb stem of an Estonian verbal noun, for a prefix search:
- * "tagastamine", "tagastamise" → "tagast", which also begins "tagastada",
- * "tagastab" and "tagastus". The ending rules alone leave "tagastamin",
- * which begins none of them. Only this one, very regular, ending is
- * handled, and stored stems are not changed by it; undefined for every
- * other word.
+ * "tagastamine", "tagastamisele", "tagastamistest" → "tagast", which also
+ * begins "tagastada", "tagastab" and "tagastus". The ending rules alone
+ * leave "tagastamin", which begins none of them. Stored stems are not
+ * changed by it; undefined for every other word (see `estonianVerbalNoun`).
  */
 export function verbalNounStem(word: string): string | undefined {
-  const match = foldText(word).match(VERBAL_NOUN);
-  if (!match) return undefined;
-  const base = match[1]!;
-  return base.length > MIN_STEM + 1 ? base.slice(0, -1) : base;
+  return estonianVerbalNoun(foldText(word))?.stem;
+}
+
+/** The listed irregular forms of a ma-infinitive ("utlema" → oelda, utleb…), with the infinitive itself; empty when it is not listed. */
+function infinitiveForms(infinitive: string): string[] {
+  const forms = IRREGULAR_ET_FORMS[infinitive];
+  return forms ? [infinitive, ...forms] : [];
 }
 
 const SONORANT_OR_VOWEL = /[aeioulmnr]$/;
@@ -278,22 +293,65 @@ export interface QueryTerm {
   exact: string[];
   /** Word beginnings in the other consonant grade: a weaker sign than `prefixes`. */
   graded: string[];
+  /**
+   * Whole Estonian forms that are also English words ("last" of "laps"),
+   * given only for a question that reads as Estonian. A match counts only
+   * in a text that does not read as English.
+   */
+  ambiguous: string[];
+  /**
+   * A separable particle written together with its verb ("ülesütlemise" =
+   * "üles" + "ütlemise"): the parts, each with its own forms. A text that
+   * holds every part ("üles öelda") holds the word. Empty for other words.
+   */
+  components: Array<{ prefixes: string[]; exact: string[] }>;
   /** A question word ("many", "pikk"): little weight when judging relevance. */
   generic: boolean;
 }
 
-/** The significant words of a question (as `significantStems` chooses them), each with its search forms. */
+const ESTONIAN_LETTER = /[õäöüšž]/i;
+
+/**
+ * The significant words of a question (as `significantStems` chooses them),
+ * each with its search forms. The Estonian derivation rules
+ * (`estonianDerivedStems`, `splitVerbParticle`) are applied unless the
+ * question reads as English; in an English question only to words written
+ * with Estonian letters ("maksetähtaeg"), so "status" or "system" are left
+ * as they are.
+ */
 export function analyzeQueryTerms(text: string): QueryTerm[] {
   const out = new Map<string, QueryTerm>();
-  for (const word of tokenizeWords(text)) {
+  const language = detectLanguage(text).language;
+  const english = language === 'en';
+  const readsEstonian = language === 'et';
+  for (const raw of text.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []) {
+    const word = foldText(raw);
     if (word.length < 3 && !/\d/.test(word) && !(word in IRREGULAR)) continue;
     if (MEMORY_STOPWORDS.has(word)) continue;
     const stemmed = stem(word);
     if (out.has(stemmed)) continue;
+    const estonian = !english || ESTONIAN_LETTER.test(raw);
     const prefixes = [stemmed];
-    for (const extra of [verbalNounStem(word), pluralStem(word)]) if (extra && !prefixes.includes(extra)) prefixes.push(extra);
+    const add = (extra: string | undefined) => {
+      if (extra && !prefixes.includes(extra)) prefixes.push(extra);
+    };
+    add(verbalNounStem(word));
+    add(pluralStem(word));
+    if (estonian) for (const extra of estonianDerivedStems(word)) add(extra);
+    const exact = new Set(stemSearchVariants(stemmed));
+    const ambiguous = readsEstonian ? Object.entries(ENGLISH_LOOKING_ET_FORMS).flatMap(([lemma, forms]) => (stem(lemma) === stemmed ? forms : [])) : [];
+    const noun = estonianVerbalNoun(word);
+    if (noun) for (const form of infinitiveForms(noun.infinitive)) exact.add(form);
+    const components: QueryTerm['components'] = [];
+    const split = estonian ? splitVerbParticle(word) : undefined;
+    if (split) {
+      const restNoun = estonianVerbalNoun(split.rest);
+      const restPrefixes = [...new Set([regularStem(split.rest), ...(restNoun?.stem ? [restNoun.stem] : []), ...estonianDerivedStems(split.rest)])].filter((p) => p.length >= MIN_STEM);
+      components.push({ prefixes: [], exact: [split.particle] }, { prefixes: restPrefixes, exact: restNoun ? infinitiveForms(restNoun.infinitive) : [] });
+    }
     const graded = [...new Set(prefixes.flatMap((p) => gradationVariants(p)))].filter((g) => !prefixes.includes(g));
-    out.set(stemmed, { word, stem: stemmed, prefixes, exact: stemSearchVariants(stemmed), graded, generic: QUESTION_WORDS.has(word) });
+    exact.delete(stemmed);
+    out.set(stemmed, { word, stem: stemmed, prefixes, exact: [...exact], ambiguous, graded, components, generic: QUESTION_WORDS.has(word) });
   }
   return [...out.values()];
 }

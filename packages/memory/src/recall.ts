@@ -1,4 +1,6 @@
 import {
+  analyzeQueryTerms,
+  detectLanguage,
   editDistance,
   estimateTokens,
   extractIdentifiers,
@@ -10,6 +12,7 @@ import {
   tokenizeWords,
   typoTolerance,
   type MemoryRecord,
+  type QueryTerm,
   type RecallIntent,
 } from '@cortexchat/core';
 import type { MemoryGraph } from './graph.js';
@@ -316,13 +319,13 @@ export class MemoryRetriever {
     }
     const queryStems = [...new Set([...stems, ...extraStems])];
 
-    if (queryStems.length > 0) lists.set('keyword', this.store.ftsSearch(text, RECALL_DEFAULTS.candidatePool, [], extraStems).map((h) => h.id));
+    if (queryStems.length > 0) lists.set('keyword', this.store.ftsSearch(text, RECALL_DEFAULTS.candidatePool, [], extraStems, undefined, true).map((h) => h.id));
     // "What is our staging address?", asked inside a project, names nothing that tells projects apart:
     // every project's staging address matches equally, and in a large store this project's own may not be
     // among the first candidates at all. The same words are therefore also searched within the project the
     // request is about. This adds candidates only; each still has to pass the relevance gate below. A message
     // that names its project needs no such help: the name itself tells the projects apart.
-    const scopedKeyword = target && mentioned.length === 0 && queryStems.length > 0 ? this.store.ftsSearch(text, RECALL_DEFAULTS.scopedPool, [], extraStems, target.id).map((h) => h.id) : [];
+    const scopedKeyword = target && mentioned.length === 0 && queryStems.length > 0 ? this.store.ftsSearch(text, RECALL_DEFAULTS.scopedPool, [], extraStems, target.id, true).map((h) => h.id) : [];
     if (phrases.length > 0) {
       const hits = new Map<string, number>();
       for (const phrase of phrases) {
@@ -417,6 +420,7 @@ export class MemoryRetriever {
     const gateStems = specific.length > 0 ? specific : stems;
     const projectIsEnough = Boolean(aboutProject) && (specific.length === 0 || (intent.impliesProject && mentioned.length === 0) || intent.refersBack || intent.topic !== undefined);
     const totalWeight = gateStems.reduce((sum, s) => sum + weightOf(s), 0);
+    const termByStem = new Map(analyzeQueryTerms(text).map((t) => [t.stem, t] as const));
     const correctionFor = new Map<string, string[]>();
     for (const pair of stats.correctedWords) {
       const [from, to] = pair.split('→') as [string, string];
@@ -436,9 +440,12 @@ export class MemoryRetriever {
       let matchedWeight = 0;
       for (const s of gateStems) {
         const forms = [s, ...(correctionFor.get(s) ?? [])];
-        if (words.some((w) => forms.some((f) => stemMatches(f, w)))) {
+        const term = termByStem.get(s);
+        let factor = words.some((w) => forms.some((f) => stemMatches(f, w))) ? 1 : 0;
+        if (factor === 0 && term) factor = questionFormMatch(term, words, record.content);
+        if (factor > 0) {
           matched++;
-          matchedWeight += weightOf(s);
+          matchedWeight += weightOf(s) * factor;
         }
       }
       const coverage = totalWeight > 0 ? matchedWeight / totalWeight : 0;
@@ -545,4 +552,25 @@ export class MemoryRetriever {
     }
     return { ambiguous: fitting };
   }
+}
+
+/** Counts less than a match of the stem itself: the other consonant grade is a rule about letters, not a dictionary. */
+const GRADED_MATCH = 0.7;
+
+/**
+ * How far a memory's words hold a question word under its question-time
+ * forms (`analyzeQueryTerms`), when the stem alone did not match: 1 for a
+ * derived verb stem, a listed irregular form or every part of a particle
+ * compound ("üles" … "öelda") or an English-looking Estonian form in a
+ * memory not written in English; `GRADED_MATCH` for the other consonant
+ * grade; 0 otherwise.
+ */
+function questionFormMatch(term: QueryTerm, words: string[], content: string): number {
+  const has = (prefixes: string[], exact: string[]) => words.some((w) => exact.includes(w) || prefixes.some((p) => stemMatches(p, w)));
+  if (has(term.prefixes.slice(1), term.exact)) return 1;
+  // "last" is "laps" only in a memory that is not written in English.
+  if (term.ambiguous.length > 0 && has([], term.ambiguous) && detectLanguage(content).language !== 'en') return 1;
+  if (term.components.length > 0 && term.components.every((c) => has(c.prefixes, c.exact))) return 1;
+  if (term.graded.length > 0 && has(term.graded, [])) return GRADED_MATCH;
+  return 0;
 }

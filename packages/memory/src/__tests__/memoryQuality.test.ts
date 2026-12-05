@@ -386,6 +386,49 @@ describe('Estonian word forms in retrieval (Phase 5)', () => {
     expect(recall('Mis on Eesti pealinn?').memories).toEqual([]);
   });
 
+  it('question-time word formation: a verbal noun, an -us noun and a verb form find the verb of the memory (Phase 6)', () => {
+    const returns = say('Kaupa saab tagastada 21 päeva jooksul');
+    const password = say('Parooli vahetamine toimub iga 90 päeva järel');
+    // "tagastamine" and "tagastus" begin with "tagast", like "tagastada"; "kauba" and "kaupa" are one word in two grades.
+    expect(recall('Mis on kauba tagastamise tähtaeg?').memories.map((m) => m.record.id)).toContain(returns.id);
+    expect(recall('Kuidas käib kaupade tagastus?').memories.map((m) => m.record.id)).toContain(returns.id);
+    // A da-infinitive in the question, a verbal noun in the memory.
+    expect(recall('Kui tihti tuleb parooli vahetada?').memories.map((m) => m.record.id)).toContain(password.id);
+  });
+
+  it('a particle written together with its verb finds the two words of the memory (Phase 6)', () => {
+    const notice = say('Lepingu võib üles öelda, teatades sellest ette 60 päeva');
+    // "ülesütlemise" = "üles" + "ütlemise" (ütlema → öelda), "etteteatamise" = "ette" + "teatamise".
+    expect(recall('Kui pikk on lepingu ülesütlemise etteteatamise aeg?').memories.map((m) => m.record.id)).toContain(notice.id);
+  });
+
+  it('an Estonian form that is also an English word is searched only from an Estonian question (Phase 6)', () => {
+    const kids = say('Mul on kaks last, Mari ja Jaan');
+    const deploy = say('The last deploy of the shop ran on Friday');
+    const estonian = recall('Mis on minu laste nimed?').memories.map((m) => m.record.id);
+    expect(estonian).toContain(kids.id);
+    expect(estonian).not.toContain(deploy.id);
+    // English questions about "last" never reach "laps".
+    expect(recall('When was the last deploy of the shop?').memories.map((m) => m.record.id)).not.toContain(kids.id);
+  });
+
+  it('English questions are not put through the Estonian rules (Phase 6)', () => {
+    const status = say('The status page of the campus network is green');
+    say('Statistics of the camping trip are in the shared folder');
+    const found = recall('What is the status of the campus network?').memories.map((m) => m.record.content);
+    expect(found).toContain(status.content);
+    expect(found).not.toContain('Statistics of the camping trip are in the shared folder');
+  });
+
+  it('"forget" signatures are unchanged by the question-time forms (Phase 6)', () => {
+    const memory = say('Kaupa saab tagastada 21 päeva jooksul');
+    store.delete(memory.id, { suppress: true });
+    expect(store.isSuppressed('Kaupa saab tagastada 21 päeva jooksul')).toBe(true);
+    // A different statement that only shares derived forms ("tagastamine") is not blocked by it.
+    expect(store.isSuppressed('Kauba tagastamine on tasuta')).toBe(false);
+    expect(recall('Mis on kauba tagastamise tähtaeg?').memories).toEqual([]);
+  });
+
   it('a "forget this" still blocks a statement whose words are listed irregular forms, also when reworded', () => {
     const memory = say('Mu naise sünnipäev on 3. juunil');
     store.delete(memory.id, { suppress: true });

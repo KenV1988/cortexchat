@@ -198,8 +198,26 @@ returned.
    stems, so another word form matches:
    - `significantStems` — the same Estonian and English stemming memory
      uses;
-   - `verbalNounStem` — an Estonian *-mine* noun also searches for its
-     verb stem ("tagastamine" finds "tagastada", "tagastatakse");
+   - `verbalNounStem` — an Estonian verbal noun in any case or number
+     (*-mine, -mise, -misel, -misele, -miste…*) also searches for its verb
+     stem ("tagastamisel" finds "tagastada", "tagastatakse"), and for the
+     listed irregular forms of its *-ma* verb ("ütlemise" finds "öelda");
+   - `estonianDerivedStems` (`packages/core/src/estonianMorphology.ts`,
+     Phase 6) — further rules, not a word list: *-us* nouns
+     ("tagastus" → "tagast"), *-ja* agent nouns ("kasutaja" → "kasut"),
+     verb forms (*-takse, -tud, -nud, -des, -da, -ma, -vad, -b*…:
+     "vahetada" finds "vahetamine"), comparatives and superlatives
+     ("suurema", "suurim" → "suur"). Each needs a base of at least five
+     letters, and they are applied only when the question does not read as
+     English (in an English question, only to words written with Estonian
+     letters), so "status", "campus" or "system" are left alone;
+   - `splitVerbParticle` — a separable particle written together with its
+     verb ("ülesütlemise" = "üles" + "ütlemise", "etteteatamise" = "ette" +
+     "teatamise") also counts when the text holds both parts apart ("üles
+     öelda", "teatades ette"). The particles are a closed grammatical class
+     (üles, ette, ära, välja, sisse, läbi, tagasi, …); the rest of the word
+     must itself be a verbal noun, an *-us* noun or a verb form, so
+     "ülesanne" or "tagasiside" are not split;
    - `stemSearchVariants` — the table of irregular forms, as exact words;
    - `pluralStem` — the stem under a stacked plural ending
      ("tulekustutite" also finds "tulekustuteid");
@@ -238,7 +256,13 @@ returned.
    searched documents (at least 40% of the weight), the passage holds at
    least 30% of the weight, and at least 60% of what the best passage
    holds. A word that is only the beginning of a longer compound in the
-   passage counts half; a word in the other consonant grade 70%. Always
+   passage counts half; a word in the other consonant grade 70%. The
+   passages that pass are ordered by the share of the question they hold,
+   in steps of a tenth, and then by the fused score (Phase 6): a passage
+   that holds the question's words as words ranks above many that hold
+   them only as parts of compounds ("Kaupa saab tagastada" above a
+   thousand memos on "kaubaaluste" and "tagastuste"). Exact identifiers,
+   quoted phrases and strong vector matches are in the first step. Always
    passing: an exact identifier or quoted phrase of the question, and a
    vector match at or above 0.5 cosine that also stands 2.5 standard
    deviations above the other passages. When a question names several
@@ -258,6 +282,34 @@ returned.
    its relevant part. By default at most 8 passages and 2,400 tokens are
    supplied, and never more than the `documents` share of the context
    budget.
+
+### What retrieval does not do
+
+Measured on the document benchmark (`pnpm bench:documents --all`); the
+figures are in [`PHASE6-VERIFICATION.md`](PHASE6-VERIFICATION.md).
+
+- **No translation.** "rollback juhend eelmisele versioonile" is not
+  answered from "Restore the previous release folder": "eelmisele"
+  (previous) and "versioonile" (version) occur nowhere in the documents,
+  and no rule connects words of two languages. It is the one answerable
+  benchmark question still missed at both sizes.
+- **Questions the documents do not answer, in words they do use**, still
+  get passages for 8 of the 40 unanswerable benchmark questions ("What is
+  the warehouse manager's salary?" gets the passage about the warehouse
+  manager; "When was the warehouse built?" matches "building", because
+  "built" is stemmed to "build"). The bar judges shared words, not
+  meaning. The word-formation rules of Phase 6 did not change this
+  figure.
+- **The rules look only at letters.** They do not know which words exist:
+  "keskmine" (average) is excluded from the verbal-noun rule by a
+  letter rule, not because it is known to be an adjective; a word whose
+  stem changes and is not in the irregular-form table ("aeg" / "aja" is,
+  most are not) is still missed; *b* / *v* alternation, vowel changes
+  and stem-final consonant loss are not covered; and a question that reads
+  as English gets no Estonian rule for words without Estonian letters.
+- Compound splitting needs both parts to begin words of the index; a
+  compound whose first part is a short irregular form ("laojuhataja" =
+  "lao" + "juhataja") is not split.
 
 For a question about a whole document ("summarise this"), the retriever
 supplies an overview — passages spread across the document — rather than

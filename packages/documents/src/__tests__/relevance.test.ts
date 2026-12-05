@@ -108,3 +108,56 @@ describe('Estonian forms', () => {
     expect(search('Mis on staging serveri port?').chunks[0]!.text).toContain('8443');
   });
 });
+
+describe('Estonian word formation at question time (Phase 6)', () => {
+  beforeEach(async () => {
+    await addText('leping.md', '# Leping\n\n## 3. Lõpetamine\n\nLepingu võib üles öelda, teatades sellest ette 60 päeva.\n');
+    await addText('parool.md', '# IT\n\n## Paroolid\n\nParooli vahetamine toimub iga 90 päeva järel.\n');
+    await addText('hinnad.md', '# Saatmine\n\n## Suured pakid\n\nSuure paki hind on 9 eurot.\n\n## Kirjad\n\nKirja hind on 2 eurot.\n');
+    await addText('portaal.md', '# Portaal\n\n## Sisenemine\n\nPortaali kasutamiseks logi sisse ID-kaardiga.\n');
+  });
+
+  it('a particle written together with its verb finds the separate words ("ülesütlemise" → "üles öelda", "etteteatamise" → "teatades ette")', () => {
+    const found = search('Kui pikk on lepingu ülesütlemise etteteatamise aeg?');
+    expect(found.chunks[0]!.text).toContain('60 päeva');
+    expect(found.chunks[0]!.found).toEqual(expect.arrayContaining(['lepingu', 'ulesutlemise', 'etteteatamise']));
+  });
+
+  it('a da-infinitive in the question finds the verbal noun of the text', () => {
+    const found = search('Kui tihti tuleb parooli vahetada?');
+    expect(found.chunks[0]!.text).toContain('90 päeva');
+    expect(found.chunks[0]!.found).toContain('vahetada');
+  });
+
+  it('a comparative finds the plain adjective, and the passage about something else is not supplied', () => {
+    const found = search('Mis on suurema paki hind?');
+    expect(found.chunks[0]!.text).toContain('9 eurot');
+    expect(found.chunks[0]!.found).toContain('suurema');
+    expect(found.chunks.map((c) => c.text).join(' ')).not.toContain('2 eurot');
+  });
+
+  it('an agent noun and a particle compound find the verb forms ("kasutaja sisselogimine" → "kasutamiseks logi sisse")', () => {
+    expect(search('kasutaja sisselogimine portaali').chunks[0]!.filename).toBe('portaal.md');
+  });
+
+  it('"kauba tagastamine" ranks the passage with the words first among many that hold them only inside compounds', async () => {
+    // Before Phase 6 ordering by coverage, memos matching both words as compound beginnings ("kaubaaluste", "tagastuste")
+    // were found by both keyword lists and outranked the answer, which only one list found.
+    for (let i = 0; i < 40; i += 1) await addText(`memo-${i}.md`, `# Märge ${i}\n\nTagastuste lett kontrollib kaubaaluste silte. Tagastuste lett registreerib kaubaaluste silte ${i}.\n`);
+    const found = search('kauba tagastamine', { limit: 5 });
+    expect(found.chunks[0]!.filename).toBe('tagastused.md');
+  });
+
+  it('a passage that holds the whole question ranks above one that holds most of it, in English too', async () => {
+    for (let i = 0; i < 40; i += 1) await addText(`ops-${i}.md`, `# Ops ${i}\n\nThe staging team reviews server logs. The staging server ${i} is restarted weekly.\n`);
+    const found = search('Which port does the staging server run on?', { limit: 5 });
+    expect(found.chunks[0]!.text).toContain('8443');
+  });
+
+  it('an English question is not taken apart by the Estonian rules', () => {
+    // "status" is not an -us noun, "system" not a comparative: nothing about "stat…" or "syst…" is supplied.
+    const found = search('What is the status of the billing system?');
+    expect(found.chunks).toEqual([]);
+    expect(found.relevance.terms.map((t) => t.word)).toEqual(expect.arrayContaining(['status', 'system']));
+  });
+});
