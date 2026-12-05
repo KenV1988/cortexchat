@@ -17,6 +17,16 @@ extraResources:
   # from inside the application, with the size shown and a confirmation.
   - from: ../../dist-deploy/web
     to: web
+  # The non-destructive installation check and its helpers, run from the
+  # installation folder: resources\tools\check-cortexchat.bat. Scripts only.
+  - from: ../../installers/windows/check-cortexchat.bat
+    to: tools/check-cortexchat.bat
+  - from: ../../installers/windows/check-cortexchat.ps1
+    to: tools/check-cortexchat.ps1
+  - from: ../../installers/windows/cortexchat-diagnostics.ps1
+    to: tools/cortexchat-diagnostics.ps1
+  - from: ../../scripts/verify-runtime.mjs
+    to: tools/verify-runtime.mjs
 # Native modules are rebuilt for Electron by an explicit CI step against
 # the deployed bundle; electron-builder has none of its own to rebuild.
 npmRebuild: false

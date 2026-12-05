@@ -1,6 +1,6 @@
 'use client';
 
-import { CheckCircle2, Download, ExternalLink, FolderDown, RefreshCw, XCircle } from 'lucide-react';
+import { CheckCircle2, Download, ExternalLink, FolderDown, PencilLine, RefreshCw, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../lib/client/api';
@@ -8,6 +8,7 @@ import { desktop } from '../../lib/client/desktop';
 import type { ArtifactRow } from '../../lib/client/knowledgeTypes';
 import { useI18n } from '../../lib/i18n/client';
 import { Badge, Button, cn, ErrorNotice, Notice, Skeleton, Spinner, Textarea, useToast } from '../ui';
+import { ReviseDialog, RevisionSummary, type RevisionResponse } from './ArtifactRevision';
 
 export interface ArtifactDetail {
   artifact: ArtifactRow & { spec: unknown };
@@ -185,6 +186,8 @@ export function ArtifactWorkspace({
   const [problem, setProblem] = useState<string | undefined>();
   const [specText, setSpecText] = useState<string | undefined>();
   const [canSave, setCanSave] = useState(false);
+  const [revising, setRevising] = useState(false);
+  const [revision, setRevision] = useState<RevisionResponse | undefined>();
   const fileUrl = `/api/artifacts/${encodeURIComponent(artifact.id)}/file`;
 
   useEffect(() => {
@@ -194,6 +197,7 @@ export function ArtifactWorkspace({
     setSpecText(undefined);
     setError(undefined);
     setProblem(undefined);
+    setRevision((r) => (r && r.artifact.id === artifact.id ? r : undefined));
   }, [artifact.id]);
 
   async function regenerate(spec?: unknown) {
@@ -250,6 +254,11 @@ export function ArtifactWorkspace({
         <Button size="sm" busy={busy} title={t('artifacts.regenerateHint')} icon={<RefreshCw size={14} aria-hidden />} onClick={() => void regenerate()} data-testid="file-regenerate">
           {t('artifacts.regenerate')}
         </Button>
+        {artifact.status === 'ready' && (
+          <Button size="sm" title={t('artifacts.revision.reviseHint')} icon={<PencilLine size={14} aria-hidden />} onClick={() => setRevising(true)} data-testid="file-revise">
+            {t('artifacts.revision.revise')}
+          </Button>
+        )}
         {!compact && (
           <Button size="sm" onClick={() => setSpecText(specText === undefined ? JSON.stringify(artifact.spec, null, 2) : undefined)} data-testid="file-edit-spec">
             {specText === undefined ? t('artifacts.editSpec') : t('artifacts.cancelEdit')}
@@ -279,6 +288,20 @@ export function ArtifactWorkspace({
         </Notice>
       )}
       {error !== undefined && <ErrorNotice error={error} className="mt-3" />}
+      {revision && (
+        <div className="border-line mt-3 rounded-md border p-3">
+          <RevisionSummary result={revision} />
+        </div>
+      )}
+      <ReviseDialog
+        artifact={artifact}
+        open={revising}
+        onOpenChange={setRevising}
+        onRevised={(result) => {
+          setRevision(result);
+          onNewVersion(result.artifact);
+        }}
+      />
 
       {specText !== undefined && (
         <div className="mt-3">

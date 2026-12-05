@@ -13,33 +13,71 @@ application, with the size shown and a confirmation each time.
 
 ## Getting the installer
 
-The installer can only be built on Windows (it contains a native database
-module). It is built by GitHub Actions:
+There are two ways to get `CortexChat-Setup-<version>.exe`. Both run the
+same build script (`scripts/build-desktop.mjs`).
 
-1. GitHub → **Actions** → **Windows desktop verification** → **Run
+### A. Build it on your own Windows computer (no GitHub Actions needed)
+
+What you need once (no administrator rights for CortexChat itself):
+
+- [Node.js 22 LTS](https://nodejs.org) (the installer from nodejs.org;
+  20 is the minimum). pnpm is taken from Node's own `corepack`, nothing to
+  install.
+- [Git](https://git-scm.com) to download this repository, and about 6 GB
+  of free disk space for the build.
+
+Then:
+
+1. Download the repository (Code -> Download ZIP and unpack it, or
+   `git clone`), on the branch you want.
+2. Double-click `installers\windows\build-installer.bat`.
+
+It checks Node.js, pnpm and free disk space, installs the dependencies,
+builds the packages and the web application, makes the self-contained
+bundle, fetches the ready-made Windows build of the database module for
+Electron, checks that the module loads in Electron **and** still loads in
+Node, builds the installer and writes `SHA256SUMS.txt`. At the end it
+prints the installer's path, size and SHA-256 and opens the folder
+(`apps\desktop\dist`). It changes nothing outside the repository folder:
+it does not touch an installed CortexChat, its data, or any Windows setting.
+
+The same from a terminal: `node scripts\build-desktop.mjs`
+(`--skip-install` to reuse installed dependencies).
+
+The database module (better-sqlite3 12.11.1) has a published ready-made
+binary for the Electron version used (42), so no C++ compiler is needed.
+If that download fails (no internet, or a blocked host), the step falls
+back to compiling, which needs Visual Studio Build Tools with the "Desktop
+development with C++" workload; the launcher says so.
+
+**Status:** the script has run on Linux (unpacked application, see
+`PHASE6-VERIFICATION.md`); it has **not yet been run on Windows**.
+
+### B. GitHub Actions
+
+1. GitHub -> **Actions** -> **Windows desktop verification** -> **Run
    workflow**, on the branch you want (a push whose commit message contains
    `[win-ci]` starts it too). It builds the installer, then installs, upgrades
    and uninstalls it on separate throw-away Windows machines and runs the
    app with a real Ollama and a small model.
 2. When the run finishes, download `CortexChat-Setup-<version>-unsigned-dev`
    from the run's page. It contains `CortexChat-Setup-<version>.exe`,
-   `SHA256SUMS.txt` and this page. Check the file before running it:
-
-   ```powershell
-   Get-FileHash .\CortexChat-Setup-0.6.0.exe -Algorithm SHA256
-   ```
-
-   The hash must equal the one in `SHA256SUMS.txt` and in the run summary.
-
-This is an **unsigned development build**, not a release. Nothing is
-published by a run. (The older **Windows installer** workflow attaches an
-installer to a GitHub release only when a version tag is pushed; no tag has
-been pushed.)
+   `SHA256SUMS.txt` and this page.
 
 **No run has succeeded yet.** On 2026-12-05 GitHub refused to start the jobs
-because the account is locked for a billing issue (Settings → Billing and
-plans on github.com). Until a run succeeds there is no installer, and nothing
-below about the installer has been observed.
+because the account is locked for a billing issue (Settings -> Billing and
+plans on github.com).
+
+### Checking the file
+
+```powershell
+Get-FileHash .\CortexChat-Setup-0.6.0.exe -Algorithm SHA256
+```
+
+The hash must equal the one in `SHA256SUMS.txt`.
+
+This is an **unsigned development build**, not a release. Nothing is
+published by either way.
 
 ### System requirements
 
@@ -96,6 +134,35 @@ memories, documents, generated files, backups, settings.
 
 ## Checking an installation
 
+### The installation check (safe on the computer you use)
+
+After installing, double-click
+`%LOCALAPPDATA%\Programs\CortexChat\resources\tools\check-cortexchat.bat`
+(or `installers\windows\check-cortexchat.bat` in the repository). It:
+
+- runs everything in a **new, empty temporary profile** that is deleted at
+  the end; your own conversations, memories, documents, settings and keys
+  are never opened, and your own CortexChat can stay open;
+- runs the built-in self-test twice (window, menu, tray, backend, Windows
+  secure storage written in one start and read back in the next);
+- starts CortexChat in that profile and measures start-up time, memory and
+  processor use while idle;
+- if Ollama is running: Ollama, installed models, a reply, streaming,
+  cancellation, embeddings, a document round trip (OCR when available), a
+  memory command and recall, a project, a Word and an Excel file;
+- runs the diagnostics below against it;
+- closes CortexChat normally and checks that it ended, released its port,
+  and left an Ollama that was already running still running.
+
+It never installs, upgrades or uninstalls anything, never downloads a
+model, changes no Windows setting and needs no administrator rights. It
+writes `cortexchat-check.txt` and `cortexchat-check.json` to a
+`CortexChat-check` folder on your desktop; they contain no user name,
+computer name, paths, keys or conversation text. **It has not yet been run
+on Windows.**
+
+### Diagnostics only
+
 Automatic part (needs no administrator rights, changes nothing unless you
 add the two opt-in switches):
 
@@ -150,8 +217,8 @@ they install and uninstall CortexChat. On your own PC, use the steps above.
 
 ## Not verified
 
-No part of this document has been observed on Windows: the installer was
-not built, the application was not started, and the diagnostics script
-was never executed. The desktop app itself has run on Linux (Electron 33,
-self-test passing apart from secure storage, which Linux without a keyring
-correctly refuses) — see `PHASE6-VERIFICATION.md`.
+No part of this document has been observed on Windows: no installer has
+been built on Windows, the application was not started there, and neither
+the build launcher, the installation check nor the diagnostics script has
+been executed on Windows. The desktop app itself has run on Linux — see
+`PHASE6-VERIFICATION.md`.

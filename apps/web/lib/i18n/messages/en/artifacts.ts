@@ -60,4 +60,73 @@ export const artifacts = {
   noPreview: 'There is no preview for this kind of file. Download it to open it.',
   chartAlt: 'Chart from the file {name}',
   openInFiles: 'Open in Files',
+  revision: {
+    revise: 'Revise…',
+    reviseHint:
+      'Describe a change in words. A model writes a revised specification and a new version is generated; this version is kept.',
+    dialogTitle: 'Revise “{name}”',
+    dialogNote:
+      'Describe what should change. A model writes a revised specification — the structured content the file is generated from — and the application checks it, generates a new version and reopens it to check it. The current version is kept. This is not editing of the original Word, Excel or PowerPoint file: formatting is the application’s own, and words and figures the model adds can be wrong.',
+    instructionLabel: 'What should change?',
+    instructionPlaceholder: 'For example: add a short summary at the start',
+    submit: 'Create revised version',
+    working: 'Waiting for the model, then generating and checking the new version…',
+    created: 'Version {n} of “{name}” was created. Version {previous} is kept.',
+    notCreated: 'No new version was made: {reason}',
+    model: 'Revised specification written by {model}.',
+    modelCloud: 'Revised specification written by {model} — a hosted model (cloud).',
+    honesty:
+      'Generated again from a revised specification; the original file was not edited. The model wrote the new specification; the application checked it, built the file anew and reopened it to check it.',
+    changesTitle: 'What changed in the specification (counted by the application)',
+    noChanges:
+      'The application counted no added or removed parts; wording or values may still differ.',
+    title: 'Title: “{before}” → “{after}”',
+    added: 'Added: {count} {part}',
+    removed: 'Removed: {count} {part}',
+    changed: 'Changed: {count} {part}',
+    where: '(“{where}”)',
+    part: {
+      heading: { one: 'heading', other: 'headings' },
+      paragraph: { one: 'paragraph', other: 'paragraphs' },
+      list: { one: 'list', other: 'lists' },
+      table: { one: 'table', other: 'tables' },
+      chart: { one: 'chart', other: 'charts' },
+      image: { one: 'picture', other: 'pictures' },
+      pageBreak: { one: 'page break', other: 'page breaks' },
+      sheet: { one: 'sheet', other: 'sheets' },
+      row: { one: 'row', other: 'rows' },
+      column: { one: 'column', other: 'columns' },
+      formula: { one: 'formula', other: 'formulas' },
+      slide: { one: 'slide', other: 'slides' },
+      line: { one: 'line', other: 'lines' },
+      series: { one: 'data series', other: 'data series' },
+      category: { one: 'category', other: 'categories' },
+      block: { one: 'content block', other: 'content blocks' },
+      cell: { one: 'cell', other: 'cells' },
+      value: { one: 'value', other: 'values' },
+    },
+    newNumbers: {
+      one: '{count} number in this version was written by the model, not calculated by the application: {examples}. Check it.',
+      other:
+        '{count} numbers in this version were written by the model, not calculated by the application: {examples}. Check them.',
+    },
+    formulas: {
+      one: '{count} cell is a spreadsheet formula. The spreadsheet program calculates it when the file is opened; the preview shows the formula, not its result.',
+      other:
+        '{count} cells are spreadsheet formulas. The spreadsheet program calculates them when the file is opened; the preview shows the formulas, not their results.',
+    },
+    chat: {
+      revised: 'Revised file: [{name} — version {n}]({url})',
+      failed: 'The file “{name}” was not revised. {reason}',
+      whichFile:
+        'More than one file in this conversation could be meant, so nothing was changed. Which one should I revise?',
+      whichFileHint: 'Name the file in your message, for example: “{example}”.',
+      example: 'add a summary to {name}',
+      candidate: '{name} (version {n})',
+    },
+    card: {
+      label: 'Generated file',
+      versions: 'Versions',
+    },
+  },
 };

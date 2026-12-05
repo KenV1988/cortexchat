@@ -25,6 +25,10 @@ describe('spreadsheet formula guard', () => {
     ['CALL("kernel32","WinExec","JCJ","calc.exe",0)'],
     ['REGISTER.ID("shell32","ShellExecuteA")'],
     ['EXEC("calc.exe")'],
+    ['INFO("directory")'], // reveals a path of the computer that opens the file
+    ['CELL("filename",A1)'], // reveals the file's full path
+    ['INDIRECT("[other.xlsx]Sheet1!A1")'], // builds an external reference from text, past the "[" check
+    ['indirect ("\\\\server\\share\\[b.xlsx]S!A1")'],
     ["cmd|' /C calc'!A0"],
     ['[Book2.xlsx]Sheet1!A1'],
     ["'\\\\server\\share\\[b.xlsx]S'!A1"],

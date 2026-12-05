@@ -1,193 +1,429 @@
 'use client';
 
+import { Bot, ChevronRight, FolderCog, Hand, Play } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../../lib/client/api';
-import { ACTIVE_STATES, STATE_LABEL, type ProfileRow, type TaskRow, type WorkspaceRow } from '../../lib/client/agentTypes';
+import {
+  ACTIVE_STATES,
+  type ProfileRow,
+  type TaskRow,
+  type WorkspaceRow,
+} from '../../lib/client/agentTypes';
+import { useI18n } from '../../lib/i18n/client';
+import {
+  Badge,
+  Button,
+  Card,
+  Checkbox,
+  EmptyState,
+  ErrorNotice,
+  Field,
+  Notice,
+  Page,
+  PageHeader,
+  Section,
+  Segmented,
+  Select,
+  Skeleton,
+  Textarea,
+} from '../ui';
+import { FINISHED_STATES, STATE_TONE } from './agentView';
+import { EnvironmentStatus, type SystemStatus } from './EnvironmentStatus';
+import { KindBadge, TaskStateBadge } from './status';
 
-const input = 'rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-sm';
+type Filter = 'all' | 'active' | 'attention' | 'finished';
 
+/** Text colour of a task state. Kept for callers that colour a label; the badge carries an icon and text as well. */
 export function stateTone(state: TaskRow['state']): string {
-  if (state === 'COMPLETED') return 'text-green-600';
-  if (state === 'FAILED' || state === 'INTERRUPTED') return 'text-red-500';
-  if (state === 'WAITING_FOR_PERMISSION') return 'text-amber-600';
-  return 'text-[var(--text-muted)]';
+  const tone = STATE_TONE[state];
+  return tone === 'success'
+    ? 'text-success'
+    : tone === 'danger'
+      ? 'text-danger'
+      : tone === 'warning'
+        ? 'text-warning'
+        : tone === 'info'
+          ? 'text-info'
+          : 'text-fg-muted';
 }
 
-/** All agent tasks, and the form that starts one. */
+type ListedTask = TaskRow & { options?: { internet?: boolean } };
+
+function matches(task: ListedTask, filter: Filter): boolean {
+  if (filter === 'all') return true;
+  if (filter === 'finished') return FINISHED_STATES.includes(task.state);
+  if (filter === 'attention')
+    return (
+      task.state === 'WAITING_FOR_PERMISSION' ||
+      task.state === 'INTERRUPTED' ||
+      task.state === 'PAUSED' ||
+      (task.pendingApprovals ?? 0) > 0
+    );
+  return ACTIVE_STATES.includes(task.state);
+}
+
+/** All agent and research tasks, the environment they run in, and the form that starts an agent task. */
 export function AgentList() {
+  const { t, fmt, lang } = useI18n();
   const router = useRouter();
-  const [tasks, setTasks] = useState<TaskRow[] | undefined>();
-  const [recovery, setRecovery] = useState<{ interrupted: string[]; unknownCalls: number } | undefined>();
+  const [tasks, setTasks] = useState<ListedTask[] | undefined>();
+  const [loadError, setLoadError] = useState<unknown>();
+  const [recovery, setRecovery] = useState<
+    { interrupted: string[]; unknownCalls: number } | undefined
+  >();
   const [profiles, setProfiles] = useState<ProfileRow[]>([]);
   const [workspaces, setWorkspaces] = useState<WorkspaceRow[]>([]);
-  const [localOnly, setLocalOnly] = useState(true);
+  const [system, setSystem] = useState<SystemStatus | undefined>();
   const [objective, setObjective] = useState('');
   const [profile, setProfile] = useState('auto');
   const [workspaceId, setWorkspaceId] = useState('');
   const [temporary, setTemporary] = useState(false);
   const [allowCloud, setAllowCloud] = useState(false);
-  const [error, setError] = useState<string | undefined>();
+  const [createError, setCreateError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
+  const [filter, setFilter] = useState<Filter>('all');
 
   const load = useCallback(async () => {
     try {
-      const data = await api<{ tasks: TaskRow[]; recovery: { interrupted: string[]; unknownCalls: number } }>('/api/agent/tasks');
+      const data = await api<{
+        tasks: ListedTask[];
+        recovery: { interrupted: string[]; unknownCalls: number };
+      }>('/api/agent/tasks');
       setTasks(data.tasks);
       setRecovery(data.recovery);
+      setLoadError(undefined);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load tasks.');
+      setLoadError(e);
     }
   }, []);
 
   useEffect(() => {
     void load();
-    void api<{ profiles: ProfileRow[] }>('/api/agent/tools').then((d) => setProfiles(d.profiles)).catch(() => undefined);
-    void api<{ workspaces: WorkspaceRow[] }>('/api/workspaces').then((d) => setWorkspaces(d.workspaces)).catch(() => undefined);
-    void api<{ privacy: { localOnly: boolean } }>('/api/system').then((d) => setLocalOnly(d.privacy.localOnly)).catch(() => undefined);
+    void api<{ profiles: ProfileRow[] }>('/api/agent/tools')
+      .then((d) => setProfiles(d.profiles))
+      .catch(() => undefined);
+    void api<{ workspaces: WorkspaceRow[] }>('/api/workspaces')
+      .then((d) => setWorkspaces(d.workspaces))
+      .catch(() => undefined);
+    void api<SystemStatus>('/api/system')
+      .then(setSystem)
+      .catch(() => undefined);
   }, [load]);
 
   // The list is refreshed while something is in progress; nothing is polled when every task is at rest.
-  const anyActive = (tasks ?? []).some((t) => ACTIVE_STATES.includes(t.state));
+  const anyActive = (tasks ?? []).some((task) => ACTIVE_STATES.includes(task.state));
   useEffect(() => {
     if (!anyActive) return;
     const timer = setInterval(() => void load(), 2500);
     return () => clearInterval(timer);
   }, [anyActive, load]);
 
+  // Until the server has answered, assume local-only: the hosted option is never offered on a guess.
+  const localOnly = system?.privacy?.localOnly ?? true;
+
   async function create() {
-    setError(undefined);
+    setCreateError(undefined);
     setBusy(true);
     try {
       const { task } = await api<{ task: TaskRow }>('/api/agent/tasks', {
         method: 'POST',
-        body: { objective: objective.trim(), profile, ...(workspaceId ? { workspaceId } : {}), ...(temporary ? { temporary: true } : {}), ...(allowCloud ? { allowCloud: true } : {}) },
+        body: {
+          objective: objective.trim(),
+          profile,
+          ...(workspaceId ? { workspaceId } : {}),
+          ...(temporary ? { temporary: true } : {}),
+          ...(allowCloud && !localOnly ? { allowCloud: true } : {}),
+        },
       });
       router.push(`/agents/${task.id}`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'The task could not be created.');
+      setCreateError(e);
       setBusy(false);
     }
   }
 
   const chosen = profiles.find((p) => p.id === profile);
+  const counts = useMemo(() => {
+    const list = tasks ?? [];
+    return {
+      all: list.length,
+      active: list.filter((x) => matches(x, 'active')).length,
+      attention: list.filter((x) => matches(x, 'attention')).length,
+      finished: list.filter((x) => matches(x, 'finished')).length,
+    };
+  }, [tasks]);
+  const shown = (tasks ?? []).filter((task) => matches(task, filter));
+  const canStart = objective.trim().length >= 3 && !busy;
 
   return (
-    <div className="mx-auto w-full max-w-3xl overflow-y-auto p-4 md:p-6" data-testid="agent-list">
-      <div className="flex items-baseline justify-between gap-2">
-        <h1 className="text-xl font-semibold">Agent tasks</h1>
-        <Link href="/agents/setup" className="text-sm text-[var(--accent)] hover:underline">
-          Workspaces, permissions and tools
-        </Link>
-      </div>
-      <p className="mt-1 text-sm text-[var(--text-muted)]">
-        A task works towards an objective in steps: it reads files, proposes changes and runs checks inside a folder you approved, and asks before anything that changes files or runs a program. Every step and its real
-        result is recorded. It runs on a model on this computer.
-      </p>
-
-      {recovery && recovery.interrupted.length > 0 && (
-        <p className="mt-3 rounded-md border border-amber-500/50 bg-amber-500/10 p-2 text-sm" data-testid="recovery-notice">
-          cortexchat was restarted while {recovery.interrupted.length === 1 ? 'a task was' : `${recovery.interrupted.length} tasks were`} running. {recovery.interrupted.length === 1 ? 'It is' : 'They are'} marked
-          Interrupted and nothing was resumed by itself.
-          {recovery.unknownCalls > 0 ? ` ${recovery.unknownCalls} operation${recovery.unknownCalls === 1 ? ' was' : 's were'} in progress at that moment; whether ${recovery.unknownCalls === 1 ? 'it' : 'they'} finished is not known.` : ''}
-        </p>
-      )}
-
-      <form
-        className="mt-4 space-y-2 rounded-lg border border-[var(--border)] p-3"
-        data-testid="agent-create"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (objective.trim().length >= 3 && !busy) void create();
-        }}
-      >
-        <textarea
-          value={objective}
-          onChange={(e) => setObjective(e.target.value)}
-          rows={3}
-          maxLength={8000}
-          aria-label="Objective"
-          placeholder="What should be done? For example: find why the date test fails in this project, fix it and run the tests."
-          className={`${input} w-full`}
+    <Page width="wide">
+      <div data-testid="agent-list">
+        <PageHeader
+          title={t('agents.title')}
+          description={t('agents.intro')}
+          actions={
+            <Link
+              href="/agents/setup"
+              className="border-line-strong bg-surface text-fg hover:bg-surface-2 inline-flex h-control items-center gap-2 rounded-md border px-3.5 text-base font-medium"
+            >
+              <FolderCog size={16} aria-hidden />
+              {t('agents.setupLink')}
+            </Link>
+          }
         />
-        <div className="flex flex-wrap items-center gap-2 text-sm">
-          <label className="flex items-center gap-1">
-            Profile
-            <select value={profile} onChange={(e) => setProfile(e.target.value)} className={input} aria-label="Agent profile" data-testid="agent-profile">
-              {profiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name.en} · {p.name.et}
-                </option>
-              ))}
-              {profiles.length === 0 && <option value="auto">Auto</option>}
-            </select>
-          </label>
-          <label className="flex items-center gap-1">
-            Workspace
-            <select value={workspaceId} onChange={(e) => setWorkspaceId(e.target.value)} className={input} aria-label="Workspace" data-testid="agent-workspace">
-              <option value="">None (no file access)</option>
-              {workspaces.map((w) => (
-                <option key={w.id} value={w.id}>
-                  {w.name}
-                  {w.readOnly ? ' (read-only)' : ''}
-                </option>
-              ))}
-            </select>
-          </label>
-          <label className="flex items-center gap-1" title="The task neither reads nor writes long-term memory.">
-            <input type="checkbox" checked={temporary} onChange={(e) => setTemporary(e.target.checked)} /> No memory
-          </label>
-          {!localOnly && (
-            <label className="flex items-center gap-1" title="Only if no model on this computer can run the task. File contents and command output would then be sent to the hosted model.">
-              <input type="checkbox" checked={allowCloud} onChange={(e) => setAllowCloud(e.target.checked)} /> Allow a hosted model
-            </label>
-          )}
-          <button type="submit" disabled={objective.trim().length < 3 || busy} className="ml-auto rounded-md bg-[var(--accent)] px-3 py-1 text-sm text-white disabled:opacity-50" data-testid="agent-start">
-            Start task
-          </button>
-        </div>
-        {chosen && (
-          <p className="text-xs text-[var(--text-muted)]">
-            {chosen.description.en} Limits: {chosen.budget.maxModelCalls} model calls, {chosen.budget.maxToolCalls} tool calls, {Math.round(chosen.budget.maxDurationMs / 60000)} minutes.
-          </p>
-        )}
-        {workspaces.length === 0 && (
-          <p className="text-xs text-[var(--text-muted)]">
-            No folder is approved yet, so a task can calculate and reason but cannot read or change files.{' '}
-            <Link href="/agents/setup" className="text-[var(--accent)] hover:underline">
-              Approve a workspace folder
-            </Link>
-            .
-          </p>
-        )}
-      </form>
-      {error && (
-        <p className="mt-2 text-sm text-red-500" role="alert">
-          {error}
-        </p>
-      )}
 
-      <ul className="mt-4 space-y-1" data-testid="agent-tasks">
-        {tasks === undefined && <li className="text-sm text-[var(--text-muted)]">Loading…</li>}
-        {tasks?.length === 0 && <li className="text-sm text-[var(--text-muted)]">No tasks yet.</li>}
-        {tasks?.map((t) => (
-          <li key={t.id}>
-            <Link href={`/agents/${t.id}`} className="block rounded-md border border-[var(--border)] px-3 py-2 hover:bg-[var(--bg-subtle)]">
-              <span className="line-clamp-2 text-sm">{t.objective}</span>
-              <span className="mt-0.5 flex flex-wrap gap-x-3 text-xs text-[var(--text-muted)]">
-                <span className={stateTone(t.state)} data-testid="task-state">
-                  {STATE_LABEL[t.state]}
-                </span>
-                <span>{t.profile}</span>
-                {t.pendingApprovals ? <span className="text-amber-600">{t.pendingApprovals} waiting for you</span> : null}
-                {t.temporary && <span>no memory</span>}
-                <span>{new Date(t.createdAt).toISOString().slice(0, 16).replace('T', ' ')}</span>
-              </span>
-            </Link>
-          </li>
-        ))}
-      </ul>
-    </div>
+        <EnvironmentStatus system={system} className="mb-6" />
+
+        {recovery && recovery.interrupted.length > 0 && (
+          <Notice
+            tone="warning"
+            title={t('agents.recovery.title')}
+            className="mb-6"
+            data-testid="recovery-notice"
+          >
+            {t('agents.recovery.body', { count: recovery.interrupted.length })}{' '}
+            {recovery.unknownCalls > 0
+              ? t('agents.recovery.unknown', { count: recovery.unknownCalls })
+              : ''}
+          </Notice>
+        )}
+
+        <div className="grid gap-x-8 lg:grid-cols-[minmax(0,1fr)_24rem]">
+          <div className="min-w-0">
+            <Section
+              title={t('agents.list.heading')}
+              actions={
+                tasks && tasks.length > 0 ? (
+                  <Segmented
+                    size="sm"
+                    label={t('agents.list.filter')}
+                    value={filter}
+                    onChange={setFilter}
+                    options={(['all', 'active', 'attention', 'finished'] as const).map((value) => ({
+                      value,
+                      label: `${t(`agents.list.${value}`)} ${fmt.number(counts[value])}`,
+                    }))}
+                  />
+                ) : undefined
+              }
+            >
+              {loadError !== undefined && (
+                <ErrorNotice error={loadError} onRetry={() => void load()} className="mb-3" />
+              )}
+              <ul className="space-y-2" data-testid="agent-tasks">
+                {tasks === undefined && loadError === undefined && (
+                  <li>
+                    <Skeleton className="h-16 w-full" />
+                  </li>
+                )}
+                {tasks?.length === 0 && (
+                  <li>
+                    <EmptyState
+                      icon={<Bot size={28} aria-hidden />}
+                      title={t('agents.list.empty')}
+                    />
+                  </li>
+                )}
+                {tasks && tasks.length > 0 && shown.length === 0 && (
+                  <li className="text-fg-muted py-6 text-center text-sm">
+                    {t('agents.list.emptyFilter')}
+                  </li>
+                )}
+                {shown.map((task) => (
+                  <li key={task.id}>
+                    <Link
+                      href={`/agents/${task.id}`}
+                      className="border-line bg-surface hover:bg-surface-2 group flex items-start gap-3 rounded-lg border px-4 py-3"
+                      data-testid="agent-task-row"
+                      data-state={task.state}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <TaskStateBadge state={task.state} />
+                          <KindBadge kind={task.kind} />
+                          {(task.pendingApprovals ?? 0) > 0 && (
+                            <Badge tone="warning" icon={<Hand size={12} aria-hidden />}>
+                              {t('agents.list.waiting', { count: task.pendingApprovals ?? 0 })}
+                            </Badge>
+                          )}
+                        </div>
+                        <p className="text-fg mt-1.5 line-clamp-2 text-sm font-medium break-words">
+                          {task.objective}
+                        </p>
+                        <p className="text-fg-muted mt-1 flex flex-wrap gap-x-3 gap-y-0.5 text-xs">
+                          <span>{task.profile}</span>
+                          {task.model && <span className="font-mono">{task.model}</span>}
+                          {task.options?.internet && <span>{t('agents.list.internet')}</span>}
+                          {task.allowCloud && <span>{t('agents.list.hosted')}</span>}
+                          {task.temporary && <span>{t('agents.list.noMemory')}</span>}
+                          <time
+                            dateTime={new Date(task.createdAt).toISOString()}
+                            title={fmt.date(task.createdAt, 'datetime')}
+                          >
+                            {fmt.relative(task.createdAt)}
+                          </time>
+                        </p>
+                      </div>
+                      <ChevronRight
+                        size={16}
+                        aria-hidden
+                        className="text-fg-subtle group-hover:text-fg mt-1 shrink-0"
+                      />
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          </div>
+          <div className="min-w-0">
+            <Section title={t('agents.create.title')} id="new-task" className="lg:sticky lg:top-0">
+              <Card>
+                <form
+                  className="space-y-4"
+                  data-testid="agent-create"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (canStart) void create();
+                  }}
+                >
+                  <Field label={t('agents.create.objective')}>
+                    {(ids) => (
+                      <Textarea
+                        {...ids}
+                        value={objective}
+                        onChange={(e) => setObjective(e.target.value)}
+                        rows={3}
+                        maxLength={8000}
+                        placeholder={t('agents.create.objectivePlaceholder')}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && canStart) {
+                            e.preventDefault();
+                            void create();
+                          }
+                        }}
+                      />
+                    )}
+                  </Field>
+                  <div className="grid gap-4">
+                    <Field
+                      label={t('agents.create.profile')}
+                      hint={
+                        chosen
+                          ? `${chosen.description[lang] ?? chosen.description.en} ${t('agents.create.limits', { modelCalls: chosen.budget.maxModelCalls, toolCalls: chosen.budget.maxToolCalls, minutes: Math.round(chosen.budget.maxDurationMs / 60000) })}`
+                          : undefined
+                      }
+                    >
+                      {(ids) => (
+                        <Select
+                          {...ids}
+                          value={profile}
+                          onChange={(e) => setProfile(e.target.value)}
+                          data-testid="agent-profile"
+                        >
+                          {profiles.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name[lang] ?? p.name.en}
+                            </option>
+                          ))}
+                          {profiles.length === 0 && (
+                            <option value="auto">{t('agents.create.profileAuto')}</option>
+                          )}
+                        </Select>
+                      )}
+                    </Field>
+                    <Field
+                      label={t('agents.create.workspace')}
+                      hint={
+                        workspaces.length === 0 ? (
+                          <>
+                            {t('agents.create.noWorkspace')}{' '}
+                            <Link
+                              href="/agents/setup"
+                              className="text-accent-fg underline underline-offset-2"
+                            >
+                              {t('agents.create.approveFolder')}
+                            </Link>
+                          </>
+                        ) : undefined
+                      }
+                    >
+                      {(ids) => (
+                        <Select
+                          {...ids}
+                          value={workspaceId}
+                          onChange={(e) => setWorkspaceId(e.target.value)}
+                          data-testid="agent-workspace"
+                        >
+                          <option value="">{t('agents.create.workspaceNone')}</option>
+                          {workspaces.map((w) => (
+                            <option key={w.id} value={w.id}>
+                              {w.readOnly ? t('agents.create.readOnly', { name: w.name }) : w.name}
+                            </option>
+                          ))}
+                        </Select>
+                      )}
+                    </Field>
+                  </div>
+                  <div className="space-y-2">
+                    <label className="flex items-start gap-2 text-sm">
+                      <Checkbox
+                        checked={temporary}
+                        onChange={(e) => setTemporary(e.target.checked)}
+                        className="mt-0.5"
+                        data-testid="agent-temporary"
+                      />
+                      <span>
+                        <span className="text-fg font-medium">{t('agents.create.noMemory')}</span>
+                        <span className="text-fg-muted block text-xs">
+                          {t('agents.create.noMemoryHint')}
+                        </span>
+                      </span>
+                    </label>
+                    {localOnly ? (
+                      <p className="text-fg-muted text-xs" data-testid="agent-hosted-off">
+                        {t('agents.create.hostedOff')}
+                      </p>
+                    ) : (
+                      <label className="flex items-start gap-2 text-sm">
+                        <Checkbox
+                          checked={allowCloud}
+                          onChange={(e) => setAllowCloud(e.target.checked)}
+                          className="mt-0.5"
+                          data-testid="agent-allow-cloud"
+                        />
+                        <span>
+                          <span className="text-fg font-medium">
+                            {t('agents.create.allowHosted')}
+                          </span>
+                          <span className="text-fg-muted block text-xs">
+                            {t('agents.create.allowHostedHint')}
+                          </span>
+                        </span>
+                      </label>
+                    )}
+                  </div>
+                  <div className="border-line flex flex-col items-stretch gap-3 border-t pt-4">
+                    <p className="text-fg-muted text-xs">{t('agents.create.researchNote')}</p>
+                    <Button
+                      type="submit"
+                      variant="primary"
+                      disabled={!canStart}
+                      busy={busy}
+                      icon={<Play size={16} aria-hidden />}
+                      data-testid="agent-start"
+                    >
+                      {t('agents.create.start')}
+                    </Button>
+                  </div>
+                  {createError !== undefined && <ErrorNotice error={createError} />}
+                </form>
+              </Card>
+            </Section>
+          </div>
+        </div>
+      </div>
+    </Page>
   );
 }

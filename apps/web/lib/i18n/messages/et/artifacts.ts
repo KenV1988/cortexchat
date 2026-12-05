@@ -63,4 +63,73 @@ export const artifacts: Shape<typeof en> = {
   noPreview: 'Seda tüüpi faili jaoks eelvaadet ei ole. Avamiseks laadi fail alla.',
   chartAlt: 'Diagramm failist {name}',
   openInFiles: 'Ava failide lehel',
+  revision: {
+    revise: 'Muuda…',
+    reviseHint:
+      'Kirjelda muudatust sõnadega. Mudel kirjutab muudetud kirjelduse ja luuakse uus versioon; see versioon jääb alles.',
+    dialogTitle: 'Muuda faili „{name}“',
+    dialogNote:
+      'Kirjelda, mis peaks muutuma. Mudel kirjutab muudetud kirjelduse — struktureeritud sisu, millest fail luuakse —, rakendus kontrollib seda, loob uue versiooni ja avab selle kontrollimiseks uuesti. Praegune versioon jääb alles. See ei ole algse Wordi, Exceli või PowerPointi faili redigeerimine: vormindus on rakenduse oma ning mudeli lisatud sõnad ja arvud võivad olla valed.',
+    instructionLabel: 'Mis peaks muutuma?',
+    instructionPlaceholder: 'Näiteks: lisa algusesse lühike kokkuvõte',
+    submit: 'Loo muudetud versioon',
+    working: 'Ootan mudelit, seejärel luuakse ja kontrollitakse uus versioon…',
+    created: 'Faili „{name}“ versioon {n} on loodud. Versioon {previous} jääb alles.',
+    notCreated: 'Uut versiooni ei loodud: {reason}',
+    model: 'Muudetud kirjelduse kirjutas {model}.',
+    modelCloud: 'Muudetud kirjelduse kirjutas {model} — pilves töötav mudel.',
+    honesty:
+      'Fail loodi uuesti muudetud kirjelduse põhjal; algset faili ei redigeeritud. Uue kirjelduse kirjutas mudel; rakendus kontrollis seda, koostas faili uuesti ja avas selle kontrollimiseks.',
+    changesTitle: 'Mis kirjelduses muutus (rakenduse loendatud)',
+    noChanges:
+      'Rakendus ei loendanud lisatud ega eemaldatud osi; sõnastus või väärtused võivad siiski erineda.',
+    title: 'Pealkiri: „{before}“ → „{after}“',
+    added: 'Lisatud: {count} {part}',
+    removed: 'Eemaldatud: {count} {part}',
+    changed: 'Muudetud: {count} {part}',
+    where: '(„{where}“)',
+    part: {
+      heading: { one: 'pealkiri', other: 'pealkirja' },
+      paragraph: { one: 'lõik', other: 'lõiku' },
+      list: { one: 'loend', other: 'loendit' },
+      table: { one: 'tabel', other: 'tabelit' },
+      chart: { one: 'diagramm', other: 'diagrammi' },
+      image: { one: 'pilt', other: 'pilti' },
+      pageBreak: { one: 'leheküljepiir', other: 'leheküljepiiri' },
+      sheet: { one: 'tööleht', other: 'töölehte' },
+      row: { one: 'rida', other: 'rida' },
+      column: { one: 'veerg', other: 'veergu' },
+      formula: { one: 'valem', other: 'valemit' },
+      slide: { one: 'slaid', other: 'slaidi' },
+      line: { one: 'rida', other: 'rida' },
+      series: { one: 'andmeseeria', other: 'andmeseeriat' },
+      category: { one: 'kategooria', other: 'kategooriat' },
+      block: { one: 'sisuplokk', other: 'sisuplokki' },
+      cell: { one: 'lahter', other: 'lahtrit' },
+      value: { one: 'väärtus', other: 'väärtust' },
+    },
+    newNumbers: {
+      one: 'Selles versioonis on {count} arv, mille kirjutas mudel ja mida rakendus ei arvutanud: {examples}. Kontrolli seda.',
+      other:
+        'Selles versioonis on {count} arvu, mille kirjutas mudel ja mida rakendus ei arvutanud: {examples}. Kontrolli neid.',
+    },
+    formulas: {
+      one: '{count} lahter on arvutustabeli valem. Arvutustabeliprogramm arvutab selle faili avamisel; eelvaates on näha valem, mitte tulemus.',
+      other:
+        '{count} lahtrit on arvutustabeli valemid. Arvutustabeliprogramm arvutab need faili avamisel; eelvaates on näha valemid, mitte tulemused.',
+    },
+    chat: {
+      revised: 'Muudetud fail: [{name} — versioon {n}]({url})',
+      failed: 'Faili „{name}“ ei muudetud. {reason}',
+      whichFile:
+        'Selles vestluses on mitu faili, mida võidi mõelda, seega midagi ei muudetud. Millist faili peaksin muutma?',
+      whichFileHint: 'Nimeta fail oma sõnumis, näiteks: „{example}“.',
+      example: 'lisa failile {name} kokkuvõte',
+      candidate: '{name} (versioon {n})',
+    },
+    card: {
+      label: 'Loodud fail',
+      versions: 'Versioonid',
+    },
+  },
 };

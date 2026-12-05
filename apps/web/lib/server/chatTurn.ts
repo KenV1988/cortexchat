@@ -23,6 +23,7 @@ import {
 import { conversations as conversationsTable, listConversationMessages, messages as messagesTable, type Db } from '@cortexchat/db';
 import { assembleContext, type ContextReport, type HistoryMessage } from '@cortexchat/memory';
 import { eq } from 'drizzle-orm';
+import type { ArtifactTurnHandler } from './artifactRevision';
 import { EVIDENCE_RULES, NO_EVIDENCE_RULE, type TurnDocumentSource, type TurnDocuments } from './documentTurn';
 import type { TurnMemory, TurnMemoryContext, UsedMemory } from './memoryTurn';
 
@@ -169,6 +170,8 @@ export interface ChatTurnDeps {
   documents?: Pick<TurnDocumentSource, 'gather' | 'record'>;
   /** True when this model can really be sent a picture (the model accepts images and its adapter sends them). Absent: none can. */
   acceptsImages?(model: ModelInfo): boolean;
+  /** Revises a file generated in this conversation when the latest message asks for that (artifactRevision.ts). Absent: never. */
+  artifactRevision?: ArtifactTurnHandler;
 }
 
 export interface ChatTurnParams {
@@ -293,6 +296,12 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
   if (!latest || latest.role !== 'user') {
     yield { type: 'error', message: 'There is no message to reply to.' };
     return;
+  }
+
+  // ---- A request to change a file generated in this conversation: a new version from a revised specification ----
+  if (deps.artifactRevision) {
+    const handled: boolean = yield* deps.artifactRevision({ deps, conversationId, history, rows, localOnly: params.localOnly === true, ...(params.mode ? { mode: params.mode } : {}), ...(params.explicitModel ? { explicitModel: params.explicitModel } : {}), ...(params.signal ? { signal: params.signal } : {}) });
+    if (handled) return;
   }
 
   // ---- Cancellation and stall detection, shared by every model call of the turn ----

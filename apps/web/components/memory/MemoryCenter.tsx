@@ -1,45 +1,82 @@
 'use client';
 
+import {
+  AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  FolderKanban,
+  MoreHorizontal,
+  Pin,
+  Plus,
+  RefreshCw,
+  Search,
+  ShieldAlert,
+  Sparkles,
+  Upload,
+  Wand2,
+  X,
+} from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../../lib/client/api';
 import {
   KINDS,
-  KIND_LABEL,
-  TRUST_HINT,
-  formatDate,
   type Kind,
   type MemoryList,
-  type MemorySettings,
+  type MemoryRow,
   type MemoryStatus,
   type ProjectRow,
 } from '../../lib/client/memoryTypes';
+import type { MessageKey } from '../../lib/i18n';
+import { useI18n } from '../../lib/i18n/client';
+import {
+  Badge,
+  Button,
+  cn,
+  EmptyState,
+  ErrorNotice,
+  IconButton,
+  Input,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  Notice,
+  Page,
+  PageHeader,
+  Select,
+  Skeleton,
+  TabPanel,
+  Tabs,
+  useToast,
+} from '../ui';
+import { AddMemoryDialog } from './AddMemoryDialog';
 import { MemoryDetailPanel } from './MemoryDetailPanel';
+import { MemoryLearning } from './MemoryLearning';
+import { MemoryMaintenance, useMemoryImport } from './MemoryMaintenance';
+import { ProvenanceBadge, ProvenanceLegend } from './ProvenanceBadge';
+import { provenanceOf } from './provenance';
 
-type View = 'current' | 'unconfirmed' | 'pending' | 'conflicts' | 'superseded' | 'archived' | 'pinned';
+type View =
+  'current' | 'unconfirmed' | 'pending' | 'conflicts' | 'pinned' | 'superseded' | 'archived';
+type Tab = 'memories' | 'learning' | 'maintenance';
 
-const VIEWS: Array<{ id: View; label: string; hint: string; query: string }> = [
-  { id: 'current', label: 'Current', hint: 'What holds now.', query: 'status=current' },
-  { id: 'unconfirmed', label: 'Not confirmed', hint: 'Extracted or inferred; you have not confirmed these.', query: 'status=current&confirmation=unconfirmed' },
-  { id: 'pending', label: 'Awaiting approval', hint: 'Sensitive details that are not used until you approve them.', query: 'status=current&confirmation=pending' },
-  { id: 'conflicts', label: 'Contradictions', hint: 'Memories that disagree with each other.', query: 'status=current&conflicts=true' },
-  { id: 'superseded', label: 'History', hint: 'No longer true; kept as history.', query: 'status=superseded' },
-  { id: 'archived', label: 'Archived', hint: 'Set aside or merged; can be restored.', query: 'status=archived,merged' },
-  { id: 'pinned', label: 'Pinned', hint: 'Protected from tidy-up.', query: 'status=current&pinned=true' },
+/** Each view is a query on the existing list endpoint. */
+const VIEWS: Array<{ id: View; query: string }> = [
+  { id: 'current', query: 'status=current' },
+  { id: 'unconfirmed', query: 'status=current&confirmation=unconfirmed' },
+  { id: 'pending', query: 'status=current&confirmation=pending' },
+  { id: 'conflicts', query: 'status=current&conflicts=true' },
+  { id: 'pinned', query: 'status=current&pinned=true' },
+  { id: 'superseded', query: 'status=superseded' },
+  { id: 'archived', query: 'status=archived,merged' },
 ];
 
 const PAGE = 50;
-const btn = 'rounded-md border border-[var(--border)] px-2.5 py-1 text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50';
-const input = 'rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-sm';
-
-interface ImportReport {
-  imported: number;
-  duplicates: number;
-  skipped: { secret: number; instruction_like: number; suppressed: number };
-  projectsCreated: number;
-  relations: number;
-}
 
 export function MemoryCenter() {
+  const { t, fmt } = useI18n();
+  const toast = useToast();
+  const [tab, setTab] = useState<Tab>('memories');
   const [list, setList] = useState<MemoryList | undefined>();
   const [status, setStatus] = useState<MemoryStatus | undefined>();
   const [projects, setProjects] = useState<ProjectRow[]>([]);
@@ -50,9 +87,8 @@ export function MemoryCenter() {
   const [project, setProject] = useState('');
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<string | undefined>();
-  const [error, setError] = useState<string | undefined>();
-  const [notice, setNotice] = useState<string | undefined>();
-  const [draft, setDraft] = useState({ content: '', kind: 'fact' as Kind, projectId: '', pinned: false });
+  const [error, setError] = useState<unknown>();
+  const [adding, setAdding] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const loadList = useCallback(async () => {
@@ -62,18 +98,22 @@ export function MemoryCenter() {
     if (project) params.push(`project=${encodeURIComponent(project)}`);
     try {
       setList(await api<MemoryList>(`/api/memory?${params.join('&')}`));
+      setError(undefined);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load memories. Is cortexchat still running?');
+      setError(e);
     }
   }, [view, query, kind, project, offset]);
 
   const loadStatus = useCallback(async () => {
     try {
-      const [s, p] = await Promise.all([api<MemoryStatus>('/api/memory/status'), api<{ projects: ProjectRow[] }>('/api/projects?archived=true')]);
+      const [s, p] = await Promise.all([
+        api<MemoryStatus>('/api/memory/status'),
+        api<{ projects: ProjectRow[] }>('/api/projects?archived=true'),
+      ]);
       setStatus(s);
       setProjects(p.projects);
     } catch {
-      // The list shows its own error; status is secondary.
+      // The list shows its own error; the status is secondary.
     }
   }, []);
 
@@ -84,437 +124,596 @@ export function MemoryCenter() {
     void loadStatus();
   }, [loadStatus]);
 
-  // Deep link: /memory#<id> opens that memory.
+  // Deep links: /memory#<id> opens that memory; /memory?project=<id> filters by project.
   useEffect(() => {
     const id = decodeURIComponent(window.location.hash.slice(1));
     if (id) setSelected(id);
+    const p = new URLSearchParams(window.location.search).get('project');
+    if (p) setProject(p.slice(0, 100));
   }, []);
 
-  const refresh = () => {
+  const select = (id: string | undefined) => setSelected(id);
+
+  // On a narrow screen the details replace the list: bring them into view.
+  useEffect(() => {
+    if (
+      !selected ||
+      typeof window.matchMedia !== 'function' ||
+      !window.matchMedia('(max-width: 1023px)').matches
+    )
+      return;
+    const timer = setTimeout(
+      () => document.getElementById('memory-detail-pane')?.scrollIntoView({ block: 'start' }),
+      50,
+    );
+    return () => clearTimeout(timer);
+  }, [selected]);
+
+  const refresh = useCallback(() => {
     void loadList();
     void loadStatus();
-  };
+  }, [loadList, loadStatus]);
 
-  async function run(action: () => Promise<string | undefined>) {
-    setError(undefined);
-    setNotice(undefined);
-    try {
-      const message = await action();
-      if (message) setNotice(message);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : 'That did not work. Nothing was changed.');
-    }
-    refresh();
-  }
+  const importFile = useMemoryImport(refresh);
 
-  const saveSettings = (patch: Partial<MemorySettings>) =>
-    run(async () => {
-      await api('/api/settings', { method: 'PUT', body: { memory: patch } });
-      return undefined;
-    });
-
-  const add = () =>
-    run(async () => {
-      const res = await api<{ results: Array<{ status: string; superseded: string[]; conflicts: string[] }> }>('/api/memory', {
-        method: 'POST',
-        body: { kind: draft.kind, content: draft.content.trim(), ...(draft.projectId ? { projectId: draft.projectId } : {}), ...(draft.pinned ? { pinned: true } : {}) },
-      });
-      setDraft({ ...draft, content: '' });
-      const r = res.results[0];
-      if (!r) return undefined;
-      if (r.status === 'duplicate') return 'That was already remembered; nothing was added twice.';
-      if (r.superseded.length > 0) return 'Saved. It replaced an older memory about the same thing, which is kept under History.';
-      if (r.conflicts.length > 0) return 'Saved. It disagrees with an existing memory — see Contradictions.';
-      return 'Saved. It can be found by keyword right away.';
-    });
-
-  const importFile = (file: File) =>
-    run(async () => {
-      if (file.size > 30 * 1024 * 1024) throw new Error('That file is larger than 30 MB.');
-      let data: unknown;
+  /** Runs a maintenance action and reports the outcome as a toast. */
+  const run = useCallback(
+    async (action: () => Promise<string | undefined>) => {
       try {
-        data = JSON.parse(await file.text());
-      } catch {
-        throw new Error('That file is not valid JSON. Nothing was imported.');
+        const message = await action();
+        if (message) toast({ tone: 'success', message });
+      } catch (e) {
+        setError(e);
       }
-      const r = await api<ImportReport>('/api/memory/import', { method: 'POST', body: data });
-      const skipped = r.skipped.secret + r.skipped.instruction_like + r.skipped.suppressed;
-      return (
-        `Imported ${r.imported} memor${r.imported === 1 ? 'y' : 'ies'}; ${r.duplicates} already present` +
-        (r.projectsCreated ? `; ${r.projectsCreated} project(s) created` : '') +
-        (skipped
-          ? `; ${skipped} refused (${r.skipped.secret} looked like secrets, ${r.skipped.instruction_like} read as instructions to the assistant, ${r.skipped.suppressed} you asked to forget)`
-          : '') +
-        '.'
-      );
-    });
+      refresh();
+    },
+    [refresh, toast],
+  );
 
   const s = status?.settings;
   const readOnly = s ? s.mode !== 'normal' : false;
   const counts = status?.counts;
-  const failedJobs = status?.maintenance.jobs.filter((j) => j.failed > 0) ?? [];
-  const activeJobs = status?.maintenance.jobs.filter((j) => j.running > 0 || j.pending > 0) ?? [];
+  const filtered = Boolean(query || kind || project);
   const countFor = (v: View): number | undefined =>
-    !counts ? undefined : v === 'current' ? counts.current : v === 'pending' ? counts.pending : v === 'conflicts' ? counts.conflicts : v === 'superseded' ? counts.superseded : v === 'archived' ? counts.archived : undefined;
+    !counts ? undefined : v === 'unconfirmed' || v === 'pinned' ? undefined : counts[v];
+  const failedJobs = status?.maintenance.jobs.filter((j) => j.failed > 0) ?? [];
+
+  const clearFilters = () => {
+    setSearch('');
+    setQuery('');
+    setKind('');
+    setProject('');
+    setOffset(0);
+  };
+
+  const stats: Array<{ id: View | 'forgotten'; value: number | undefined }> = [
+    { id: 'current', value: counts?.current },
+    { id: 'pending', value: counts?.pending },
+    { id: 'conflicts', value: counts?.conflicts },
+    { id: 'superseded', value: counts?.superseded },
+    { id: 'archived', value: counts?.archived },
+    { id: 'forgotten', value: status?.forgotten },
+  ];
 
   return (
-    <div className="mx-auto w-full max-w-6xl overflow-y-auto p-4 md:p-6" data-testid="memory-center">
-      <h1 className="text-xl font-semibold">Memory</h1>
-      <p className="mt-1 text-sm text-[var(--text-muted)]">
-        What cortexchat remembers between conversations. Everything is stored on this computer. You can inspect, correct, pin and delete any of it.
-      </p>
-
-      {/* ---- Settings ---- */}
-      {s && (
-        <section className="mt-4 rounded-lg border border-[var(--border)] p-3 text-sm" aria-label="Memory settings">
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <label className="flex items-center gap-2">
-              Memory
-              <select value={s.mode} onChange={(e) => saveSettings({ mode: e.target.value as MemorySettings['mode'] })} className={input} aria-label="Memory mode">
-                <option value="normal">On — remembers and recalls</option>
-                <option value="read_only">Read-only — recalls, learns nothing new</option>
-                <option value="disabled">Off — nothing is recalled or learned</option>
-              </select>
-            </label>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={s.autoExtract} disabled={s.mode !== 'normal'} onChange={(e) => saveSettings({ autoExtract: e.target.checked })} />
-              Learn from conversations automatically
-            </label>
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={s.recallMessages} disabled={s.mode === 'disabled'} onChange={(e) => saveSettings({ recallMessages: e.target.checked })} />
-              Look up earlier messages when I refer to them
-            </label>
-          </div>
-          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-2">
-            <label className="flex items-center gap-2">
-              Sensitive details found automatically
-              <select value={s.sensitive} onChange={(e) => saveSettings({ sensitive: e.target.value as MemorySettings['sensitive'] })} className={input} aria-label="Sensitive details">
-                <option value="ask">Hold for my approval</option>
-                <option value="never">Never store</option>
-                <option value="store">Store (marked sensitive)</option>
-              </select>
-            </label>
-            <label className="flex items-center gap-2">
-              Memory share of a prompt
-              <select value={s.tokenBudget} onChange={(e) => saveSettings({ tokenBudget: Number(e.target.value) })} className={input} aria-label="Memory token budget">
-                {[...new Set([400, 800, 1200, 2000, 3000, s.tokenBudget])]
-                  .sort((a, b) => a - b)
-                  .map((n) => (
-                    <option key={n} value={n}>
-                      up to {n} tokens
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <label className="flex items-center gap-2">
-              Archive unconfirmed short-lived memories not used for
-              <select value={s.archiveUnusedAfterDays} onChange={(e) => saveSettings({ archiveUnusedAfterDays: Number(e.target.value) })} className={input} aria-label="Retention">
-                {[...new Set([0, 90, 180, 365, s.archiveUnusedAfterDays])]
-                  .sort((a, b) => a - b)
-                  .map((n) => (
-                    <option key={n} value={n}>
-                      {n === 0 ? 'never (keep everything)' : `${n} days`}
-                    </option>
-                  ))}
-              </select>
-            </label>
-          </div>
-          <p className="mt-2 text-xs text-[var(--text-muted)]">
-            Passwords, keys and tokens are never stored. Sensitive memories are never sent to a hosted model. Pinned memories and anything you said or confirmed are never archived automatically; archiving is not deletion and
-            can be undone.
-          </p>
-        </section>
-      )}
-
-      {/* ---- Status / maintenance ---- */}
-      {status && (
-        <section className="mt-3 rounded-lg border border-[var(--border)] p-3 text-xs" aria-label="Memory status" data-testid="memory-status">
-          <p>
-            {status.counts.current} current · {status.counts.superseded} historical · {status.counts.archived} archived · {status.counts.pending} awaiting approval · {status.counts.conflicts} in contradiction ·{' '}
-            {status.forgotten} “never learn again” entr{status.forgotten === 1 ? 'y' : 'ies'}
-          </p>
-          <p className="mt-1 text-[var(--text-muted)]">
-            {status.index.embeddingModel
-              ? `Meaning search: ${status.index.indexed} of ${status.index.total} indexed with ${status.index.embeddingModel}${status.index.pending ? `, ${status.index.pending} waiting` : ''}${status.index.failed ? `, ${status.index.failed} failed` : ''}.`
-              : `Meaning search is off (${status.index.backend}).`}{' '}
-            Every memory is found by keyword whether indexed or not.
-          </p>
-          <p className="mt-1">
-            Background work:{' '}
-            {status.maintenance.paused
-              ? 'paused (Settings → Hardware and performance).'
-              : activeJobs.length === 0
-                ? 'nothing waiting.'
-                : activeJobs
-                    .map((j) => `${j.label} — ${j.running > 0 ? 'running now' : j.nextRunAt && j.nextRunAt > Date.now() + 60_000 ? `next run ${new Date(j.nextRunAt).toLocaleTimeString()}` : 'waiting'}`)
-                    .join('; ') + '.'}
-          </p>
-          {failedJobs.map((j) => (
-            <p key={j.type} role="alert" className="mt-1 text-red-500">
-              {j.label} failed {j.failed} time{j.failed === 1 ? '' : 's'} and stopped retrying{j.lastError ? `: ${j.lastError}` : '.'} Nothing stored was lost.
-            </p>
-          ))}
-          <div className="mt-2 flex flex-wrap gap-2">
-            <button
-              className={btn}
-              disabled={s?.mode === 'disabled'}
-              onClick={() =>
-                run(async () => {
-                  await api('/api/memory/status', { method: 'POST', body: { action: 'consolidate' } });
-                  return 'Tidy-up queued: duplicates are merged, contradictions flagged and project summaries refreshed. No model is used and nothing is deleted.';
-                })
-              }
-            >
-              Tidy up now
-            </button>
-            <button
-              className={btn}
-              onClick={() =>
-                run(async () => {
-                  await api('/api/memory/index', { method: 'POST', body: {} });
-                  return 'Indexing queued.';
-                })
-              }
-            >
-              Rebuild meaning index
-            </button>
-            {failedJobs.length > 0 && (
-              <button
-                className={btn}
-                onClick={() =>
-                  run(async () => {
-                    await api('/api/memory/status', { method: 'POST', body: { action: 'retry_failed' } });
-                    return 'Failed background work was queued again.';
-                  })
+    <Page width="wide">
+      <div data-testid="memory-center">
+        <PageHeader
+          title={t('memory.title')}
+          description={t('memory.intro')}
+          actions={
+            <>
+              <Button
+                variant="primary"
+                icon={<Plus size={16} aria-hidden />}
+                onClick={() => setAdding(true)}
+                disabled={readOnly}
+                title={readOnly ? t('memory.add.disabled') : undefined}
+                data-testid="memory-add"
+              >
+                {t('memory.actions.add')}
+              </Button>
+              <Menu
+                align="end"
+                trigger={
+                  <IconButton
+                    label={t('memory.actions.more')}
+                    variant="secondary"
+                    data-testid="memory-more"
+                  >
+                    <MoreHorizontal size={16} aria-hidden />
+                  </IconButton>
                 }
               >
-                Retry failed work
-              </button>
-            )}
-            <a href="/api/memory/export" className={btn} download>
-              Export all (JSON)
-            </a>
-            <button className={btn} disabled={readOnly} onClick={() => fileRef.current?.click()}>
-              Import…
-            </button>
-            <input
-              ref={fileRef}
-              type="file"
-              accept="application/json,.json"
-              className="hidden"
-              aria-label="Import memory file"
-              onChange={(e) => {
-                const file = e.target.files?.[0];
-                e.target.value = '';
-                if (file) void importFile(file);
-              }}
-            />
-            {status.forgotten > 0 && (
+                <MenuItem
+                  icon={<Download size={15} aria-hidden />}
+                  onSelect={() => window.location.assign('/api/memory/export')}
+                >
+                  {t('memory.actions.export')}
+                </MenuItem>
+                <MenuItem
+                  icon={<Upload size={15} aria-hidden />}
+                  disabled={readOnly}
+                  onSelect={() => fileRef.current?.click()}
+                >
+                  {t('memory.actions.import')}
+                </MenuItem>
+                <MenuSeparator />
+                <MenuItem
+                  icon={<Wand2 size={15} aria-hidden />}
+                  disabled={s?.mode === 'disabled'}
+                  onSelect={() =>
+                    void run(async () => {
+                      await api('/api/memory/status', {
+                        method: 'POST',
+                        body: { action: 'consolidate' },
+                      });
+                      return t('memory.maintenance.tidyQueued');
+                    })
+                  }
+                >
+                  {t('memory.actions.tidy')}
+                </MenuItem>
+                <MenuItem
+                  icon={<RefreshCw size={15} aria-hidden />}
+                  onSelect={() =>
+                    void run(async () => {
+                      await api('/api/memory/index', { method: 'POST', body: {} });
+                      return t('memory.maintenance.indexQueued');
+                    })
+                  }
+                >
+                  {t('memory.actions.rebuild')}
+                </MenuItem>
+              </Menu>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="application/json,.json"
+                className="hidden"
+                aria-label={t('memory.maintenance.importLabel')}
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (file) void importFile(file);
+                }}
+              />
+            </>
+          }
+        />
+
+        <div aria-live="polite" className="mb-4 flex flex-col gap-2 empty:hidden">
+          {s && s.mode !== 'normal' && (
+            <Notice
+              tone="warning"
+              data-testid="memory-mode-notice"
+              actions={
+                <Button size="sm" onClick={() => setTab('learning')}>
+                  {t('memory.changeMode')}
+                </Button>
+              }
+            >
+              {s.mode === 'disabled' ? t('memory.modeOff') : t('memory.modeReadOnly')}
+            </Notice>
+          )}
+          {failedJobs.length > 0 && (
+            <Notice
+              tone="warning"
+              actions={
+                <Button size="sm" onClick={() => setTab('maintenance')}>
+                  {t('memory.tabs.maintenance')}
+                </Button>
+              }
+            >
+              {failedJobs
+                .map((j) => t(`memory.maintenance.jobs.${j.type}` as MessageKey))
+                .join(' · ')}{' '}
+              —{' '}
+              {t('memory.maintenance.failed', {
+                count: failedJobs.reduce((n, j) => n + j.failed, 0),
+              })}
+            </Notice>
+          )}
+          {error !== undefined && <ErrorNotice error={error} onRetry={refresh} />}
+        </div>
+
+        <ul
+          aria-label={t('memory.stats.label')}
+          className="mb-5 grid grid-cols-3 gap-2 lg:grid-cols-6"
+          data-testid="memory-status"
+        >
+          {stats.map((stat) => (
+            <li key={stat.id}>
               <button
-                className={btn}
+                type="button"
                 onClick={() => {
-                  if (!confirm('Clear the “never learn again” list? Information you asked to be forgotten could then be learned again from future conversations.')) return;
-                  void run(async () => {
-                    await api('/api/memory/suppressions', { method: 'DELETE' });
-                    return 'The “never learn again” list was cleared.';
-                  });
+                  if (stat.id === 'forgotten') setTab('maintenance');
+                  else {
+                    setTab('memories');
+                    setView(stat.id);
+                    setOffset(0);
+                  }
+                }}
+                className={cn(
+                  'border-line bg-surface hover:bg-surface-2 flex h-full w-full flex-col items-start justify-between gap-0.5 rounded-lg border px-2.5 py-2 text-left sm:px-3',
+                  stat.id !== 'forgotten' &&
+                    tab === 'memories' &&
+                    view === stat.id &&
+                    'border-accent',
+                  stat.id === 'conflicts' && (stat.value ?? 0) > 0 && 'border-warning/60',
+                )}
+              >
+                <span className="text-fg-muted text-xs leading-tight">
+                  {t(`memory.stats.${stat.id}` as MessageKey)}
+                </span>
+                <span className="text-fg text-md font-semibold tabular-nums sm:text-lg">
+                  {stat.value === undefined ? '–' : fmt.number(stat.value)}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+
+        <Tabs
+          value={tab}
+          onChange={setTab}
+          label={t('memory.tabs.label')}
+          items={[
+            { value: 'memories', label: t('memory.tabs.memories') },
+            { value: 'learning', label: t('memory.tabs.learning') },
+            { value: 'maintenance', label: t('memory.tabs.maintenance') },
+          ]}
+        >
+          <TabPanel value="memories">
+            <div className={cn('flex flex-col gap-3', selected && 'hidden lg:flex')}>
+              <div
+                role="group"
+                aria-label={t('memory.views.label')}
+                className="flex flex-wrap gap-1.5"
+                data-testid="memory-views"
+              >
+                {VIEWS.map((v) => {
+                  const n = countFor(v.id);
+                  const active = view === v.id;
+                  return (
+                    <button
+                      key={v.id}
+                      type="button"
+                      aria-pressed={active}
+                      title={t(`memory.views.${v.id}Hint` as MessageKey)}
+                      onClick={() => {
+                        setView(v.id);
+                        setOffset(0);
+                      }}
+                      className={cn(
+                        'border-line-strong text-fg-muted hover:bg-surface-2 hover:text-fg inline-flex h-control-sm items-center gap-1.5 rounded-full border px-3 text-sm font-medium',
+                        active && 'bg-accent-soft text-accent-fg border-accent',
+                      )}
+                    >
+                      {t(`memory.views.${v.id}` as MessageKey)}
+                      {n !== undefined && (
+                        <span className="tabular-nums opacity-80">{fmt.number(n)}</span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-fg-muted text-sm">{t(`memory.views.${view}Hint` as MessageKey)}</p>
+
+              <form
+                role="search"
+                className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  setOffset(0);
+                  setQuery(search.trim());
                 }}
               >
-                Clear “never learn again” list
-              </button>
-            )}
-          </div>
-        </section>
-      )}
-
-      {error && (
-        <p role="alert" className="mt-3 text-sm text-red-500">
-          {error}
-        </p>
-      )}
-      {notice && !error && (
-        <p className="mt-3 text-sm text-[var(--text-muted)]" aria-live="polite" data-testid="memory-notice">
-          {notice}
-        </p>
-      )}
-
-      {/* ---- Add ---- */}
-      <section className="mt-4 flex flex-wrap items-center gap-2" aria-label="Add a memory">
-        <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value as Kind })} className={input} aria-label="Kind of new memory">
-          {KINDS.filter((k) => k !== 'summary' && k !== 'entity_relation').map((k) => (
-            <option key={k} value={k}>
-              {KIND_LABEL[k]}
-            </option>
-          ))}
-        </select>
-        <input
-          value={draft.content}
-          onChange={(e) => setDraft({ ...draft, content: e.target.value })}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && draft.content.trim() && !readOnly) void add();
-          }}
-          placeholder={readOnly ? 'Memory is read-only or off' : 'Add a memory, e.g. “The staging site is at https://stage.example.ee”'}
-          disabled={readOnly}
-          aria-label="New memory"
-          className={`${input} min-w-64 flex-1`}
-        />
-        <select value={draft.projectId} onChange={(e) => setDraft({ ...draft, projectId: e.target.value })} className={input} aria-label="Project of new memory">
-          <option value="">No project</option>
-          {projects
-            .filter((p) => p.status !== 'archived')
-            .map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name}
-              </option>
-            ))}
-        </select>
-        <label className="flex items-center gap-1 text-xs">
-          <input type="checkbox" checked={draft.pinned} onChange={(e) => setDraft({ ...draft, pinned: e.target.checked })} /> pin
-        </label>
-        <button onClick={() => void add()} disabled={readOnly || !draft.content.trim()} className="rounded-md bg-[var(--accent)] px-3 py-1 text-sm text-white disabled:opacity-50">
-          Remember
-        </button>
-      </section>
-
-      {/* ---- Filters ---- */}
-      <div className="mt-4 flex flex-wrap gap-1" role="tablist" aria-label="Which memories to show">
-        {VIEWS.map((v) => {
-          const n = countFor(v.id);
-          return (
-            <button
-              key={v.id}
-              role="tab"
-              aria-selected={view === v.id}
-              title={v.hint}
-              onClick={() => {
-                setView(v.id);
-                setOffset(0);
-              }}
-              className={`rounded-md px-2.5 py-1 text-xs ${view === v.id ? 'bg-[var(--accent)] text-white' : 'border border-[var(--border)] hover:bg-[var(--bg-subtle)]'}`}
-            >
-              {v.label}
-              {n !== undefined ? ` (${n})` : ''}
-            </button>
-          );
-        })}
-      </div>
-      <form
-        className="mt-2 flex flex-wrap items-center gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          setOffset(0);
-          setQuery(search.trim());
-        }}
-      >
-        <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search memories (English or Estonian)" aria-label="Search memories" className={`${input} min-w-56 flex-1`} />
-        <select
-          value={kind}
-          onChange={(e) => {
-            setKind(e.target.value as Kind | '');
-            setOffset(0);
-          }}
-          className={input}
-          aria-label="Filter by kind"
-        >
-          <option value="">All kinds</option>
-          {KINDS.map((k) => (
-            <option key={k} value={k}>
-              {KIND_LABEL[k]}
-            </option>
-          ))}
-        </select>
-        <select
-          value={project}
-          onChange={(e) => {
-            setProject(e.target.value);
-            setOffset(0);
-          }}
-          className={input}
-          aria-label="Filter by project"
-        >
-          <option value="">All projects</option>
-          <option value="none">No project (general)</option>
-          {projects.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <button type="submit" className={btn}>
-          Search
-        </button>
-        {(query || kind || project) && (
-          <button
-            type="button"
-            className={btn}
-            onClick={() => {
-              setSearch('');
-              setQuery('');
-              setKind('');
-              setProject('');
-              setOffset(0);
-            }}
-          >
-            Clear
-          </button>
-        )}
-      </form>
-
-      {/* ---- List + detail ---- */}
-      <div className="mt-3 grid gap-4 lg:grid-cols-2">
-        <div>
-          {!list && !error && <p className="text-sm text-[var(--text-muted)]">Loading…</p>}
-          {list && list.items.length === 0 && (
-            <p className="text-sm text-[var(--text-muted)]">{query || kind || project ? 'Nothing matches.' : view === 'current' ? 'Nothing is remembered yet.' : 'Nothing here.'}</p>
-          )}
-          {list && list.items.length > 0 && (
-            <ul className="divide-y divide-[var(--border)] rounded-md border border-[var(--border)]" data-testid="memory-list">
-              {list.items.map((m) => (
-                <li key={m.id}>
-                  <button
-                    onClick={() => setSelected(m.id)}
-                    className={`block w-full px-3 py-2 text-left text-sm hover:bg-[var(--bg-subtle)] ${selected === m.id ? 'bg-[var(--bg-subtle)]' : ''}`}
-                    aria-current={selected === m.id}
-                  >
-                    <span className="mr-2 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-xs">{KIND_LABEL[m.kind] ?? m.kind}</span>
-                    <span className={`break-words ${m.status !== 'current' ? 'text-[var(--text-muted)]' : ''}`}>
-                      {m.pinned ? '★ ' : ''}
-                      {m.content.length > 220 ? `${m.content.slice(0, 220)}…` : m.content}
-                    </span>
-                    <span className="mt-0.5 block text-xs text-[var(--text-muted)]">
-                      <span title={TRUST_HINT[m.trust]}>{m.trust}</span>
-                      {m.conflictWith ? ' · contradiction' : ''}
-                      {m.projectName ? ` · ${m.projectName}` : ''}
-                      {m.kind === 'task' ? ` · ${(m.taskState ?? 'open').replace('_', ' ')}` : ''}
-                      {m.sensitivity !== 'normal' ? ' · sensitive' : ''} · {formatDate(m.updatedAt)}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
-          {list && list.total > PAGE && (
-            <div className="mt-2 flex items-center gap-2 text-xs text-[var(--text-muted)]">
-              <button className={btn} disabled={offset === 0} onClick={() => setOffset(Math.max(offset - PAGE, 0))}>
-                Previous
-              </button>
-              <span>
-                {offset + 1}–{Math.min(offset + PAGE, list.total)} of {list.total}
-              </span>
-              <button className={btn} disabled={offset + PAGE >= list.total} onClick={() => setOffset(offset + PAGE)}>
-                Next
-              </button>
+                <div className="relative min-w-0 sm:min-w-64 sm:flex-1">
+                  <Search
+                    size={15}
+                    aria-hidden
+                    className="text-fg-subtle pointer-events-none absolute top-1/2 left-3 -translate-y-1/2"
+                  />
+                  <Input
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder={t('memory.filters.search')}
+                    aria-label={t('memory.filters.searchLabel')}
+                    className="pl-9"
+                    type="search"
+                    data-testid="memory-search"
+                  />
+                </div>
+                <Select
+                  value={kind}
+                  onChange={(e) => {
+                    setKind(e.target.value as Kind | '');
+                    setOffset(0);
+                  }}
+                  aria-label={t('memory.filters.kind')}
+                  className="sm:w-48"
+                >
+                  <option value="">{t('memory.filters.allKinds')}</option>
+                  {KINDS.map((k) => (
+                    <option key={k} value={k}>
+                      {t(`memory.kinds.${k}` as MessageKey)}
+                    </option>
+                  ))}
+                </Select>
+                <Select
+                  value={project}
+                  onChange={(e) => {
+                    setProject(e.target.value);
+                    setOffset(0);
+                  }}
+                  aria-label={t('memory.filters.project')}
+                  className="sm:w-52"
+                  data-testid="memory-project-filter"
+                >
+                  <option value="">{t('memory.filters.allProjects')}</option>
+                  <option value="none">{t('memory.filters.noProject')}</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+                <div className="flex gap-2">
+                  <Button type="submit" icon={<Search size={15} aria-hidden />}>
+                    {t('common.search')}
+                  </Button>
+                  {filtered && (
+                    <Button
+                      variant="ghost"
+                      icon={<X size={15} aria-hidden />}
+                      onClick={clearFilters}
+                    >
+                      {t('memory.filters.clear')}
+                    </Button>
+                  )}
+                </div>
+              </form>
+              <ProvenanceLegend />
             </div>
-          )}
-        </div>
-        <div className="rounded-md border border-[var(--border)] lg:sticky lg:top-0 lg:max-h-[80vh] lg:overflow-y-auto">
-          {selected ? (
-            <MemoryDetailPanel id={selected} projects={projects} readOnly={false} onChanged={refresh} onClose={() => setSelected(undefined)} onOpen={setSelected} />
-          ) : (
-            <p className="p-4 text-sm text-[var(--text-muted)]">Select a memory to see where it came from, how far it is trusted, its earlier versions and what it is connected to.</p>
-          )}
-        </div>
+
+            <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,26rem)] xl:grid-cols-[minmax(0,1fr)_minmax(0,30rem)]">
+              <div className={cn('min-w-0', selected && 'hidden lg:block')}>
+                <MemoryListView
+                  list={list}
+                  error={error}
+                  selected={selected}
+                  onSelect={select}
+                  filtered={filtered}
+                  view={view}
+                  offset={offset}
+                  setOffset={setOffset}
+                  onAdd={readOnly ? undefined : () => setAdding(true)}
+                />
+              </div>
+              <aside
+                id="memory-detail-pane"
+                aria-label={t('memory.detail.label')}
+                className={cn(
+                  'min-w-0 scroll-mt-4',
+                  selected ? 'min-h-dvh lg:min-h-0' : 'hidden lg:block',
+                )}
+              >
+                <div className="border-line bg-surface rounded-lg border lg:sticky lg:top-4 lg:max-h-[calc(100dvh-8rem)] lg:overflow-y-auto">
+                  {selected ? (
+                    <MemoryDetailPanel
+                      id={selected}
+                      projects={projects}
+                      readOnly={false}
+                      onChanged={refresh}
+                      onClose={() => select(undefined)}
+                      onOpen={select}
+                    />
+                  ) : (
+                    <p className="text-fg-muted p-4 text-sm">{t('memory.list.selectHint')}</p>
+                  )}
+                </div>
+              </aside>
+            </div>
+          </TabPanel>
+
+          <TabPanel value="learning">
+            <MemoryLearning onChanged={refresh} />
+          </TabPanel>
+
+          <TabPanel value="maintenance">
+            <MemoryMaintenance
+              status={status}
+              readOnly={readOnly}
+              run={run}
+              onImport={() => fileRef.current?.click()}
+            />
+          </TabPanel>
+        </Tabs>
+
+        <AddMemoryDialog
+          open={adding}
+          onOpenChange={setAdding}
+          projects={projects}
+          defaultProjectId={project && project !== 'none' ? project : ''}
+          onSaved={(message) => {
+            toast({ tone: 'success', message });
+            refresh();
+          }}
+        />
       </div>
-    </div>
+    </Page>
+  );
+}
+
+function MemoryListView({
+  list,
+  error,
+  selected,
+  onSelect,
+  filtered,
+  view,
+  offset,
+  setOffset,
+  onAdd,
+}: {
+  list: MemoryList | undefined;
+  error: unknown;
+  selected: string | undefined;
+  onSelect: (id: string) => void;
+  filtered: boolean;
+  view: View;
+  offset: number;
+  setOffset: (n: number) => void;
+  onAdd: (() => void) | undefined;
+}) {
+  const { t, fmt } = useI18n();
+  if (!list) {
+    if (error !== undefined) return null;
+    return (
+      <div className="flex flex-col gap-2" aria-busy="true" aria-label={t('memory.list.loading')}>
+        {[0, 1, 2, 3].map((i) => (
+          <Skeleton key={i} className="h-20 w-full rounded-lg" />
+        ))}
+      </div>
+    );
+  }
+  if (list.items.length === 0) {
+    return (
+      <div className="border-line rounded-lg border border-dashed">
+        <EmptyState
+          icon={<Sparkles size={28} aria-hidden />}
+          title={
+            filtered
+              ? t('memory.list.emptyFiltered')
+              : view === 'current'
+                ? t('memory.list.empty')
+                : t('memory.list.emptyView')
+          }
+          action={
+            !filtered && view === 'current' && onAdd ? (
+              <Button variant="primary" icon={<Plus size={16} aria-hidden />} onClick={onAdd}>
+                {t('memory.actions.add')}
+              </Button>
+            ) : undefined
+          }
+        >
+          {!filtered && view === 'current' ? t('memory.list.emptyHint') : undefined}
+        </EmptyState>
+      </div>
+    );
+  }
+  return (
+    <>
+      <ul
+        aria-label={t('memory.list.label')}
+        className="flex flex-col gap-2"
+        data-testid="memory-list"
+      >
+        {list.items.map((m) => (
+          <li key={m.id}>
+            <MemoryCard m={m} active={selected === m.id} onSelect={() => onSelect(m.id)} />
+          </li>
+        ))}
+      </ul>
+      {list.total > PAGE && (
+        <nav
+          aria-label={t('memory.list.label')}
+          className="text-fg-muted mt-3 flex items-center justify-between gap-2 text-sm"
+        >
+          <IconButton
+            label={t('memory.list.previous')}
+            variant="secondary"
+            size="sm"
+            disabled={offset === 0}
+            onClick={() => setOffset(Math.max(offset - PAGE, 0))}
+          >
+            <ChevronLeft size={16} aria-hidden />
+          </IconButton>
+          <span className="tabular-nums">
+            {t('memory.list.range', {
+              from: fmt.number(offset + 1),
+              to: fmt.number(Math.min(offset + PAGE, list.total)),
+              total: fmt.number(list.total),
+            })}
+          </span>
+          <IconButton
+            label={t('memory.list.next')}
+            variant="secondary"
+            size="sm"
+            disabled={offset + PAGE >= list.total}
+            onClick={() => setOffset(offset + PAGE)}
+          >
+            <ChevronRight size={16} aria-hidden />
+          </IconButton>
+        </nav>
+      )}
+    </>
+  );
+}
+
+function MemoryCard({
+  m,
+  active,
+  onSelect,
+}: {
+  m: MemoryRow;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  const { t, fmt } = useI18n();
+  const live = m.status === 'current';
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-current={active ? 'true' : undefined}
+      className={cn(
+        'border-line bg-surface hover:bg-surface-2 block w-full rounded-lg border px-3 py-2.5 text-left',
+        active && 'border-accent bg-accent-soft/40',
+      )}
+      data-testid="memory-item"
+    >
+      <span className="flex flex-wrap items-center gap-1.5">
+        <ProvenanceBadge id={provenanceOf(m)} />
+        <Badge>{t(`memory.kinds.${m.kind}` as MessageKey)}</Badge>
+        {m.conflictWith && (
+          <Badge tone="danger" icon={<AlertTriangle size={12} aria-hidden />}>
+            {t('memory.flags.contradiction')}
+          </Badge>
+        )}
+        {m.pinned && <Badge icon={<Pin size={12} aria-hidden />}>{t('memory.flags.pinned')}</Badge>}
+        {m.sensitivity !== 'normal' && (
+          <Badge
+            tone="warning"
+            icon={<ShieldAlert size={12} aria-hidden />}
+            title={t('memory.flags.sensitiveHint')}
+          >
+            {t('memory.flags.sensitive')}
+          </Badge>
+        )}
+      </span>
+      <span
+        className={cn(
+          'mt-1.5 line-clamp-3 block text-base break-words',
+          live ? 'text-fg' : 'text-fg-muted',
+        )}
+      >
+        {m.content}
+      </span>
+      <span className="text-fg-muted mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs">
+        {m.projectName && (
+          <span className="inline-flex min-w-0 items-center gap-1">
+            <FolderKanban size={12} aria-hidden />
+            <span className="truncate">{m.projectName}</span>
+          </span>
+        )}
+        {m.kind === 'task' && (
+          <span>{t(`memory.detail.taskStates.${m.taskState ?? 'open'}` as MessageKey)}</span>
+        )}
+        {m.createdBy === 'extraction' && <span>{t('memory.flags.auto')}</span>}
+        <span>{fmt.relative(m.updatedAt)}</span>
+      </span>
+    </button>
   );
 }

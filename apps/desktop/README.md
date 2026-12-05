@@ -37,13 +37,28 @@ dependencies; `lib/` uses Node built-ins only.
 
 ## How the installer is put together
 
-1. CI builds every package and the web app, then
-   `pnpm --filter @cortexchat/web deploy` produces `dist-deploy/web`: the
-   app with a real, symlink-free `node_modules`.
+All steps are in `scripts/build-desktop.mjs`, used by CI and by the local
+Windows launcher `installers/windows/build-installer.bat`.
+
+1. Every package and the web app are built, then
+   `pnpm --filter @cortexchat/web deploy` (file copies, flat
+   `node-linker=hoisted` layout) produces `dist-deploy/web`: the app with a
+   real `node_modules` that has no links into the pnpm store.
 2. `config/models.yaml` and `packages/db/drizzle/` are copied into the
    bundle; `main.js` points the server at them through environment
    variables. A step checks that the document, research and artifact
-   packages and the text-recognition language data are in the bundle.
-3. `@electron/rebuild` recompiles `better-sqlite3` for Electron.
+   packages are in the bundle.
+3. `prebuild-install`, run inside the bundle's own `better-sqlite3` folder,
+   fetches the published Electron build of better-sqlite3 (12.11.1 for
+   Electron 42, ABI 146); if none can be downloaded it compiles with
+   node-gyp (needs a C++ toolchain). Only the bundle's copy changes; the
+   script then checks that the bundle loads in Electron and the workspace
+   copy still loads in Node.
 4. `electron-builder` packs everything into the installer. It is not
-   code-signed.
+   code-signed. The installation check (`resources/tools/`) is included.
+
+Electron is pinned to the 42 line because it is the newest major with a
+published ready-made better-sqlite3 build for Windows; 43 and later would
+require every builder to install Visual Studio Build Tools. Electron 42 is
+older than the three majors upstream currently supports — a known
+limitation, recorded in `docs/SECURITY.md`.

@@ -21,3 +21,20 @@ export { ArtifactStore, expectationFor } from './store.js';
 export type { Artifact, ArtifactStoreOptions, CreateArtifactInput } from './store.js';
 export { ARTIFACT_ACCEPTANCE, runArtifactBenchmark } from './benchmark/run.js';
 export type { ArtifactBenchmarkResult } from './benchmark/run.js';
+export {
+  REVISABLE_KINDS,
+  REVISION_PROMPT_START,
+  asksForChange,
+  describeSpecChanges,
+  extractSpecJson,
+  formulaCellCount,
+  isRevisableFormat,
+  mostRecentCandidate,
+  newLiteralNumbers,
+  resolveRevisionTarget,
+  restorePictures,
+  revisionInstructions,
+  validateRevisedSpec,
+  withoutPictures,
+} from './revision.js';
+export type { RevisionCandidate, RevisionTarget, SpecChange, SpecPart } from './revision.js';

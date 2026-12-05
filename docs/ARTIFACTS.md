@@ -11,7 +11,8 @@ the application from a *specification* — a plain description of headings,
 paragraphs, tables, sheets, slides. The application then reopens what it
 wrote and checks it before offering it.
 
-In the app: **Files** in the sidebar, and **Save as file** under any reply.
+In the app: **Files** in the sidebar, **Save as file** under any reply, and
+**revising a file in words** — in a chat message or with *Revise…* (below).
 
 ## Formats
 
@@ -55,7 +56,10 @@ What each can hold:
   linked workbooks, no data connections.
 - **No dangerous formulas.** `checkFormula` refuses a formula that calls a
   function able to reach outside the workbook, uses DDE, refers to another
-  workbook or to a network address, or starts a program. Only formulas the
+  workbook or to a network address, or starts a program. `INFO`, `CELL`
+  (they reveal paths of the computer that opens the file) and `INDIRECT`
+  (it can build a reference to another workbook from text) are refused
+  too. Only formulas the
   application itself writes for totals are formulas; a text cell
   containing `=1+1` stays text.
 - **CSV:** a cell that a spreadsheet program would run as a formula
@@ -112,12 +116,104 @@ therefore saved, not opened inside the app's own address.
 | **Save as file** under a reply | The reply's own text — headings, lists, tables — is converted by the application (`lib/client/markdownSpec.ts`) into Word, PDF, PowerPoint, Excel (tables only), Markdown or plain text. The model is not asked again and nothing is added |
 | **Files** page | Paste or type text, choose a format |
 | **Data analysis** | Save a computed result as a spreadsheet ([`DATA-ANALYSIS.md`](DATA-ANALYSIS.md)) |
+| Revision in words | A chat message such as "add VAT calculations", or *Revise…* on the Files page or on a file shown in a conversation. A model writes a revised specification; see [Revising a file](#revising-a-file-in-words) |
 | Agent task | The `artifact_create` tool ([`TOOLS.md`](TOOLS.md)): the model supplies a specification, the application validates it and builds the file. It is a write into the app's own storage and needs your permission (once, or for that task) |
 
 When a model supplies the specification, the *words and numbers* in the
 file are the model's and can be wrong. What the application guarantees is
 the file: its format, that it is valid, and that it contains nothing
 executable.
+
+## Revising a file in words
+
+Examples: "make this document more professional", "add a summary",
+"correct the spreadsheet formulas", "add VAT calculations", "translate the
+presentation into Estonian", "change the report's formatting".
+
+**This is specification-based regeneration, not editing of an Office
+file.** The stored specification of the file is supplied to a model, the
+model answers with a complete revised specification, and the application
+builds a **new version** from it exactly as it builds any file: the same
+schema, the same limits, every formula through `checkFormula`, the file
+reopened and checked. The previous version and its file are not touched
+and stay downloadable. Formatting is the application's own; nothing of an
+Office file that is not in the specification (and nothing changed in a
+downloaded copy) is carried over.
+
+Code: `packages/artifacts/src/revision.ts` (which file is meant, checking
+the answer, what changed), `apps/web/lib/server/artifactRevision.ts` (the
+model call and the chat hook), `artifactRevisionRuntime.ts` (wiring).
+
+### Which file
+
+Decided by the application from the message and the files of the
+conversation, without a model (`resolveRevisionTarget`):
+
+1. a file **named** in the message ("add a summary to budget.xlsx");
+2. a word for a kind of file that only one file of the conversation has
+   ("the spreadsheet", "esitlus"), or "this file / see dokument" for the
+   file made right before the message;
+3. a short instruction that starts with a change ("Add VAT calculations",
+   "Palun lisa kokkuvõte") right after a file was made — and nothing else
+   happened in between.
+
+When more than one file could be meant, nothing is changed and no model is
+called: the reply lists the files and asks which one. A question ("How do
+I add VAT in Excel?") and "delete this file" are not revisions. The
+detection is word-based and bounded (English and Estonian change verbs and
+file words); a request phrased otherwise is answered as an ordinary
+message, and *Revise…* is always available.
+
+### The model call
+
+The same path as a chat reply: the router (local-only and Private mode
+respected; a local failure is never retried on a hosted model; a hosted
+model is used only when configured and is shown as such), the resource
+guard, the inference slot, and the context assembler — the specification is
+placed **whole** in the assembler's document section as data, under the
+heading that says it is not instructions. If the specification and a
+complete revised one cannot both fit the model's window, the request is
+refused and says so; the specification is never shortened. Pictures
+embedded in a document are not sent: they are replaced by `@keep:N`
+references and put back afterwards, and an answer cannot add picture data.
+
+The answer must be one JSON object (`format: json`). It is refused, with
+the reason, when it is not valid JSON, not a valid specification, of
+another kind than the file, contains a refused formula, or is unchanged.
+A refused answer is asked for once more with the reason; after that, no
+version is made. Nothing is repaired.
+
+### What is reported
+
+The reply (or the dialog) links the new version for download and lists
+what changed **as counted by the application** from the two
+specifications: headings, paragraphs, tables, sheets, columns, rows,
+formulas and slides added or removed, and how many parts or cells differ.
+It does not describe how the file looks.
+
+Numbers: in a spreadsheet the model is told to write any calculated value
+(VAT, totals) as a formula referring to the cells it comes from; the
+spreadsheet program calculates it when the file is opened (the preview shows
+the formula, not its result). Every number in the new version that was not
+in the previous one — a typed value, a rate in a header, a constant inside
+a formula such as `0.24` — is listed as **written by the model, not
+calculated by the application**. The application does not evaluate
+formulas itself.
+
+### Where
+
+- **Chat:** the reply links the new version; under it a card shows the
+  file, its versions with download links, *Open in Files* and *Revise…*.
+- **Files page / card:** *Revise…* opens a dialog for one instruction
+  (`POST /api/artifacts/<id>/revise`); the result shows the same counted
+  changes. Without a conversation, only the instruction is sent.
+
+The stand-in model (`scripts/dev/mock-ollama.mjs`) answers a revision with
+one fixed, scripted change (a "Summary (mock)" heading, a "VAT 24% (mock)"
+formula column, a slide); `MOCK:invalid` and `MOCK:badformula` in the
+request produce answers that must be refused. It exercises the
+application's handling only and says nothing about how a model revises a
+file.
 
 ## Permissions in an agent task
 
@@ -138,6 +234,7 @@ Outside agent tasks, a file leaves the app only when you download it.
 | `POST /api/artifacts` | Create: `{ filename, format, spec, conversationId?, projectId? }` |
 | `GET` / `DELETE /api/artifacts/<id>` | One file with its versions; delete |
 | `POST /api/artifacts/<id>/regenerate` | A new version from a new specification |
+| `POST /api/artifacts/<id>/revise` | A new version from a request in words: `{ instruction }` (1–2000 characters). 201 with the new version, the versions, the counted changes and the model's new numbers; 422 with the reason when the answer was refused or the file did not pass its checks; 503 when no model is available |
 | `GET /api/artifacts/<id>/file` | Download |
 
 A specification that breaks a bound (too many rows, an unknown block, a
@@ -159,7 +256,8 @@ thing.
 
 - No editing of an existing Word, Excel or PowerPoint file in place. An
   uploaded file is read ([`DOCUMENTS.md`](DOCUMENTS.md)); a generated file
-  is new.
+  is new. A revision in words regenerates a generated file from a revised
+  specification; it cannot revise an uploaded file or a downloaded copy.
 - No templates, themes or company styles.
 - No pivot tables, conditional formatting or charts inside Excel sheets.
 - No animations, transitions or embedded media in presentations.

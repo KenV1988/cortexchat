@@ -193,6 +193,31 @@ any mode.
 With Docker, also set `CORTEXCHAT_PUBLISH_ADDR=0.0.0.0` so the port is
 published beyond the host's loopback interface.
 
+## Release audit (Phase 7)
+
+A read-only review of the whole application before the first Windows
+release candidate. What it found and what was done:
+
+| Finding | Severity | Status |
+| --- | --- | --- |
+| A repository's own `.git/config` (or an included file) could name a program that `git status`, `git diff` or `git log` would run: a `filter.*` driver with `.gitattributes`, `diff.*.textconv`, `gpg.program` with `log.showSignature`, and similar keys (hooks, `core.fsmonitor` and the pager were already switched off on the command line). An agent task on a downloaded repository could therefore start a program without an approval. | High | **Fixed.** The Git tools read the local and worktree configuration (`git config --list -z --includes`) before every call and refuse the call when a key that names a program is set (`DANGEROUS_GIT_CONFIG`, `packages/agent/src/tools/git.ts`). Writes into any `.git` folder at any depth, including `commondir` and `gitdir` files, are refused by the workspace guard. Regression tests create a filter that would write a marker file and check that the marker never appears. |
+| The desktop shell ran Electron 33, which no longer gets security fixes. | Medium | **Changed to Electron 42.11.18.** 42 is the newest line for which better-sqlite3 publishes a ready-made Windows build, so building needs no C++ compiler. It is still **older than the three majors Electron currently supports**: moving to 43+ is pending a better-sqlite3 build for those versions (or accepting a compiler requirement). |
+| `checkFormula` did not refuse `INFO()` and `CELL("filename")`, which reveal facts about the computer that opens the file. | Low | **Fixed** (see below). |
+| Hard links on NTFS inside an approved folder can point at a file outside it. | Low | Pre-existing, documented in `EXECUTION-ISOLATION.md`; the guard checks the real path but cannot see the other names of a hard-linked file. |
+
+Checked and found in order: IPC sender checks and the preload bridge,
+navigation and new-window blocking, the content security policy, Host and
+Origin admission and DNS-rebinding defence in `middleware.ts`, the desktop
+token comparison (`timingSafeEqual`), the environment passed to started
+programs, the execution router failing closed when an isolation backend is
+missing, MCP refused in offline mode unless network isolation is
+available, `SafeFetcher` on every outside address, backups without
+secrets, and `pnpm audit --prod`.
+
+The renderer sandbox (`sandbox: true`, context isolation) protects the
+window from page content. It does **not** isolate programs an agent task
+starts; those are described in `EXECUTION-ISOLATION.md`.
+
 ## What this does not cover
 
 - **It is not hardened for the public internet.** One shared password, no

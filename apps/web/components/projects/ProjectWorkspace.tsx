@@ -1,57 +1,110 @@
 'use client';
 
+import {
+  ArrowLeft,
+  Brain,
+  ExternalLink,
+  FileText,
+  FolderKanban,
+  GitBranch,
+  Library,
+  ListTodo,
+  Lock,
+  MessageSquare,
+  MessageSquarePlus,
+  Pencil,
+  Play,
+  Sparkles,
+  Bot,
+} from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import type { TaskRow, WorkspaceRow } from '../../lib/client/agentTypes';
 import { api } from '../../lib/client/api';
-import { KIND_LABEL, formatDate, type MemoryRow, type ProjectDetail, type ProjectRow } from '../../lib/client/memoryTypes';
+import type { ArtifactRow, CollectionRow } from '../../lib/client/knowledgeTypes';
+import type { ProjectDetail } from '../../lib/client/memoryTypes';
+import { useI18n } from '../../lib/i18n/client';
+import {
+  Button,
+  Card,
+  cn,
+  ErrorNotice,
+  Notice,
+  Page,
+  Skeleton,
+  TabPanel,
+  Tabs,
+  useToast,
+} from '../ui';
+import { ProjectStatusBadge } from './ProjectStatusBadge';
+import {
+  ProjectFiles,
+  ProjectKnowledge,
+  ProjectMemory,
+  ProjectTasks,
+  RecentConversations,
+  MemoryLines,
+  type Loaded,
+} from './ProjectSections';
+import { ProjectSettings } from './ProjectSettings';
 
-const input = 'w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-sm';
-const btn = 'rounded-md border border-[var(--border)] px-2.5 py-1 text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50';
+type Tab = 'overview' | 'conversations' | 'memory' | 'knowledge' | 'tasks' | 'files' | 'settings';
 
-const lines = (text: string) =>
-  text
-    .split('\n')
-    .map((l) => l.trim())
-    .filter(Boolean);
-
-function MemoryLines({ items, empty }: { items: MemoryRow[]; empty: string }) {
-  if (items.length === 0) return <p className="mt-1 text-xs text-[var(--text-muted)]">{empty}</p>;
-  return (
-    <ul className="mt-1 space-y-1 text-sm">
-      {items.map((m) => (
-        <li key={m.id}>
-          <Link href={`/memory#${encodeURIComponent(m.id)}`} className="hover:underline">
-            {m.kind === 'task' ? `[${(m.taskState ?? 'open').replace('_', ' ')}] ` : ''}
-            {m.content}
-          </Link>
-          <span className="ml-2 text-xs text-[var(--text-muted)]">
-            {KIND_LABEL[m.kind] ?? m.kind} · {m.trust}
-            {m.conflictWith ? ' · contradiction' : ''} · {formatDate(m.updatedAt)}
-          </span>
-        </li>
-      ))}
-    </ul>
-  );
+/** Loads one related list for this project; each part fails on its own without hiding the rest. */
+function useProjectList<T>(url: string, pick: (body: unknown) => T[]): Loaded<T> {
+  const [state, setState] = useState<Loaded<T>>({ items: undefined, error: undefined });
+  useEffect(() => {
+    let cancelled = false;
+    api<unknown>(url)
+      .then((body) => !cancelled && setState({ items: pick(body), error: undefined }))
+      .catch((error: unknown) => !cancelled && setState({ items: undefined, error }));
+    return () => {
+      cancelled = true;
+    };
+    // `pick` only reads the body; the address decides what is loaded.
+  }, [url]);
+  return state;
 }
 
-/** One project: its settings, instructions, conversations and what is remembered about it. */
+/**
+ * One project: what it holds (conversations, instructions, memory,
+ * collections, tasks, approved folders, files) and ways to continue. Every
+ * number is a count the server returned; nothing is estimated.
+ */
 export function ProjectWorkspace({ id }: { id: string }) {
-  const [data, setData] = useState<ProjectDetail | undefined>();
-  const [form, setForm] = useState({ name: '', description: '', instructions: '', aliases: '', urls: '', repository: '', status: 'active' as ProjectRow['status'] });
-  const [error, setError] = useState<string | undefined>();
-  const [notice, setNotice] = useState<string | undefined>();
-  const [busy, setBusy] = useState(false);
+  const { t, fmt } = useI18n();
+  const toast = useToast();
   const router = useRouter();
+  const [data, setData] = useState<ProjectDetail | undefined>();
+  const [error, setError] = useState<unknown>();
+  const [tab, setTab] = useState<Tab>('overview');
+  const [starting, setStarting] = useState<'chat' | 'isolated' | undefined>();
+  const q = encodeURIComponent(id);
+
+  const collections = useProjectList<CollectionRow>(
+    `/api/collections?projectId=${q}`,
+    (b) => (b as { collections: CollectionRow[] }).collections,
+  );
+  const tasks = useProjectList<TaskRow>(
+    `/api/agent/tasks?projectId=${q}`,
+    (b) => (b as { tasks: TaskRow[] }).tasks,
+  );
+  const workspaces = useProjectList<WorkspaceRow>(
+    `/api/workspaces?projectId=${q}`,
+    (b) => (b as { workspaces: WorkspaceRow[] }).workspaces,
+  );
+  const files = useProjectList<ArtifactRow>(
+    `/api/artifacts?projectId=${q}`,
+    (b) => (b as { artifacts: ArtifactRow[] }).artifacts,
+  );
 
   const load = useCallback(async () => {
     try {
-      const d = await api<ProjectDetail>(`/api/projects/${encodeURIComponent(id)}`);
-      setData(d);
-      const p = d.project;
-      setForm({ name: p.name, description: p.description, instructions: p.instructions, aliases: p.aliases.join('\n'), urls: p.urls.join('\n'), repository: p.repository ?? '', status: p.status });
+      setData(await api<ProjectDetail>(`/api/projects/${encodeURIComponent(id)}`));
+      setError(undefined);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load the project.');
+      setError(e);
     }
   }, [id]);
 
@@ -59,230 +112,365 @@ export function ProjectWorkspace({ id }: { id: string }) {
     void load();
   }, [load]);
 
-  async function run(action: () => Promise<string | undefined>) {
-    setBusy(true);
-    setError(undefined);
-    setNotice(undefined);
+  async function startChat(isolated: boolean) {
+    setStarting(isolated ? 'isolated' : 'chat');
     try {
-      const message = await action();
-      if (message) setNotice(message);
-      await load();
+      const { id: conversationId } = await api<{ id: string }>('/api/conversations', {
+        method: 'POST',
+        body: { projectId: id, ...(isolated ? { isolated: true } : {}) },
+      });
+      router.push(`/c/${conversationId}`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'That did not work. Nothing was changed.');
-    } finally {
-      setBusy(false);
+      setError(e);
+      setStarting(undefined);
     }
   }
 
-  const save = () =>
-    run(async () => {
+  async function accept() {
+    try {
       await api(`/api/projects/${encodeURIComponent(id)}`, {
         method: 'PATCH',
-        body: {
-          name: form.name.trim(),
-          description: form.description.trim(),
-          instructions: form.instructions.trim(),
-          aliases: lines(form.aliases),
-          urls: lines(form.urls),
-          repository: form.repository.trim() || null,
-          status: form.status,
-          confirmed: true,
-        },
+        body: { confirmed: true },
       });
-      return 'Saved.';
-    });
-
-  async function startChat(isolated: boolean) {
-    setError(undefined);
-    try {
-      const { id: conversationId } = await api<{ id: string }>('/api/conversations', { method: 'POST', body: { projectId: id, ...(isolated ? { isolated: true } : {}) } });
-      router.push(`/c/${conversationId}`);
+      toast({ tone: 'success', message: t('projects.workspace.accepted') });
+      await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'The conversation could not be started.');
+      setError(e);
     }
   }
 
   if (!data) {
     return (
-      <div className="p-6 text-sm">
-        {error ? (
-          <p role="alert" className="text-red-500">
-            {error}
-          </p>
-        ) : (
-          <p className="text-[var(--text-muted)]">Loading…</p>
-        )}
-        <Link href="/projects" className="mt-2 inline-block underline">
-          All projects
+      <Page width="wide">
+        <Link
+          href="/projects"
+          className="text-fg-muted hover:text-fg mb-4 inline-flex items-center gap-1 text-sm"
+        >
+          <ArrowLeft size={14} aria-hidden />
+          {t('projects.workspace.back')}
         </Link>
-      </div>
+        {error !== undefined ? (
+          <ErrorNotice error={error} onRetry={() => void load()} />
+        ) : (
+          <div
+            className="flex flex-col gap-3"
+            aria-busy="true"
+            aria-label={t('projects.workspace.loading')}
+          >
+            <Skeleton className="h-8 w-64" />
+            <Skeleton className="h-5 w-96 max-w-full" />
+            <Skeleton className="h-40 w-full" />
+          </div>
+        )}
+      </Page>
     );
   }
 
   const p = data.project;
-  const openTasks = data.tasks.filter((t) => t.taskState !== 'done');
-  const doneTasks = data.tasks.filter((t) => t.taskState === 'done');
+  const latest = data.conversations[0];
+  const openTasks = data.tasks.filter((m) => m.taskState !== 'done');
+
+  const counts: Record<Exclude<Tab, 'overview' | 'settings'>, number | undefined> = {
+    conversations: data.stats.conversations,
+    memory: data.stats.memories,
+    knowledge: collections.items?.length,
+    tasks: tasks.items?.length,
+    files: files.items?.length,
+  };
+  const stat = (target: keyof typeof counts, icon: ReactNode, label: string) => (
+    <li>
+      <button
+        type="button"
+        onClick={() => setTab(target)}
+        className="border-line bg-surface hover:bg-surface-2 flex h-full w-full items-center gap-2.5 rounded-lg border px-3 py-2 text-left"
+      >
+        <span className="text-fg-muted shrink-0">{icon}</span>
+        <span className="min-w-0">
+          <span className="text-fg block text-md font-semibold tabular-nums">
+            {counts[target] === undefined ? '–' : fmt.number(counts[target]!)}
+          </span>
+          <span className="text-fg-muted block truncate text-xs">{label}</span>
+        </span>
+      </button>
+    </li>
+  );
 
   return (
-    <div className="mx-auto w-full max-w-4xl overflow-y-auto p-4 md:p-6" data-testid="project-workspace">
-      <Link href="/projects" className="text-xs text-[var(--text-muted)] underline">
-        ← All projects
-      </Link>
-      <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold">{p.name}</h1>
-        <div className="flex flex-wrap gap-2">
-          <button onClick={() => void startChat(false)} className="rounded-md bg-[var(--accent)] px-3 py-1 text-sm text-white">
-            New chat in this project
-          </button>
-          <button onClick={() => void startChat(true)} className={btn} title="The conversation sees only this project's memory">
-            New isolated chat
-          </button>
-        </div>
-      </div>
-      <p className="mt-1 text-xs text-[var(--text-muted)]">
-        {data.stats.conversations} conversation(s) · {data.stats.memories} current memor{data.stats.memories === 1 ? 'y' : 'ies'} · {data.stats.openTasks} open task(s)
-      </p>
-      {!p.confirmed && <p className="mt-2 rounded-md border border-amber-500/60 p-2 text-xs">This project was suggested automatically from a conversation. Saving it accepts it.</p>}
+    <Page width="wide">
+      <div data-testid="project-workspace">
+        <Link
+          href="/projects"
+          className="text-fg-muted hover:text-fg mb-3 inline-flex items-center gap-1 text-sm"
+        >
+          <ArrowLeft size={14} aria-hidden />
+          {t('projects.workspace.back')}
+        </Link>
 
-      {error && (
-        <p role="alert" className="mt-2 text-sm text-red-500">
-          {error}
-        </p>
-      )}
-      {notice && !error && <p className="mt-2 text-sm text-[var(--text-muted)]">{notice}</p>}
-
-      <section className="mt-4 grid gap-3 md:grid-cols-2" aria-label="Project settings">
-        <label className="text-xs">
-          Name
-          <input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} className={`${input} mt-1`} maxLength={120} />
-        </label>
-        <label className="text-xs">
-          Status
-          <select value={form.status} onChange={(e) => setForm({ ...form, status: e.target.value as ProjectRow['status'] })} className={`${input} mt-1`}>
-            <option value="active">active</option>
-            <option value="paused">paused</option>
-            <option value="done">done</option>
-            <option value="archived">archived</option>
-          </select>
-        </label>
-        <label className="text-xs md:col-span-2">
-          Description
-          <textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} rows={2} className={`${input} mt-1`} maxLength={2000} />
-        </label>
-        <label className="text-xs md:col-span-2">
-          Instructions for the assistant in this project
-          <textarea
-            value={form.instructions}
-            onChange={(e) => setForm({ ...form, instructions: e.target.value })}
-            rows={4}
-            className={`${input} mt-1`}
-            maxLength={8000}
-            placeholder="e.g. Answer in Estonian. The site uses Astro; never suggest WordPress plugins."
-          />
-          <span className="mt-1 block text-[var(--text-muted)]">Followed in this project&apos;s conversations. They cannot override cortexchat&apos;s own safety and privacy rules.</span>
-        </label>
-        <label className="text-xs">
-          Other names (one per line)
-          <textarea value={form.aliases} onChange={(e) => setForm({ ...form, aliases: e.target.value })} rows={2} className={`${input} mt-1`} placeholder="How you refer to it, e.g. “the shop”" />
-        </label>
-        <label className="text-xs">
-          Addresses (one per line)
-          <textarea value={form.urls} onChange={(e) => setForm({ ...form, urls: e.target.value })} rows={2} className={`${input} mt-1`} />
-        </label>
-        <label className="text-xs md:col-span-2">
-          Repository
-          <input value={form.repository} onChange={(e) => setForm({ ...form, repository: e.target.value })} className={`${input} mt-1`} maxLength={500} />
-        </label>
-        <div className="flex flex-wrap gap-2 md:col-span-2">
-          <button onClick={() => void save()} disabled={busy || !form.name.trim()} className="rounded-md bg-[var(--accent)] px-3 py-1 text-sm text-white disabled:opacity-50">
-            Save project
-          </button>
-          <button
-            className={`${btn} hover:text-red-500`}
-            disabled={busy}
-            onClick={() => {
-              if (!confirm(`Delete the project "${p.name}"? Its conversations and memories are kept and become unassigned. Delete those separately if you want them gone.`)) return;
-              void (async () => {
-                try {
-                  await api(`/api/projects/${encodeURIComponent(id)}`, { method: 'DELETE' });
-                  router.push('/projects');
-                } catch (e) {
-                  setError(e instanceof Error ? e.message : 'The project could not be deleted.');
-                }
-              })();
-            }}
-          >
-            Delete project
-          </button>
-        </div>
-      </section>
-
-      <section className="mt-6">
-        <h2 className="text-sm font-medium text-[var(--text-muted)]">Summary</h2>
-        {p.summary ? (
-          <>
-            <p className="mt-1 whitespace-pre-wrap text-sm">{p.summary}</p>
-            <p className="mt-1 text-xs text-[var(--text-muted)]">Compiled from the stored memories below{p.summaryUpdatedAt ? ` on ${formatDate(p.summaryUpdatedAt)}` : ''}; no model wrote it.</p>
-          </>
-        ) : (
-          <p className="mt-1 text-xs text-[var(--text-muted)]">No summary yet. It is compiled from this project&apos;s memories during tidy-up.</p>
-        )}
-      </section>
-
-      <section className="mt-6">
-        <h2 className="text-sm font-medium text-[var(--text-muted)]">Unfinished tasks ({openTasks.length})</h2>
-        <MemoryLines items={openTasks} empty="No open tasks are remembered." />
-        {doneTasks.length > 0 && (
-          <details className="mt-2 text-sm">
-            <summary className="cursor-pointer text-xs text-[var(--text-muted)]">Finished tasks ({doneTasks.length})</summary>
-            <MemoryLines items={doneTasks} empty="" />
-          </details>
-        )}
-      </section>
-
-      <section className="mt-6">
-        <h2 className="text-sm font-medium text-[var(--text-muted)]">Decisions ({data.decisions.length})</h2>
-        <MemoryLines items={data.decisions} empty="No decisions are remembered." />
-      </section>
-
-      <section className="mt-6">
-        <h2 className="text-sm font-medium text-[var(--text-muted)]">Facts and preferences ({data.facts.length})</h2>
-        <MemoryLines items={data.facts} empty="Nothing else is remembered about this project." />
-        <p className="mt-2 text-xs">
-          <Link href="/memory" className="underline">
-            Open the Memory Center
-          </Link>{' '}
-          to add, correct or delete memories, or to see history.
-        </p>
-      </section>
-
-      {data.relations.length > 0 && (
-        <section className="mt-6">
-          <h2 className="text-sm font-medium text-[var(--text-muted)]">Connections</h2>
-          <ul className="mt-1 space-y-0.5 text-sm">
-            {data.relations.map((r) => (
-              <li key={r.id} className={r.status === 'superseded' ? 'text-[var(--text-muted)] line-through' : ''}>
-                {r.subject.name} — {r.predicate.replace(/_/g, ' ')} → {r.object.name}
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <section className="mt-6">
-        <h2 className="text-sm font-medium text-[var(--text-muted)]">Conversations ({data.conversations.length})</h2>
-        {data.conversations.length === 0 && <p className="mt-1 text-xs text-[var(--text-muted)]">No conversations in this project yet.</p>}
-        <ul className="mt-1 space-y-0.5 text-sm">
-          {data.conversations.map((c) => (
-            <li key={c.id}>
-              <Link href={`/c/${c.id}`} className="hover:underline">
-                {c.title || 'New chat'}
+        <header className="mb-5 flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
+              <FolderKanban size={20} aria-hidden className="text-fg-muted shrink-0" />
+              <h1 className="text-fg min-w-0 text-xl font-semibold break-words">{p.name}</h1>
+              <ProjectStatusBadge status={p.status} />
+            </div>
+            {p.description && (
+              <p className="text-fg-muted mt-1 max-w-2xl text-base">{p.description}</p>
+            )}
+          </div>
+          <div className="flex flex-wrap gap-2 lg:justify-end" data-testid="project-continue">
+            {latest && (
+              <Link
+                href={`/c/${latest.id}`}
+                className="bg-accent text-fg-on-accent hover:bg-accent-hover inline-flex h-control max-w-full items-center gap-2 rounded-md px-3.5 text-base font-medium"
+                title={t('projects.workspace.continue', {
+                  title: latest.title || t('projects.workspace.untitled'),
+                })}
+                data-testid="project-continue-latest"
+              >
+                <Play size={15} aria-hidden className="shrink-0" />
+                <span className="truncate">{t('projects.workspace.continueShort')}</span>
               </Link>
-              <span className="ml-2 text-xs text-[var(--text-muted)]">{formatDate(c.updatedAt)}</span>
-            </li>
-          ))}
+            )}
+            <Button
+              variant={latest ? 'secondary' : 'primary'}
+              icon={<MessageSquarePlus size={15} aria-hidden />}
+              busy={starting === 'chat'}
+              onClick={() => void startChat(false)}
+              data-testid="project-new-chat"
+            >
+              {t('projects.workspace.newChat')}
+            </Button>
+            <Button
+              icon={<Lock size={15} aria-hidden />}
+              busy={starting === 'isolated'}
+              onClick={() => void startChat(true)}
+              title={t('projects.workspace.isolatedHint')}
+              data-testid="project-new-isolated"
+            >
+              {t('projects.workspace.newIsolated')}
+            </Button>
+          </div>
+        </header>
+
+        <div aria-live="polite" className="mb-4 flex flex-col gap-2 empty:hidden">
+          {!p.confirmed && (
+            <Notice
+              tone="info"
+              actions={
+                <Button
+                  size="sm"
+                  icon={<Sparkles size={14} aria-hidden />}
+                  onClick={() => void accept()}
+                >
+                  {t('projects.workspace.accept')}
+                </Button>
+              }
+            >
+              {t('projects.workspace.suggestedNotice')}
+            </Notice>
+          )}
+          {error !== undefined && <ErrorNotice error={error} />}
+        </div>
+
+        <ul
+          className="mb-5 hidden gap-2 sm:grid sm:grid-cols-3 lg:grid-cols-5"
+          aria-label={t('projects.workspace.sectionsLabel')}
+        >
+          {stat(
+            'conversations',
+            <MessageSquare size={18} aria-hidden />,
+            t('projects.tabs.conversations'),
+          )}
+          {stat('memory', <Brain size={18} aria-hidden />, t('projects.tabs.memory'))}
+          {stat('knowledge', <Library size={18} aria-hidden />, t('projects.tabs.knowledge'))}
+          {stat('tasks', <Bot size={18} aria-hidden />, t('projects.tabs.tasks'))}
+          {stat('files', <FileText size={18} aria-hidden />, t('projects.tabs.files'))}
         </ul>
-      </section>
-    </div>
+
+        <Tabs
+          value={tab}
+          onChange={setTab}
+          label={t('projects.workspace.sectionsLabel')}
+          items={(
+            [
+              'overview',
+              'conversations',
+              'memory',
+              'knowledge',
+              'tasks',
+              'files',
+              'settings',
+            ] as const
+          ).map((value) => ({
+            value,
+            label: t(`projects.tabs.${value}`),
+            ...(value !== 'overview' && value !== 'settings' ? { count: counts[value] } : {}),
+          }))}
+        >
+          <TabPanel value="overview">
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="flex min-w-0 flex-col gap-4">
+                <Card as="section">
+                  <h2 className="text-fg text-md mb-2 font-semibold">
+                    {t('projects.overview.instructions')}
+                  </h2>
+                  {p.instructions ? (
+                    <p className="text-fg text-sm break-words whitespace-pre-wrap">
+                      {p.instructions}
+                    </p>
+                  ) : (
+                    <p className="text-fg-muted text-sm">{t('projects.overview.noInstructions')}</p>
+                  )}
+                  <p className="text-fg-muted mt-2 text-xs">
+                    {t('projects.overview.instructionsHint')}
+                  </p>
+                  <Button
+                    size="sm"
+                    className="mt-3"
+                    icon={<Pencil size={14} aria-hidden />}
+                    onClick={() => setTab('settings')}
+                  >
+                    {t('projects.overview.editInstructions')}
+                  </Button>
+                </Card>
+                <Card as="section">
+                  <h2 className="text-fg text-md mb-2 font-semibold">
+                    {t('projects.overview.summary')}
+                  </h2>
+                  {p.summary ? (
+                    <>
+                      <p className="text-fg text-sm break-words whitespace-pre-wrap">{p.summary}</p>
+                      <p className="text-fg-muted mt-2 text-xs">
+                        {t('projects.overview.summaryHint', {
+                          date: p.summaryUpdatedAt
+                            ? t('projects.overview.summaryDate', {
+                                date: fmt.date(p.summaryUpdatedAt),
+                              })
+                            : '',
+                        })}
+                      </p>
+                    </>
+                  ) : (
+                    <p className="text-fg-muted text-sm">{t('projects.overview.noSummary')}</p>
+                  )}
+                </Card>
+                <OverviewList
+                  title={t('projects.overview.recent')}
+                  onAll={data.conversations.length > 5 ? () => setTab('conversations') : undefined}
+                >
+                  <RecentConversations items={data.conversations.slice(0, 5)} />
+                </OverviewList>
+              </div>
+              <div className="flex min-w-0 flex-col gap-4">
+                <OverviewList
+                  title={`${t('projects.overview.openTasks')} (${fmt.number(openTasks.length)})`}
+                  icon={<ListTodo size={16} aria-hidden />}
+                  onAll={openTasks.length > 5 ? () => setTab('memory') : undefined}
+                >
+                  <MemoryLines
+                    items={openTasks.slice(0, 5)}
+                    empty={t('projects.memory.noOpenTasks')}
+                  />
+                </OverviewList>
+                <OverviewList
+                  title={`${t('projects.overview.decisions')} (${fmt.number(data.decisions.length)})`}
+                  onAll={data.decisions.length > 5 ? () => setTab('memory') : undefined}
+                >
+                  <MemoryLines
+                    items={data.decisions.slice(0, 5)}
+                    empty={t('projects.memory.noDecisions')}
+                  />
+                </OverviewList>
+                <Card as="section">
+                  <h2 className="text-fg text-md mb-2 font-semibold">
+                    {t('projects.overview.links')}
+                  </h2>
+                  {p.urls.length === 0 && !p.repository ? (
+                    <p className="text-fg-muted text-sm">{t('projects.overview.noLinks')}</p>
+                  ) : (
+                    <ul className="flex flex-col gap-1.5 text-sm">
+                      {p.repository && (
+                        <li className="flex min-w-0 items-center gap-2">
+                          <GitBranch size={14} aria-hidden className="text-fg-muted shrink-0" />
+                          <span className="text-fg-muted shrink-0">
+                            {t('projects.overview.repository')}:
+                          </span>
+                          <span className="text-fg min-w-0 truncate font-mono text-xs">
+                            {p.repository}
+                          </span>
+                        </li>
+                      )}
+                      {p.urls.map((u) => (
+                        <li key={u} className="flex min-w-0 items-center gap-2">
+                          <ExternalLink size={14} aria-hidden className="text-fg-muted shrink-0" />
+                          <span className="text-fg min-w-0 truncate font-mono text-xs">{u}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </Card>
+              </div>
+            </div>
+          </TabPanel>
+
+          <TabPanel value="conversations">
+            <p className="text-fg-muted mb-3 text-sm">{t('projects.conversations.hint')}</p>
+            <Card padded={false} className="px-4 py-2">
+              <RecentConversations items={data.conversations} />
+            </Card>
+          </TabPanel>
+
+          <TabPanel value="memory">
+            <ProjectMemory data={data} />
+          </TabPanel>
+
+          <TabPanel value="knowledge">
+            <ProjectKnowledge collections={collections} />
+          </TabPanel>
+
+          <TabPanel value="tasks">
+            <ProjectTasks tasks={tasks} workspaces={workspaces} />
+          </TabPanel>
+
+          <TabPanel value="files">
+            <ProjectFiles files={files} />
+          </TabPanel>
+
+          <TabPanel value="settings">
+            <ProjectSettings project={p} onSaved={() => void load()} />
+          </TabPanel>
+        </Tabs>
+      </div>
+    </Page>
+  );
+}
+
+function OverviewList({
+  title,
+  icon,
+  onAll,
+  children,
+}: {
+  title: string;
+  icon?: ReactNode;
+  onAll?: (() => void) | undefined;
+  children: ReactNode;
+}) {
+  const { t } = useI18n();
+  return (
+    <Card as="section">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h2 className={cn('text-fg text-md flex items-center gap-2 font-semibold')}>
+          {icon && <span className="text-fg-muted">{icon}</span>}
+          {title}
+        </h2>
+        {onAll && (
+          <Button size="sm" variant="ghost" onClick={onAll}>
+            {t('projects.overview.seeAll')}
+          </Button>
+        )}
+      </div>
+      {children}
+    </Card>
   );
 }

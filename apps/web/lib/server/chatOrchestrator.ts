@@ -1,6 +1,7 @@
 import 'server-only';
 import type { IntelligenceMode } from '@cortexchat/core';
 import { embeddingModelKey } from '@cortexchat/memory';
+import { getArtifactTurnHandler } from './artifactRevisionRuntime';
 import { getDb } from './db';
 import { runChatTurn, type ChatStreamEvent, type ChatTurnDeps } from './chatTurn';
 import { TurnDocumentSource } from './documentTurn';
@@ -109,6 +110,8 @@ async function buildDeps(): Promise<ChatTurnDeps> {
     chat: (model, params) => getProviderFor(model).chat(params),
     memory: getTurnMemory(),
     documents: getTurnDocuments(),
+    // A message that asks to change a file generated in this conversation gets a new version of it.
+    artifactRevision: getArtifactTurnHandler(),
     // A picture is sent only where it can really arrive: the model accepts images and its adapter transmits them.
     acceptsImages: (model) => model.features?.includes('vision') === true && getProviderFor(model).supports?.images === true,
     getSummary: (conversationId, ordered) => {

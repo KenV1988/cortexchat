@@ -8,6 +8,8 @@ import { SAVE_FORMATS, artifactRequest, type SaveFormat } from '../../lib/client
 import type { MessageKey } from '../../lib/i18n';
 import { useI18n } from '../../lib/i18n/client';
 import { Spinner } from '../ui';
+import { ArtifactRevisionCard } from './ArtifactRevision';
+import { linkedArtifactIds } from './revisionText';
 
 interface Props {
   content: string;
@@ -44,8 +46,15 @@ export function SaveReply({ content, conversationId }: Props) {
     }
   }
 
+  // A reply that links a generated file (a revision made through chat) shows that file with its versions.
+  const linked = linkedArtifactIds(content);
+
   return (
-    <div className="text-fg-muted mt-1 flex flex-wrap items-center gap-2 px-1 text-xs" data-testid="save-reply">
+    <>
+      {linked.map((id) => (
+        <ArtifactRevisionCard key={id} artifactId={id} />
+      ))}
+      <div className="text-fg-muted mt-1 flex flex-wrap items-center gap-2 px-1 text-xs" data-testid="save-reply">
       <label className="flex items-center gap-1">
         <FileDown size={13} aria-hidden />
         {t('chat.saveReply.label')}
@@ -91,6 +100,7 @@ export function SaveReply({ content, conversationId }: Props) {
           {t('chat.saveReply.notCreated')} {result.error}
         </span>
       )}
-    </div>
+      </div>
+    </>
   );
 }

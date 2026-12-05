@@ -1,27 +1,49 @@
 'use client';
 
+import {
+  AlertTriangle,
+  Archive,
+  ArchiveRestore,
+  ArrowLeft,
+  BadgeCheck,
+  Ban,
+  EyeOff,
+  Eye,
+  History,
+  MessageSquare,
+  MoreHorizontal,
+  Pencil,
+  Pin,
+  PinOff,
+  RotateCcw,
+  ShieldAlert,
+  Trash2,
+  X,
+} from 'lucide-react';
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { api } from '../../lib/client/api';
-import { KINDS, KIND_LABEL, TRUST_HINT, formatDate, type Kind, type MemoryDetail, type ProjectRow } from '../../lib/client/memoryTypes';
-
-const PROVENANCE: Record<string, string> = {
-  user_explicit: 'You said this',
-  user_confirmed: 'You confirmed this',
-  user_stated: 'You said this in a conversation (not confirmed as a lasting fact)',
-  tool_verified: 'Recorded from the results of an agent task (not confirmed by you)',
-  inferred: 'Worked out from a conversation (not stated by you)',
-  assistant: 'Said by the assistant (unverified)',
-  external: 'From outside content (unverified)',
-  system: 'Written by cortexchat (for example a conversation summary)',
-};
-const CREATED_BY: Record<string, string> = {
-  manual: 'added by hand in the Memory Center',
-  command: 'saved because you asked in a conversation',
-  extraction: 'picked up automatically from a conversation',
-  import: 'imported from a file',
-  system: 'created by cortexchat',
-};
+import { KINDS, type Kind, type MemoryDetail, type ProjectRow } from '../../lib/client/memoryTypes';
+import type { MessageKey } from '../../lib/i18n';
+import { useI18n } from '../../lib/i18n/client';
+import {
+  Badge,
+  Button,
+  ConfirmDialog,
+  ErrorNotice,
+  Field,
+  IconButton,
+  Menu,
+  MenuItem,
+  MenuSeparator,
+  Notice,
+  Select,
+  Skeleton,
+  Textarea,
+  useToast,
+} from '../ui';
+import { ProvenanceBadge } from './ProvenanceBadge';
+import { KNOWN_REASONS, provenanceOf } from './provenance';
 
 interface Props {
   id: string;
@@ -32,16 +54,37 @@ interface Props {
   onOpen: (id: string) => void;
 }
 
-const btn = 'rounded-md border border-[var(--border)] px-2.5 py-1 text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50';
-const field = 'w-full rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-sm';
+const TASK_STATES = ['open', 'in_progress', 'blocked', 'done'] as const;
+
+function Part({
+  title,
+  children,
+  testId,
+}: {
+  title: ReactNode;
+  children: ReactNode;
+  testId?: string;
+}) {
+  return (
+    <section className="border-line border-t pt-3" data-testid={testId}>
+      <h3 className="text-fg-muted mb-1.5 text-xs font-semibold tracking-wide uppercase">
+        {title}
+      </h3>
+      {children}
+    </section>
+  );
+}
 
 /** Everything about one memory: what it says, how far it is trusted, where it came from, and its history. */
 export function MemoryDetailPanel({ id, projects, readOnly, onChanged, onClose, onOpen }: Props) {
+  const { t, fmt } = useI18n();
+  const toast = useToast();
   const [detail, setDetail] = useState<MemoryDetail | undefined>();
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<unknown>();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState({ content: '', kind: 'fact' as Kind, projectId: '' });
   const [busy, setBusy] = useState(false);
+  const [deleting, setDeleting] = useState<'plain' | 'suppress' | undefined>();
 
   useEffect(() => {
     let cancelled = false;
@@ -50,350 +93,621 @@ export function MemoryDetailPanel({ id, projects, readOnly, onChanged, onClose, 
     setError(undefined);
     api<MemoryDetail>(`/api/memory/${encodeURIComponent(id)}`)
       .then((d) => !cancelled && setDetail(d))
-      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : 'Could not load this memory.'));
+      .catch((e: unknown) => !cancelled && setError(e));
     return () => {
       cancelled = true;
     };
   }, [id]);
 
-  async function act(run: () => Promise<MemoryDetail | undefined>, closes = false) {
+  const path = `/api/memory/${encodeURIComponent(id)}`;
+  const reload = () => api<MemoryDetail>(path);
+
+  async function act(run: () => Promise<MemoryDetail | undefined>, done?: string, closes = false) {
     setBusy(true);
     setError(undefined);
     try {
       const next = await run();
       if (next) setDetail(next);
       onChanged();
+      if (done) toast({ tone: 'success', message: done });
       if (closes) onClose();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'That did not work. Nothing was changed.');
+      setError(e);
     } finally {
       setBusy(false);
     }
   }
 
-  const patch = (body: Record<string, unknown>) => act(() => api<MemoryDetail>(`/api/memory/${encodeURIComponent(id)}`, { method: 'PATCH', body }));
-  const reload = () => api<MemoryDetail>(`/api/memory/${encodeURIComponent(id)}`);
+  const patch = (body: Record<string, unknown>, done?: string) =>
+    act(() => api<MemoryDetail>(path, { method: 'PATCH', body }), done);
+  const reason = (text: string | undefined) => {
+    if (!text) return '';
+    const key = KNOWN_REASONS[text];
+    return key ? t(`memory.detail.reasons.${key}` as MessageKey) : text;
+  };
 
-  if (error && !detail) {
+  const header = (
+    <div className="flex items-center justify-between gap-2">
+      <span className="lg:hidden">
+        <Button
+          variant="ghost"
+          size="sm"
+          icon={<ArrowLeft size={15} aria-hidden />}
+          onClick={onClose}
+          className="-ml-2"
+        >
+          {t('memory.detail.back')}
+        </Button>
+      </span>
+      <span className="text-fg-muted hidden text-xs font-semibold tracking-wide uppercase lg:block">
+        {t('memory.detail.label')}
+      </span>
+      <span className="hidden lg:block">
+        <IconButton
+          label={t('memory.detail.close')}
+          size="sm"
+          onClick={onClose}
+          className="-mr-1.5"
+        >
+          <X size={16} aria-hidden />
+        </IconButton>
+      </span>
+    </div>
+  );
+
+  if (!detail) {
     return (
-      <div className="p-4 text-sm">
-        <p role="alert" className="text-red-500">
-          {error}
-        </p>
-        <button onClick={onClose} className={`${btn} mt-2`}>
-          Close
-        </button>
+      <div className="flex flex-col gap-3 p-4">
+        {header}
+        {error !== undefined ? (
+          <ErrorNotice error={error} />
+        ) : (
+          <div
+            aria-busy="true"
+            aria-label={t('memory.detail.loading')}
+            className="flex flex-col gap-2"
+          >
+            <Skeleton className="h-5 w-40" />
+            <Skeleton className="h-16 w-full" />
+            <Skeleton className="h-24 w-full" />
+          </div>
+        )}
       </div>
     );
   }
-  if (!detail) return <p className="p-4 text-sm text-[var(--text-muted)]">Loading…</p>;
 
   const m = detail.memory;
   const live = m.status === 'current';
+  const prov = provenanceOf(m);
+  const percent = (n: number) => fmt.percent(n, 0);
 
   return (
-    <div className="space-y-4 p-4 text-sm" data-testid="memory-detail">
-      <div className="flex items-start justify-between gap-2">
-        <div>
-          <span className="mr-2 rounded bg-[var(--bg-subtle)] px-1.5 py-0.5 text-xs">{KIND_LABEL[m.kind] ?? m.kind}</span>
-          <span className="rounded border border-[var(--border)] px-1.5 py-0.5 text-xs" title={TRUST_HINT[m.trust]}>
-            {m.trust}
-          </span>
-          {m.pinned && <span className="ml-2 text-xs">★ pinned</span>}
-          {m.sensitivity !== 'normal' && <span className="ml-2 text-xs text-amber-600">sensitive — never sent to hosted models</span>}
-        </div>
-        <button onClick={onClose} className={btn} aria-label="Close details">
-          Close
-        </button>
+    <div className="flex flex-col gap-3 p-4 text-sm" data-testid="memory-detail">
+      {header}
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <ProvenanceBadge id={prov} />
+        <Badge>{t(`memory.kinds.${m.kind}` as MessageKey)}</Badge>
+        {m.pinned && <Badge icon={<Pin size={12} aria-hidden />}>{t('memory.flags.pinned')}</Badge>}
+        {m.sensitivity !== 'normal' && (
+          <Badge tone="warning" icon={<ShieldAlert size={12} aria-hidden />}>
+            {t('memory.flags.sensitive')}
+          </Badge>
+        )}
       </div>
+      <p className="text-fg-muted text-xs">{t(`memory.prov.${prov}.hint` as MessageKey)}</p>
+      {m.sensitivity !== 'normal' && (
+        <p className="text-fg-muted text-xs">{t('memory.flags.sensitiveHint')}</p>
+      )}
 
       {editing ? (
-        <div className="space-y-2">
-          <textarea value={draft.content} onChange={(e) => setDraft({ ...draft, content: e.target.value })} rows={4} className={field} aria-label="Memory text" />
+        <form
+          className="flex flex-col gap-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void act(async () => {
+              const next = await api<MemoryDetail>(path, {
+                method: 'PATCH',
+                body: {
+                  ...(draft.content.trim() !== m.content ? { content: draft.content.trim() } : {}),
+                  kind: draft.kind,
+                  projectId: draft.projectId || null,
+                },
+              });
+              setEditing(false);
+              return next;
+            }, t('memory.detail.saved'));
+          }}
+        >
+          <Field label={t('memory.detail.text')} hint={t('memory.detail.correctionHint')}>
+            {(ids) => (
+              <Textarea
+                {...ids}
+                value={draft.content}
+                onChange={(e) => setDraft({ ...draft, content: e.target.value })}
+                rows={4}
+                autoFocus
+                data-testid="memory-edit-text"
+              />
+            )}
+          </Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label={t('memory.add.kind')}>
+              {(ids) => (
+                <Select
+                  {...ids}
+                  value={draft.kind}
+                  onChange={(e) => setDraft({ ...draft, kind: e.target.value as Kind })}
+                >
+                  {KINDS.map((k) => (
+                    <option key={k} value={k}>
+                      {t(`memory.kinds.${k}` as MessageKey)}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+            <Field label={t('memory.detail.project')}>
+              {(ids) => (
+                <Select
+                  {...ids}
+                  value={draft.projectId}
+                  onChange={(e) => setDraft({ ...draft, projectId: e.target.value })}
+                >
+                  <option value="">{t('memory.filters.noProject')}</option>
+                  {projects.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          </div>
           <div className="flex flex-wrap gap-2">
-            <select value={draft.kind} onChange={(e) => setDraft({ ...draft, kind: e.target.value as Kind })} className={`${field} w-auto`} aria-label="Kind">
-              {KINDS.map((k) => (
-                <option key={k} value={k}>
-                  {KIND_LABEL[k]}
-                </option>
-              ))}
-            </select>
-            <select value={draft.projectId} onChange={(e) => setDraft({ ...draft, projectId: e.target.value })} className={`${field} w-auto`} aria-label="Project">
-              <option value="">No project (general)</option>
-              {projects.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name}
-                </option>
-              ))}
-            </select>
+            <Button type="submit" variant="primary" busy={busy} disabled={!draft.content.trim()}>
+              {t('memory.detail.saveCorrection')}
+            </Button>
+            <Button variant="ghost" onClick={() => setEditing(false)}>
+              {t('common.cancel')}
+            </Button>
           </div>
-          <div className="flex gap-2">
-            <button
-              disabled={busy || !draft.content.trim()}
-              className={`${btn} bg-[var(--accent)] text-white`}
-              onClick={() =>
-                act(async () => {
-                  const next = await api<MemoryDetail>(`/api/memory/${encodeURIComponent(id)}`, {
-                    method: 'PATCH',
-                    body: { ...(draft.content.trim() !== m.content ? { content: draft.content.trim() } : {}), kind: draft.kind, projectId: draft.projectId || null },
-                  });
-                  setEditing(false);
-                  return next;
-                })
-              }
-            >
-              Save correction
-            </button>
-            <button className={btn} onClick={() => setEditing(false)}>
-              Cancel
-            </button>
-          </div>
-          <p className="text-xs text-[var(--text-muted)]">Saving keeps the old wording as an earlier version and marks this as confirmed by you.</p>
-        </div>
+        </form>
       ) : (
-        <p className="whitespace-pre-wrap break-words text-base">{m.content}</p>
-      )}
-
-      {error && (
-        <p role="alert" className="text-red-500">
-          {error}
+        <p
+          className={`text-md break-words whitespace-pre-wrap ${live ? 'text-fg' : 'text-fg-muted'}`}
+          data-testid="memory-detail-content"
+        >
+          {m.content}
         </p>
       )}
 
-      {!live && (
-        <p className="rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] p-2 text-xs">
-          {TRUST_HINT[m.trust]}
-          {detail.replacedBy && (
-            <>
-              {' '}
-              Replaced by:{' '}
-              <button className="underline" onClick={() => onOpen(detail.replacedBy!.id)}>
-                {detail.replacedBy.content.slice(0, 120)}
-              </button>
-            </>
-          )}
-        </p>
+      {error !== undefined && <ErrorNotice error={error} />}
+
+      {detail.replacedBy && (
+        <Notice tone="info" title={t('memory.detail.replacedBy')}>
+          <button
+            type="button"
+            className="text-accent-fg text-left underline underline-offset-2"
+            onClick={() => onOpen(detail.replacedBy!.id)}
+          >
+            {detail.replacedBy.content.slice(0, 200)}
+          </button>
+        </Notice>
       )}
 
       {detail.conflictsWith && (
-        <div className="rounded-md border border-amber-500/60 p-2 text-xs">
-          <p className="font-medium">This disagrees with another memory:</p>
-          <button className="mt-1 text-left underline" onClick={() => onOpen(detail.conflictsWith!.id)}>
+        <Notice
+          tone="warning"
+          title={t('memory.detail.conflictTitle')}
+          data-testid="memory-conflict"
+          actions={
+            !readOnly && live ? (
+              <>
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() =>
+                    void patch({ resolveConflict: 'keep_this' }, t('memory.detail.saved'))
+                  }
+                >
+                  {t('memory.detail.keepThis')}
+                </Button>
+                <Button
+                  size="sm"
+                  disabled={busy}
+                  onClick={() =>
+                    void patch({ resolveConflict: 'keep_both' }, t('memory.detail.saved'))
+                  }
+                >
+                  {t('memory.detail.keepBoth')}
+                </Button>
+              </>
+            ) : undefined
+          }
+        >
+          <button
+            type="button"
+            className="text-fg flex items-start gap-1.5 text-left underline underline-offset-2"
+            onClick={() => onOpen(detail.conflictsWith!.id)}
+          >
+            <AlertTriangle size={14} aria-hidden className="text-warning mt-0.5 shrink-0" />
             {detail.conflictsWith.content}
           </button>
-          {!readOnly && (
-            <div className="mt-2 flex flex-wrap gap-2">
-              <button disabled={busy} className={btn} onClick={() => patch({ resolveConflict: 'keep_this' })}>
-                This one is right
-              </button>
-              <button disabled={busy} className={btn} onClick={() => patch({ resolveConflict: 'keep_both' })}>
-                Both are true
-              </button>
-            </div>
-          )}
-        </div>
+        </Notice>
       )}
 
       {!readOnly && !editing && (
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap items-center gap-2" data-testid="memory-actions">
+          {live && m.confirmation !== 'confirmed' && (
+            <Button
+              variant="primary"
+              size="sm"
+              icon={<BadgeCheck size={15} aria-hidden />}
+              disabled={busy}
+              onClick={() => void patch({ confirm: true }, t('memory.detail.confirmed'))}
+              data-testid="memory-confirm"
+            >
+              {m.confirmation === 'pending'
+                ? t('memory.detail.approve')
+                : t('memory.detail.confirm')}
+            </Button>
+          )}
           {live && (
-            <button
-              className={btn}
+            <Button
+              size="sm"
+              icon={<Pencil size={15} aria-hidden />}
               onClick={() => {
                 setDraft({ content: m.content, kind: m.kind, projectId: m.projectId ?? '' });
                 setEditing(true);
               }}
+              data-testid="memory-edit"
             >
-              Edit / correct
-            </button>
-          )}
-          {live && m.confirmation !== 'confirmed' && (
-            <button disabled={busy} className={btn} onClick={() => patch({ confirm: true })}>
-              {m.confirmation === 'pending' ? 'Approve' : 'Confirm it is true'}
-            </button>
+              {t('memory.detail.edit')}
+            </Button>
           )}
           {live && (
-            <button disabled={busy} className={btn} onClick={() => patch({ pinned: !m.pinned })}>
-              {m.pinned ? 'Unpin' : 'Pin'}
-            </button>
-          )}
-          {live && m.kind === 'task' && (
-            <select
-              value={m.taskState ?? 'open'}
+            <Button
+              size="sm"
+              icon={m.pinned ? <PinOff size={15} aria-hidden /> : <Pin size={15} aria-hidden />}
               disabled={busy}
-              onChange={(e) => patch({ taskState: e.target.value })}
-              className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-xs"
-              aria-label="Task state"
+              onClick={() => void patch({ pinned: !m.pinned })}
+              aria-pressed={m.pinned}
             >
-              <option value="open">open</option>
-              <option value="in_progress">in progress</option>
-              <option value="blocked">blocked</option>
-              <option value="done">done</option>
-            </select>
-          )}
-          {live && !m.projectId && (
-            <button disabled={busy} className={btn} onClick={() => patch({ allowInIsolated: !m.allowInIsolated })} title="Whether project-isolated conversations may see this general memory">
-              {m.allowInIsolated ? 'Hide from isolated projects' : 'Allow in isolated projects'}
-            </button>
-          )}
-          {live && (
-            <button disabled={busy} className={btn} onClick={() => patch({ archive: true })}>
-              Archive
-            </button>
+              {m.pinned ? t('memory.detail.unpin') : t('memory.detail.pin')}
+            </Button>
           )}
           {!live && (
-            <button
+            <Button
+              size="sm"
+              icon={<ArchiveRestore size={15} aria-hidden />}
               disabled={busy}
-              className={btn}
               onClick={() =>
-                act(async () => {
-                  await api(`/api/memory/${encodeURIComponent(id)}/restore`, { method: 'POST', body: {} });
+                void act(async () => {
+                  await api(`${path}/restore`, { method: 'POST', body: {} });
                   return reload();
-                })
+                }, t('memory.detail.saved'))
               }
             >
-              Make current again
-            </button>
+              {t('memory.detail.restore')}
+            </Button>
           )}
-          <button
-            disabled={busy}
-            className={`${btn} hover:text-red-500`}
-            onClick={() => {
-              if (!confirm('Delete this memory? Its history, search-index entry and vector are deleted with it. The conversation it came from is not touched.')) return;
-              void act(async () => {
-                await api(`/api/memory/${encodeURIComponent(id)}`, { method: 'DELETE' });
-                return undefined;
-              }, true);
-            }}
+          <Menu
+            align="end"
+            trigger={
+              <IconButton
+                label={t('memory.detail.more')}
+                variant="secondary"
+                size="sm"
+                data-testid="memory-detail-more"
+              >
+                <MoreHorizontal size={16} aria-hidden />
+              </IconButton>
+            }
           >
-            Delete
-          </button>
-          <button
-            disabled={busy}
-            className={`${btn} hover:text-red-500`}
-            title="Deletes it and stops cortexchat from learning the same information again"
-            onClick={() => {
-              if (!confirm('Delete this memory and never learn it again? Automatic extraction will refuse the same information from now on. You can still add it back by hand.')) return;
-              void act(async () => {
-                await api(`/api/memory/${encodeURIComponent(id)}?suppress=true`, { method: 'DELETE' });
-                return undefined;
-              }, true);
-            }}
+            {live && !m.projectId && (
+              <MenuItem
+                icon={
+                  m.allowInIsolated ? (
+                    <EyeOff size={15} aria-hidden />
+                  ) : (
+                    <Eye size={15} aria-hidden />
+                  )
+                }
+                onSelect={() => void patch({ allowInIsolated: !m.allowInIsolated })}
+              >
+                {m.allowInIsolated
+                  ? t('memory.detail.hideIsolated')
+                  : t('memory.detail.allowIsolated')}
+              </MenuItem>
+            )}
+            {live && (
+              <MenuItem
+                icon={<Archive size={15} aria-hidden />}
+                onSelect={() => void patch({ archive: true }, t('memory.detail.saved'))}
+              >
+                {t('memory.detail.archive')}
+              </MenuItem>
+            )}
+            {live && <MenuSeparator />}
+            <MenuItem
+              danger
+              icon={<Trash2 size={15} aria-hidden />}
+              onSelect={() => setDeleting('plain')}
+              data-testid="memory-delete"
+            >
+              {t('memory.detail.delete')}
+            </MenuItem>
+            <MenuItem
+              danger
+              icon={<Ban size={15} aria-hidden />}
+              onSelect={() => setDeleting('suppress')}
+              data-testid="memory-delete-suppress"
+            >
+              {t('memory.detail.deleteForever')}
+            </MenuItem>
+          </Menu>
+        </div>
+      )}
+      {readOnly && !editing && (
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant="danger-ghost"
+            icon={<Trash2 size={15} aria-hidden />}
+            onClick={() => setDeleting('plain')}
           >
-            Delete and never learn again
-          </button>
+            {t('memory.detail.delete')}
+          </Button>
+          <Button
+            size="sm"
+            variant="danger-ghost"
+            icon={<Ban size={15} aria-hidden />}
+            onClick={() => setDeleting('suppress')}
+          >
+            {t('memory.detail.deleteForever')}
+          </Button>
         </div>
       )}
 
-      <section>
-        <h3 className="text-xs font-medium text-[var(--text-muted)]">Why this is remembered</h3>
-        <ul className="mt-1 space-y-0.5 text-xs">
-          <li>
-            {PROVENANCE[m.provenance] ?? m.provenance}; {CREATED_BY[m.createdBy] ?? m.createdBy}.
-          </li>
-          <li>
-            Confidence {Math.round(m.confidence * 100)}% · importance {Math.round(m.importance * 100)}% · kept: {m.longevity} · layer: {m.layer}
-          </li>
-          <li>
-            Project: {m.projectName ?? 'none (general)'} · first stored {formatDate(m.createdAt)} · last changed {formatDate(m.updatedAt)}
-            {m.verifiedAt ? ` · confirmed ${formatDate(m.verifiedAt)}` : ''}
-          </li>
-          <li>
-            Placed in the prompt of {m.useCount} repl{m.useCount === 1 ? 'y' : 'ies'} · meaning search:{' '}
-            {m.embeddingStatus === 'indexed' ? 'indexed' : m.embeddingStatus === 'failed' ? 'indexing failed (still found by keyword)' : 'not indexed yet (found by keyword)'}
-          </li>
-          {(m.subject || m.attribute) && (
-            <li>
-              About: {m.subject ?? '—'}
-              {m.attribute ? ` → ${m.attribute}` : ''}
-            </li>
+      {live && m.kind === 'task' && !readOnly && (
+        <Field label={t('memory.detail.taskState')} className="max-w-56">
+          {(ids) => (
+            <Select
+              {...ids}
+              value={m.taskState ?? 'open'}
+              disabled={busy}
+              onChange={(e) => void patch({ taskState: e.target.value })}
+              className="h-control-sm text-sm"
+            >
+              {TASK_STATES.map((s) => (
+                <option key={s} value={s}>
+                  {t(`memory.detail.taskStates.${s}` as MessageKey)}
+                </option>
+              ))}
+            </Select>
           )}
-        </ul>
-      </section>
+        </Field>
+      )}
 
-      <section>
-        <h3 className="text-xs font-medium text-[var(--text-muted)]">Where it came from</h3>
+      <Part title={t('memory.detail.why')}>
+        <p className="text-fg">
+          {t(`memory.detail.origin.${m.provenance}` as MessageKey)}{' '}
+          {t(`memory.detail.createdBy.${m.createdBy}` as MessageKey)}
+        </p>
+        {m.allowInIsolated && !m.projectId && (
+          <p className="text-fg-muted mt-1">{t('memory.detail.isolatedOn')}</p>
+        )}
+      </Part>
+
+      <Part title={t('memory.detail.facts')}>
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1">
+          {[
+            [t('memory.detail.project'), m.projectName ?? t('memory.detail.general')],
+            [t('memory.detail.confidence'), percent(m.confidence)],
+            [t('memory.detail.importance'), percent(m.importance)],
+            [
+              t('memory.detail.longevity'),
+              t(`memory.detail.longevities.${m.longevity}` as MessageKey),
+            ],
+            [t('memory.detail.layer'), t(`memory.detail.layers.${m.layer}` as MessageKey)],
+            [t('memory.detail.firstStored'), fmt.date(m.createdAt, 'datetime')],
+            [t('memory.detail.lastChanged'), fmt.date(m.updatedAt, 'datetime')],
+            ...(m.verifiedAt
+              ? [[t('memory.detail.confirmedOn'), fmt.date(m.verifiedAt, 'datetime')]]
+              : []),
+            [t('memory.detail.supplied'), t('memory.detail.suppliedCount', { count: m.useCount })],
+            [
+              t('memory.detail.index'),
+              m.embeddingStatus === 'indexed'
+                ? t('memory.detail.indexed')
+                : m.embeddingStatus === 'failed'
+                  ? t('memory.detail.indexFailed')
+                  : t('memory.detail.indexPending'),
+            ],
+            ...(m.subject || m.attribute
+              ? [
+                  [
+                    t('memory.detail.about'),
+                    `${m.subject ?? '—'}${m.attribute ? ` → ${m.attribute}` : ''}`,
+                  ],
+                ]
+              : []),
+          ].map(([label, value]) => (
+            <div key={label} className="contents">
+              <dt className="text-fg-muted">{label}</dt>
+              <dd className="text-fg min-w-0 break-words">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      </Part>
+
+      <Part title={t('memory.detail.sources')} testId="memory-sources">
         {detail.sources.length === 0 ? (
-          <p className="mt-1 text-xs text-[var(--text-muted)]">No conversation is recorded as its source{m.createdBy === 'manual' ? ' (it was added by hand)' : m.createdBy === 'import' ? ' (it was imported)' : ''}.</p>
+          <p className="text-fg-muted">
+            {m.createdBy === 'manual'
+              ? t('memory.detail.noSourcesManual')
+              : m.createdBy === 'import'
+                ? t('memory.detail.noSourcesImport')
+                : t('memory.detail.noSources')}
+          </p>
         ) : (
-          <ul className="mt-1 space-y-1.5 text-xs" data-testid="memory-sources">
+          <ul className="flex flex-col gap-2">
             {detail.sources.map((s) => (
-              <li key={s.id} className="rounded-md border border-[var(--border)] p-2">
-                {s.conversationExists && s.conversationId ? (
-                  <Link href={`/c/${s.conversationId}`} className="underline">
-                    {s.conversationTitle || 'Conversation'}
-                  </Link>
-                ) : (
-                  <span className="text-[var(--text-muted)]">{s.conversationId ? 'A conversation that has since been deleted' : 'No conversation'}</span>
+              <li key={s.id} className="border-line bg-surface-2 rounded-md border p-2.5">
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                  <MessageSquare size={13} aria-hidden className="text-fg-subtle shrink-0" />
+                  {s.conversationExists && s.conversationId ? (
+                    <Link
+                      href={`/c/${s.conversationId}`}
+                      className="text-accent-fg font-medium underline underline-offset-2"
+                    >
+                      {s.conversationTitle || t('memory.detail.untitled')}
+                    </Link>
+                  ) : (
+                    <span className="text-fg-muted">
+                      {s.conversationId
+                        ? t('memory.detail.deletedConversation')
+                        : t('memory.detail.noConversation')}
+                    </span>
+                  )}
+                  <span className="text-fg-muted text-xs">
+                    {s.messageAt
+                      ? s.messageRole === 'assistant'
+                        ? t('memory.detail.assistantMessage', {
+                            date: fmt.date(s.messageAt, 'datetime'),
+                          })
+                        : t('memory.detail.yourMessage', {
+                            date: fmt.date(s.messageAt, 'datetime'),
+                          })
+                      : s.messageId
+                        ? t('memory.detail.messageDeleted')
+                        : ''}
+                  </span>
+                </div>
+                {s.quote && (
+                  <blockquote className="border-line-strong text-fg mt-1.5 border-l-2 pl-2 italic">
+                    “{s.quote}”
+                  </blockquote>
                 )}
-                {s.messageAt ? ` · ${s.messageRole === 'assistant' ? 'assistant' : 'your'} message of ${formatDate(s.messageAt)}` : s.messageId ? ' · the message has since been deleted' : ''}
-                {s.quote && <blockquote className="mt-1 border-l-2 border-[var(--border)] pl-2 italic">“{s.quote}”</blockquote>}
               </li>
             ))}
           </ul>
         )}
-      </section>
+      </Part>
 
       {(detail.entities.length > 0 || detail.relations.length > 0) && (
-        <section>
-          <h3 className="text-xs font-medium text-[var(--text-muted)]">Connections</h3>
-          {detail.entities.length > 0 && <p className="mt-1 text-xs">Mentions: {detail.entities.map((e) => `${e.name} (${e.type})`).join(', ')}</p>}
-          <ul className="mt-1 space-y-0.5 text-xs">
+        <Part title={t('memory.detail.connections')}>
+          {detail.entities.length > 0 && (
+            <p className="text-fg">
+              <span className="text-fg-muted">{t('memory.detail.mentions')}: </span>
+              {detail.entities.map((e) => e.name).join(', ')}
+            </p>
+          )}
+          <ul className="mt-1 flex flex-col gap-0.5">
             {detail.relations.map((r) => (
-              <li key={r.id} className={r.status === 'superseded' ? 'text-[var(--text-muted)] line-through' : ''}>
+              <li
+                key={r.id}
+                className={r.status === 'superseded' ? 'text-fg-muted line-through' : 'text-fg'}
+              >
                 {r.subject.name} — {r.predicate.replace(/_/g, ' ')} → {r.object.name}
               </li>
             ))}
           </ul>
-        </section>
+        </Part>
       )}
 
       {detail.versions.length > 0 && (
-        <section>
-          <h3 className="text-xs font-medium text-[var(--text-muted)]">Earlier versions</h3>
-          <ul className="mt-1 space-y-1 text-xs" data-testid="memory-versions">
+        <Part title={t('memory.detail.versions')} testId="memory-versions">
+          <ul className="flex flex-col gap-2">
             {detail.versions.map((v) => (
-              <li key={v.version} className="flex items-start justify-between gap-2 rounded-md border border-[var(--border)] p-2">
-                <span className="min-w-0 break-words">
-                  <span className="text-[var(--text-muted)]">
-                    v{v.version} · {formatDate(v.changedAt)}
-                    {v.reason ? ` · ${v.reason}` : ''}:
-                  </span>{' '}
-                  {String(v.snapshot.content ?? '')}
+              <li
+                key={v.version}
+                className="border-line flex flex-col gap-1.5 rounded-md border p-2.5"
+              >
+                <span className="text-fg-muted text-xs">
+                  {t('memory.detail.version', { n: v.version })} ·{' '}
+                  {fmt.date(v.changedAt, 'datetime')}
+                  {v.reason ? ` · ${reason(v.reason)}` : ''}
                 </span>
+                <span className="text-fg break-words">{String(v.snapshot.content ?? '')}</span>
                 {!readOnly && (
-                  <button
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    className="self-start"
+                    icon={<RotateCcw size={14} aria-hidden />}
                     disabled={busy}
-                    className={`${btn} shrink-0`}
                     onClick={() =>
-                      act(async () => {
-                        await api(`/api/memory/${encodeURIComponent(id)}/restore`, { method: 'POST', body: { version: v.version } });
+                      void act(async () => {
+                        await api(`${path}/restore`, {
+                          method: 'POST',
+                          body: { version: v.version },
+                        });
                         return reload();
-                      })
+                      }, t('memory.detail.saved'))
                     }
                   >
-                    Restore
-                  </button>
+                    {t('memory.detail.restoreVersion')}
+                  </Button>
                 )}
               </li>
             ))}
           </ul>
-        </section>
+        </Part>
       )}
 
       {detail.events.length > 0 && (
-        <section>
-          <h3 className="text-xs font-medium text-[var(--text-muted)]">History</h3>
-          <ul className="mt-1 space-y-0.5 text-xs text-[var(--text-muted)]">
-            {detail.events.slice(0, 15).map((e) => (
-              <li key={e.id}>
-                {formatDate(e.createdAt)} · {e.type}
-                {typeof e.detail.reason === 'string' ? ` — ${e.detail.reason}` : ''}
-              </li>
-            ))}
-          </ul>
-        </section>
+        <Part title={t('memory.detail.history')}>
+          <ol className="flex flex-col gap-1">
+            {detail.events.slice(0, 15).map((e) => {
+              const key = `memory.detail.events.${e.type}` as MessageKey;
+              const label = t(key);
+              return (
+                <li key={e.id} className="text-fg-muted flex gap-2 text-xs">
+                  <History size={12} aria-hidden className="mt-0.5 shrink-0" />
+                  <span>
+                    {fmt.date(e.createdAt, 'datetime')} · {label === key ? e.type : label}
+                    {typeof e.detail.reason === 'string' ? ` — ${reason(e.detail.reason)}` : ''}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        </Part>
       )}
+
+      <ConfirmDialog
+        open={deleting !== undefined}
+        onOpenChange={(open) => !open && setDeleting(undefined)}
+        title={
+          deleting === 'suppress'
+            ? t('memory.detail.deleteForeverTitle')
+            : t('memory.detail.deleteTitle')
+        }
+        description={
+          deleting === 'suppress'
+            ? t('memory.detail.deleteForeverBody')
+            : t('memory.detail.deleteBody')
+        }
+        confirmLabel={
+          deleting === 'suppress' ? t('memory.detail.deleteForever') : t('memory.detail.delete')
+        }
+        variant="danger"
+        busy={busy}
+        onConfirm={() => {
+          const suppress = deleting === 'suppress';
+          void act(
+            async () => {
+              await api(`${path}${suppress ? '?suppress=true' : ''}`, { method: 'DELETE' });
+              setDeleting(undefined);
+              return undefined;
+            },
+            suppress ? t('memory.detail.deletedForever') : t('memory.detail.deleted'),
+            true,
+          );
+        }}
+      />
     </div>
   );
 }

@@ -1,24 +1,41 @@
 'use client';
 
+import { ArrowLeft, FolderPlus, Plug } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../lib/client/api';
-import { CATEGORY_HINT, CATEGORY_LABEL, type Category, type GrantRow, type McpServerRow, type ToolRow, type WorkspaceRow } from '../../lib/client/agentTypes';
+import type {
+  Category,
+  GrantRow,
+  McpServerRow,
+  ToolRow,
+  WorkspaceRow,
+} from '../../lib/client/agentTypes';
+import type { MessageKey } from '../../lib/i18n';
+import { useI18n } from '../../lib/i18n/client';
+import {
+  Badge,
+  Button,
+  Card,
+  Checkbox,
+  ConfirmDialog,
+  ErrorNotice,
+  Field,
+  Input,
+  Page,
+  PageHeader,
+  Section,
+} from '../ui';
+import { commandLine, splitArguments } from './agentView';
 
-const input = 'rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-sm';
-const button = 'rounded-md border border-[var(--border)] px-2.5 py-1 text-sm hover:bg-[var(--bg-subtle)] disabled:opacity-50';
+export { splitArguments } from './agentView';
 
-/** Splits a command line typed by a person into arguments: spaces separate, double quotes group. No shell is involved. */
-export function splitArguments(text: string): string[] {
-  const out: string[] = [];
-  const re = /"([^"]*)"|(\S+)/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) out.push(m[1] ?? m[2] ?? '');
-  return out;
-}
+type Pending =
+  { kind: 'withdraw'; workspace: WorkspaceRow } | { kind: 'mcp'; server: McpServerRow };
 
 /** Folders agents may work in, standing permissions, MCP servers and the tool list. */
 export function AgentSetup() {
+  const { t } = useI18n();
   const [workspaces, setWorkspaces] = useState<WorkspaceRow[]>([]);
   const [grants, setGrants] = useState<GrantRow[]>([]);
   const [servers, setServers] = useState<McpServerRow[]>([]);
@@ -29,11 +46,12 @@ export function AgentSetup() {
   const [mcpName, setMcpName] = useState('');
   const [mcpCommand, setMcpCommand] = useState('');
   const [mcpArgs, setMcpArgs] = useState('');
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<unknown>();
+  const [pending, setPending] = useState<Pending | undefined>();
 
   const load = useCallback(async () => {
     try {
-      const [w, g, s, t] = await Promise.all([
+      const [w, g, s, tl] = await Promise.all([
         api<{ workspaces: WorkspaceRow[] }>('/api/workspaces'),
         api<{ grants: GrantRow[] }>('/api/agent/grants'),
         api<{ servers: McpServerRow[] }>('/api/mcp/servers'),
@@ -42,9 +60,9 @@ export function AgentSetup() {
       setWorkspaces(w.workspaces);
       setGrants(g.grants);
       setServers(s.servers);
-      setTools(t.tools);
+      setTools(tl.tools);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Could not load.');
+      setError(e);
     }
   }, []);
 
@@ -57,211 +75,430 @@ export function AgentSetup() {
     try {
       await action();
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'That did not work.');
+      setError(e);
     }
     void load();
   }
 
-  const workspaceName = (id?: string) => workspaces.find((w) => w.id === id)?.name ?? 'a removed workspace';
+  const workspaceName = (id?: string) =>
+    workspaces.find((w) => w.id === id)?.name ?? t('permissions.grants.removedWorkspace');
   const workspaceGrants = grants.filter((g) => g.scope === 'workspace');
 
   return (
-    <div className="mx-auto w-full max-w-3xl overflow-y-auto p-4 md:p-6" data-testid="agent-setup">
-      <Link href="/agents" className="text-sm text-[var(--accent)] hover:underline">
-        ← Agent tasks
-      </Link>
-      <h1 className="mt-2 text-xl font-semibold">Workspaces, permissions and tools</h1>
-      {error && (
-        <p className="mt-2 text-sm text-red-500" role="alert">
-          {error}
-        </p>
-      )}
-
-      <section className="mt-4" data-testid="workspaces">
-        <h2 className="font-semibold">Workspaces</h2>
-        <p className="text-sm text-[var(--text-muted)]">
-          A workspace is one folder you approve. An agent task can reach files only inside it — not above it, not through links leading out of it, and never password, key or <span className="font-mono">.env</span> files. Adding
-          a folder here is your approval.
-        </p>
-        <form
-          className="mt-2 flex flex-wrap items-center gap-2"
-          data-testid="workspace-create"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void run(async () => {
-              await api('/api/workspaces', { method: 'POST', body: { name: name.trim(), rootPath: rootPath.trim(), readOnly } });
-              setName('');
-              setRootPath('');
-              setReadOnly(false);
-            });
-          }}
+    <Page width="default">
+      <div data-testid="agent-setup">
+        <Link
+          href="/agents"
+          className="text-accent-fg mb-3 inline-flex items-center gap-1 text-sm font-medium hover:underline"
         >
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Name" aria-label="Workspace name" className={`${input} w-40`} maxLength={120} />
-          <input value={rootPath} onChange={(e) => setRootPath(e.target.value)} placeholder="Full folder path, e.g. C:\Users\you\projects\shop" aria-label="Workspace folder" className={`${input} min-w-56 flex-1 font-mono`} maxLength={1024} />
-          <label className="flex items-center gap-1 text-sm" title="Tasks may read here but never change files or run programs.">
-            <input type="checkbox" checked={readOnly} onChange={(e) => setReadOnly(e.target.checked)} /> Read-only
-          </label>
-          <button type="submit" disabled={!name.trim() || !rootPath.trim()} className="rounded-md bg-[var(--accent)] px-3 py-1 text-sm text-white disabled:opacity-50" data-testid="workspace-approve">
-            Approve folder
-          </button>
-        </form>
-        <ul className="mt-2 space-y-1">
-          {workspaces.length === 0 && <li className="text-sm text-[var(--text-muted)]">No folder is approved.</li>}
-          {workspaces.map((w) => (
-            <li key={w.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-[var(--border)] px-3 py-2 text-sm" data-testid="workspace-row">
-              <span className="min-w-0">
-                <span className="font-medium">{w.name}</span>
-                {w.readOnly && <span className="ml-1 text-xs text-[var(--text-muted)]">read-only</span>}
-                <span className="block break-all font-mono text-xs text-[var(--text-muted)]">{w.rootPath}</span>
-              </span>
-              <span className="flex gap-2">
-                <button className={button} onClick={() => void run(() => api(`/api/workspaces/${w.id}`, { method: 'PATCH', body: { readOnly: !w.readOnly } }))}>
-                  {w.readOnly ? 'Allow changes' : 'Make read-only'}
-                </button>
-                <button
-                  className={`${button} text-red-500`}
-                  data-testid="workspace-remove"
-                  onClick={() => {
-                    if (confirm(`Withdraw approval for "${w.name}"? The folder and its files are not touched.`)) void run(() => api(`/api/workspaces/${w.id}`, { method: 'DELETE' }));
-                  }}
-                >
-                  Withdraw approval
-                </button>
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
+          <ArrowLeft size={14} aria-hidden />
+          {t('agents.backToList')}
+        </Link>
+        <PageHeader title={t('agents.setup.title')} />
+        {error !== undefined && <ErrorNotice error={error} className="mb-6" />}
 
-      <section className="mt-6" data-testid="grants">
-        <h2 className="font-semibold">Standing permissions</h2>
-        <p className="text-sm text-[var(--text-muted)]">
-          What you allowed &ldquo;in this workspace&rdquo; when a task asked. High-impact operations can never be allowed in advance. Revoking takes effect at the next operation.
-        </p>
-        <ul className="mt-2 space-y-1">
-          {workspaceGrants.length === 0 && <li className="text-sm text-[var(--text-muted)]">None.</li>}
-          {workspaceGrants.map((g) => (
-            <li key={g.id} className="flex items-center justify-between gap-2 rounded-md border border-[var(--border)] px-3 py-2 text-sm" data-testid="grant-row">
-              <span>
-                <span className="font-mono text-xs">{g.toolId}</span>
-                {g.command ? ` — program ${g.command}` : ''} in {workspaceName(g.workspaceId)} <span className="text-xs text-[var(--text-muted)]">({CATEGORY_LABEL[g.category]})</span>
-              </span>
-              <button className={button} data-testid="grant-revoke" onClick={() => void run(() => api(`/api/agent/grants/${g.id}`, { method: 'DELETE' }))}>
-                Revoke
-              </button>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section className="mt-6" data-testid="mcp-servers">
-        <h2 className="font-semibold">MCP servers</h2>
-        <p className="text-sm text-[var(--text-muted)]">
-          A Model Context Protocol server is a program on this computer that offers extra tools. Only local servers started as a program (stdio) are supported; remote servers are not. cortexchat never downloads or installs
-          a server: install it yourself, then register the program here. A server runs under your account and is not sandboxed. What it says about its tools is treated as untrusted text, and every use of its tools asks for
-          your permission.
-        </p>
-        <form
-          className="mt-2 flex flex-wrap items-center gap-2"
-          data-testid="mcp-create"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void run(async () => {
-              await api('/api/mcp/servers', { method: 'POST', body: { name: mcpName.trim(), command: mcpCommand.trim(), args: splitArguments(mcpArgs) } });
-              setMcpName('');
-              setMcpCommand('');
-              setMcpArgs('');
-            });
-          }}
+        <Section
+          title={t('agents.setup.workspaces')}
+          description={t('agents.setup.workspacesIntro')}
         >
-          <input value={mcpName} onChange={(e) => setMcpName(e.target.value)} placeholder="Name" aria-label="MCP server name" className={`${input} w-32`} maxLength={60} />
-          <input value={mcpCommand} onChange={(e) => setMcpCommand(e.target.value)} placeholder="Program, e.g. node" aria-label="MCP server program" className={`${input} w-40 font-mono`} maxLength={1024} />
-          <input value={mcpArgs} onChange={(e) => setMcpArgs(e.target.value)} placeholder='Arguments, e.g. "C:\tools\server.js"' aria-label="MCP server arguments" className={`${input} min-w-48 flex-1 font-mono`} />
-          <button type="submit" disabled={!mcpName.trim() || !mcpCommand.trim()} className={button}>
-            Register
-          </button>
-        </form>
-        <ul className="mt-2 space-y-1">
-          {servers.length === 0 && <li className="text-sm text-[var(--text-muted)]">No server is registered.</li>}
-          {servers.map((s) => (
-            <li key={s.id} className="rounded-md border border-[var(--border)] px-3 py-2 text-sm" data-testid="mcp-row">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="min-w-0">
-                  <span className="font-medium">{s.name}</span>{' '}
-                  <span className="text-xs text-[var(--text-muted)]" data-testid="mcp-status">
-                    {!s.approved ? 'not approved — not started' : !s.enabled ? 'disabled' : s.connected ? 'running' : 'not running'}
-                  </span>
-                  <span className="block break-all font-mono text-xs text-[var(--text-muted)]">
-                    {s.command} {s.args.join(' ')}
-                  </span>
-                </span>
-                <span className="flex gap-2">
-                  {!s.approved ? (
-                    <button
-                      className={button}
-                      data-testid="mcp-approve"
-                      onClick={() => {
-                        if (confirm(`Start "${s.command} ${s.args.join(' ')}" on this computer under your account?`)) void run(() => api(`/api/mcp/servers/${s.id}`, { method: 'PATCH', body: { approved: true } }));
-                      }}
-                    >
-                      Approve and start
-                    </button>
-                  ) : (
-                    <button className={button} onClick={() => void run(() => api(`/api/mcp/servers/${s.id}`, { method: 'PATCH', body: { enabled: !s.enabled } }))}>
-                      {s.enabled ? 'Disable' : 'Enable'}
-                    </button>
+          <div data-testid="workspaces" className="space-y-3">
+            <Card>
+              <form
+                className="grid gap-3 sm:grid-cols-[12rem_minmax(0,1fr)]"
+                data-testid="workspace-create"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void run(async () => {
+                    await api('/api/workspaces', {
+                      method: 'POST',
+                      body: { name: name.trim(), rootPath: rootPath.trim(), readOnly },
+                    });
+                    setName('');
+                    setRootPath('');
+                    setReadOnly(false);
+                  });
+                }}
+              >
+                <Field label={t('agents.setup.name')}>
+                  {(ids) => (
+                    <Input
+                      {...ids}
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      maxLength={120}
+                    />
                   )}
-                  <button className={`${button} text-red-500`} onClick={() => void run(() => api(`/api/mcp/servers/${s.id}`, { method: 'DELETE' }))}>
-                    Remove
-                  </button>
-                </span>
-              </div>
-              {s.lastError && <p className="mt-1 text-xs text-red-500">Could not start: {s.lastError}</p>}
-              {s.connected && s.discovered?.tools && (
-                <p className="mt-1 text-xs text-[var(--text-muted)]">
-                  Offers {s.discovered.tools.length} tool{s.discovered.tools.length === 1 ? '' : 's'}: {s.discovered.tools.map((t) => t.id).join(', ') || 'none'}
-                </p>
+                </Field>
+                <Field label={t('agents.setup.folder')}>
+                  {(ids) => (
+                    <Input
+                      {...ids}
+                      value={rootPath}
+                      onChange={(e) => setRootPath(e.target.value)}
+                      placeholder={t('agents.setup.folderPlaceholder')}
+                      className="font-mono"
+                      maxLength={1024}
+                    />
+                  )}
+                </Field>
+                <div className="flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
+                  <label className="flex items-start gap-2 text-sm">
+                    <Checkbox
+                      checked={readOnly}
+                      onChange={(e) => setReadOnly(e.target.checked)}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      <span className="text-fg font-medium">{t('agents.setup.readOnly')}</span>
+                      <span className="text-fg-muted block text-xs">
+                        {t('agents.setup.readOnlyHint')}
+                      </span>
+                    </span>
+                  </label>
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    disabled={!name.trim() || !rootPath.trim()}
+                    icon={<FolderPlus size={16} aria-hidden />}
+                    data-testid="workspace-approve"
+                  >
+                    {t('agents.setup.approve')}
+                  </Button>
+                </div>
+              </form>
+            </Card>
+            <ul className="space-y-2">
+              {workspaces.length === 0 && (
+                <li className="text-fg-muted text-sm">{t('agents.setup.noWorkspaces')}</li>
               )}
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section className="mt-6" data-testid="tools">
-        <h2 className="font-semibold">Tools</h2>
-        <p className="text-sm text-[var(--text-muted)]">
-          Everything an agent task can ask for. A request for anything else, or with arguments that do not match, is rejected before it runs. Programs are started directly with a list of arguments, not through a shell, as
-          ordinary processes under your account — this is not a security sandbox; the permission checks are what limits them.
-        </p>
-        <div className="mt-2 overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="text-xs text-[var(--text-muted)]">
-              <tr>
-                <th className="py-1 pr-2 font-normal">Tool</th>
-                <th className="py-1 pr-2 font-normal">Permission</th>
-                <th className="py-1 font-normal">What it does</th>
-              </tr>
-            </thead>
-            <tbody>
-              {tools.map((t) => (
-                <tr key={t.id} className="border-t border-[var(--border)] align-top" data-testid="tool-row">
-                  <td className="py-1 pr-2 font-mono text-xs">
-                    {t.id}
-                    {t.origin === 'mcp' && <span className="ml-1 rounded border border-[var(--border)] px-1 font-sans">MCP</span>}
-                  </td>
-                  <td className="py-1 pr-2 text-xs" title={t.category === 'per_call' ? 'Decided for each call from its arguments: a harmless command and a risky one are not treated the same.' : CATEGORY_HINT[t.category as Category]}>
-                    {t.category === 'per_call' ? 'Decided per call' : CATEGORY_LABEL[t.category as Category]}
-                  </td>
-                  <td className="py-1 text-xs text-[var(--text-muted)]">
-                    {t.origin === 'mcp' ? '(description supplied by the server, untrusted) ' : ''}
-                    {t.description}
-                  </td>
-                </tr>
+              {workspaces.map((w) => (
+                <li
+                  key={w.id}
+                  className="border-line bg-surface flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm"
+                  data-testid="workspace-row"
+                >
+                  <span className="min-w-0">
+                    <span className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-fg font-medium">{w.name}</span>
+                      {w.readOnly && <Badge>{t('agents.setup.readOnly')}</Badge>}
+                    </span>
+                    <span className="text-fg-muted block font-mono text-xs break-all">
+                      {w.rootPath}
+                    </span>
+                  </span>
+                  <span className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        void run(() =>
+                          api(`/api/workspaces/${w.id}`, {
+                            method: 'PATCH',
+                            body: { readOnly: !w.readOnly },
+                          }),
+                        )
+                      }
+                    >
+                      {w.readOnly ? t('agents.setup.allowChanges') : t('agents.setup.makeReadOnly')}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="danger-ghost"
+                      data-testid="workspace-remove"
+                      onClick={() => setPending({ kind: 'withdraw', workspace: w })}
+                    >
+                      {t('agents.setup.withdraw')}
+                    </Button>
+                  </span>
+                </li>
               ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </div>
+            </ul>
+          </div>
+        </Section>
+
+        <Section title={t('agents.setup.grants')} description={t('agents.setup.grantsIntro')}>
+          <ul className="space-y-2" data-testid="grants">
+            {workspaceGrants.length === 0 && (
+              <li className="text-fg-muted text-sm">{t('agents.setup.noGrants')}</li>
+            )}
+            {workspaceGrants.map((g) => (
+              <li
+                key={g.id}
+                className="border-line bg-surface flex flex-wrap items-center justify-between gap-3 rounded-lg border px-4 py-3 text-sm"
+                data-testid="grant-row"
+              >
+                <span className="min-w-0">
+                  <span className="font-mono text-xs">{g.toolId}</span>
+                  {g.command
+                    ? ` — ${t('permissions.grants.program', { command: g.command })}`
+                    : ''}{' '}
+                  {t('permissions.grants.inWorkspace', { workspace: workspaceName(g.workspaceId) })}
+                  <span className="text-fg-muted block text-xs">
+                    {t(`permissions.category.${g.category}` as MessageKey)}
+                  </span>
+                </span>
+                <Button
+                  size="sm"
+                  data-testid="grant-revoke"
+                  onClick={() =>
+                    void run(() => api(`/api/agent/grants/${g.id}`, { method: 'DELETE' }))
+                  }
+                >
+                  {t('permissions.grants.revoke')}
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </Section>
+
+        <Section title={t('agents.setup.mcp')} description={t('agents.setup.mcpIntro')}>
+          <div data-testid="mcp-servers" className="space-y-3">
+            <Card>
+              <form
+                className="grid gap-3 sm:grid-cols-[10rem_12rem_minmax(0,1fr)]"
+                data-testid="mcp-create"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void run(async () => {
+                    await api('/api/mcp/servers', {
+                      method: 'POST',
+                      body: {
+                        name: mcpName.trim(),
+                        command: mcpCommand.trim(),
+                        args: splitArguments(mcpArgs),
+                      },
+                    });
+                    setMcpName('');
+                    setMcpCommand('');
+                    setMcpArgs('');
+                  });
+                }}
+              >
+                <Field label={t('agents.setup.mcpName')}>
+                  {(ids) => (
+                    <Input
+                      {...ids}
+                      value={mcpName}
+                      onChange={(e) => setMcpName(e.target.value)}
+                      maxLength={60}
+                    />
+                  )}
+                </Field>
+                <Field label={t('agents.setup.mcpProgram')}>
+                  {(ids) => (
+                    <Input
+                      {...ids}
+                      value={mcpCommand}
+                      onChange={(e) => setMcpCommand(e.target.value)}
+                      placeholder={t('agents.setup.mcpProgramPlaceholder')}
+                      className="font-mono"
+                      maxLength={1024}
+                    />
+                  )}
+                </Field>
+                <Field label={t('agents.setup.mcpArgs')}>
+                  {(ids) => (
+                    <Input
+                      {...ids}
+                      value={mcpArgs}
+                      onChange={(e) => setMcpArgs(e.target.value)}
+                      placeholder={t('agents.setup.mcpArgsPlaceholder')}
+                      className="font-mono"
+                    />
+                  )}
+                </Field>
+                <div className="flex justify-end sm:col-span-3">
+                  <Button
+                    type="submit"
+                    disabled={!mcpName.trim() || !mcpCommand.trim()}
+                    icon={<Plug size={16} aria-hidden />}
+                  >
+                    {t('agents.setup.register')}
+                  </Button>
+                </div>
+              </form>
+            </Card>
+            <ul className="space-y-2">
+              {servers.length === 0 && (
+                <li className="text-fg-muted text-sm">{t('agents.setup.noServers')}</li>
+              )}
+              {servers.map((s) => (
+                <li
+                  key={s.id}
+                  className="border-line bg-surface rounded-lg border px-4 py-3 text-sm"
+                  data-testid="mcp-row"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <span className="min-w-0">
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-fg font-medium">{s.name}</span>
+                        <span data-testid="mcp-status">
+                          <Badge
+                            tone={
+                              !s.approved
+                                ? 'warning'
+                                : s.connected && s.enabled
+                                  ? 'success'
+                                  : 'neutral'
+                            }
+                          >
+                            {!s.approved
+                              ? t('agents.setup.mcpNotApproved')
+                              : !s.enabled
+                                ? t('agents.setup.mcpDisabled')
+                                : s.connected
+                                  ? t('agents.setup.mcpRunning')
+                                  : t('agents.setup.mcpNotRunning')}
+                          </Badge>
+                        </span>
+                      </span>
+                      <span className="text-fg-muted block font-mono text-xs break-all">
+                        {commandLine([s.command, ...s.args])}
+                      </span>
+                    </span>
+                    <span className="flex flex-wrap gap-2">
+                      {!s.approved ? (
+                        <Button
+                          size="sm"
+                          data-testid="mcp-approve"
+                          onClick={() => setPending({ kind: 'mcp', server: s })}
+                        >
+                          {t('agents.setup.mcpApprove')}
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          onClick={() =>
+                            void run(() =>
+                              api(`/api/mcp/servers/${s.id}`, {
+                                method: 'PATCH',
+                                body: { enabled: !s.enabled },
+                              }),
+                            )
+                          }
+                        >
+                          {s.enabled ? t('agents.setup.mcpDisable') : t('agents.setup.mcpEnable')}
+                        </Button>
+                      )}
+                      <Button
+                        size="sm"
+                        variant="danger-ghost"
+                        onClick={() =>
+                          void run(() => api(`/api/mcp/servers/${s.id}`, { method: 'DELETE' }))
+                        }
+                      >
+                        {t('agents.setup.mcpRemove')}
+                      </Button>
+                    </span>
+                  </div>
+                  {s.lastError && (
+                    <p className="text-danger mt-1 text-xs" lang="en">
+                      {t('agents.setup.mcpError', { error: s.lastError })}
+                    </p>
+                  )}
+                  {s.connected && s.discovered?.tools && (
+                    <p className="text-fg-muted mt-1 text-xs">
+                      {t('agents.setup.mcpTools', {
+                        count: s.discovered.tools.length,
+                        list: s.discovered.tools.map((tool) => tool.id).join(', ') || '—',
+                      })}
+                    </p>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </Section>
+
+        <Section title={t('agents.setup.tools')} description={t('agents.setup.toolsIntro')}>
+          <Card padded={false} className="overflow-x-auto" data-testid="tools">
+            <table className="w-full text-left text-sm">
+              <thead className="text-fg-muted text-xs">
+                <tr>
+                  <th className="px-4 py-2 font-medium">{t('agents.setup.tool')}</th>
+                  <th className="px-4 py-2 font-medium">{t('agents.setup.permission')}</th>
+                  <th className="px-4 py-2 font-medium">{t('agents.setup.description')}</th>
+                </tr>
+              </thead>
+              <tbody>
+                {tools.map((tool) => (
+                  <tr
+                    key={tool.id}
+                    className="border-line border-t align-top"
+                    data-testid="tool-row"
+                  >
+                    <td className="px-4 py-2 font-mono text-xs">
+                      {tool.id}
+                      {tool.origin === 'mcp' && (
+                        <Badge className="ml-1 font-sans" tone="neutral">
+                          MCP
+                        </Badge>
+                      )}
+                    </td>
+                    <td
+                      className="px-4 py-2 text-xs"
+                      title={
+                        tool.category === 'per_call'
+                          ? t('agents.setup.perCallHint')
+                          : t(`permissions.categoryHint.${tool.category as Category}` as MessageKey)
+                      }
+                    >
+                      {tool.category === 'per_call'
+                        ? t('agents.setup.perCall')
+                        : t(`permissions.category.${tool.category as Category}` as MessageKey)}
+                    </td>
+                    <td className="text-fg-muted px-4 py-2 text-xs" lang="en">
+                      {tool.origin === 'mcp' ? `${t('agents.setup.mcpUntrusted')} ` : ''}
+                      {tool.description}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </Card>
+        </Section>
+
+        <ConfirmDialog
+          open={pending?.kind === 'withdraw'}
+          onOpenChange={(open) => !open && setPending(undefined)}
+          title={
+            pending?.kind === 'withdraw'
+              ? t('agents.setup.withdrawTitle', { name: pending.workspace.name })
+              : ''
+          }
+          description={t('agents.setup.withdrawBody')}
+          confirmLabel={t('agents.setup.withdraw')}
+          variant="danger"
+          onConfirm={() => {
+            if (pending?.kind === 'withdraw') {
+              const id = pending.workspace.id;
+              setPending(undefined);
+              void run(() => api(`/api/workspaces/${id}`, { method: 'DELETE' }));
+            }
+          }}
+        />
+        <ConfirmDialog
+          open={pending?.kind === 'mcp'}
+          onOpenChange={(open) => !open && setPending(undefined)}
+          title={t('agents.setup.mcpApproveTitle')}
+          description={t('agents.setup.mcpApproveBody')}
+          confirmLabel={t('agents.setup.mcpApprove')}
+          onConfirm={() => {
+            if (pending?.kind === 'mcp') {
+              const id = pending.server.id;
+              setPending(undefined);
+              void run(() =>
+                api(`/api/mcp/servers/${id}`, { method: 'PATCH', body: { approved: true } }),
+              );
+            }
+          }}
+        >
+          {pending?.kind === 'mcp' && (
+            <pre className="border-line bg-code overflow-auto rounded-md border p-2 font-mono text-xs break-all whitespace-pre-wrap">
+              {commandLine([pending.server.command, ...pending.server.args])}
+            </pre>
+          )}
+        </ConfirmDialog>
+      </div>
+    </Page>
   );
 }

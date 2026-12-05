@@ -18,14 +18,13 @@
  * touches an installed CortexChat or its data in %APPDATA%.
  *
  * Native modules: the web bundle is deployed with real file copies
- * (package-import-method=copy). Rebuilding better-sqlite3 for Electron then
- * changes only the bundle's copy; the workspace copy that tests and
+ * (package-import-method=copy, flat node_modules without links). The Electron
+ * build of better-sqlite3 then replaces only the bundle's copy; the workspace copy that tests and
  * `pnpm start` use stays built for Node. Both are checked at the end.
  */
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -56,15 +55,27 @@ function fail(message) {
   process.exit(1);
 }
 
-/** Runs a program with fixed arguments. On Windows, .cmd shims need the shell; no argument here comes from outside. */
+/**
+ * On Windows, the npm/npx/pnpm/corepack .cmd shims can only be started through
+ * the shell. Arguments are fixed by this script (paths of this repository), and
+ * each one is quoted so a folder name with spaces stays one argument. A program
+ * given by absolute path (node itself) is started directly, without a shell.
+ */
+const viaShell = (cmd) => WIN && !path.isAbsolute(cmd);
+const quote = (a) => (/[\s&()^|<>"]/.test(a) ? `"${a.replace(/"/g, '""')}"` : a);
+function spawnArgs(cmd, args) {
+  return viaShell(cmd) ? [quote(cmd), args.map(quote)] : [cmd, args];
+}
 function run(cmd, args, { cwd = REPO, env = {} } = {}) {
   console.log(`> ${cmd} ${args.join(' ')}`);
-  const r = spawnSync(cmd, args, { cwd, stdio: 'inherit', env: { ...process.env, ...env }, shell: WIN });
+  const [c, a] = spawnArgs(cmd, args);
+  const r = spawnSync(c, a, { cwd, stdio: 'inherit', env: { ...process.env, ...env }, shell: viaShell(cmd) });
   if (r.error) fail(`${cmd} could not be started: ${r.error.message}`);
   if (r.status !== 0) fail(`${cmd} ${args[0] ?? ''} exited with code ${r.status}`);
 }
 function capture(cmd, args, opts = {}) {
-  const r = spawnSync(cmd, args, { cwd: REPO, encoding: 'utf8', shell: WIN, ...opts });
+  const [c, a] = spawnArgs(cmd, args);
+  const r = spawnSync(c, a, { cwd: REPO, encoding: 'utf8', shell: viaShell(cmd), ...opts });
   return r.status === 0 ? String(r.stdout).trim() : undefined;
 }
 
@@ -109,25 +120,36 @@ pnpm(['--filter', '@cortexchat/web', 'exec', 'next', 'build'], { env: { CORTEXCH
 step('Creating the self-contained web bundle (real copies, no links into the package store)');
 if (!DEPLOY.startsWith(path.join(REPO, 'dist-deploy'))) fail('unexpected bundle path');
 fs.rmSync(path.join(REPO, 'dist-deploy'), { recursive: true, force: true });
-pnpm(['--config.package-import-method=copy', '--filter', '@cortexchat/web', 'deploy', '--prod', DEPLOY]);
+pnpm(['--config.package-import-method=copy', '--config.node-linker=hoisted', '--filter', '@cortexchat/web', 'deploy', '--prod', DEPLOY]);
 fs.copyFileSync(path.join(REPO, 'config', 'models.yaml'), path.join(DEPLOY, 'models.yaml'));
 fs.cpSync(path.join(REPO, 'packages', 'db', 'drizzle'), path.join(DEPLOY, 'drizzle'), { recursive: true });
 if (!fs.existsSync(path.join(DEPLOY, '.next', 'BUILD_ID'))) fail('the bundle has no production build (.next/BUILD_ID)');
 for (const pkg of ['@cortexchat/documents', '@cortexchat/research', '@cortexchat/artifacts', '@cortexchat/db', 'better-sqlite3', 'sharp', 'next']) {
-  try {
-    createRequire(path.join(DEPLOY, 'package.json')).resolve(`${pkg}/package.json`);
-  } catch {
-    fail(`the bundle is missing ${pkg}`);
-  }
+  // Packages with an "exports" map do not export package.json, so look for the installed folder itself.
+  if (!fs.existsSync(path.join(DEPLOY, 'node_modules', ...pkg.split('/'), 'package.json'))) fail(`the bundle is missing ${pkg}`);
 }
 console.log('Bundle complete.');
 
 // ---------- desktop shell ----------
 step('Installing desktop shell dependencies (Electron, electron-builder)');
 run('npm', ['ci', '--no-audit', '--no-fund'], { cwd: DESKTOP });
+// Newer Electron packages fetch their binary on first use instead of at install; fetch it now (from GitHub releases).
+if (!fs.existsSync(path.join(DESKTOP, 'node_modules', 'electron', 'path.txt'))) run(process.execPath, [path.join('node_modules', 'electron', 'install.js')], { cwd: DESKTOP });
 
-step('Rebuilding better-sqlite3 in the bundle for Electron');
-run('npx', ['--no-install', '@electron/rebuild', '--module-dir', DEPLOY, '--which-module', 'better-sqlite3'], { cwd: DESKTOP });
+step('Fetching the Electron build of better-sqlite3 for the bundle');
+// Only the bundle's own copy is replaced. (@electron/rebuild was not used: it also
+// walks up into the repository's node_modules and rebuilt the workspace copy that
+// the tests and `pnpm start` load in Node.)
+const electronVersion = JSON.parse(fs.readFileSync(path.join(DESKTOP, 'node_modules', 'electron', 'package.json'), 'utf8')).version;
+const sqliteDir = path.join(DEPLOY, 'node_modules', 'better-sqlite3');
+const prebuildInstall = path.join(DEPLOY, 'node_modules', 'prebuild-install', 'bin.js');
+const target = ['--runtime', 'electron', '--target', electronVersion, '--arch', process.arch, '--platform', process.platform];
+const fetched = fs.existsSync(prebuildInstall) && spawnSync(process.execPath, [prebuildInstall, ...target, '--verbose'], { cwd: sqliteDir, stdio: 'inherit' }).status === 0;
+if (fetched) console.log(`Ready-made better-sqlite3 for Electron ${electronVersion} installed in the bundle.`);
+else {
+  console.log('No ready-made build could be downloaded; compiling (needs Visual Studio Build Tools with the C++ workload on Windows).');
+  run(process.execPath, [path.join(DESKTOP, 'node_modules', 'node-gyp', 'bin', 'node-gyp.js'), 'rebuild', '--release', `--target=${electronVersion}`, `--arch=${process.arch}`, '--dist-url=https://electronjs.org/headers'], { cwd: sqliteDir });
+}
 
 step('Checking native modules for both runtimes');
 const electronBin = path.join(DESKTOP, 'node_modules', 'electron', 'dist', WIN ? 'electron.exe' : process.platform === 'darwin' ? 'Electron.app/Contents/MacOS/Electron' : 'electron');
