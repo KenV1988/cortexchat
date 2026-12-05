@@ -406,6 +406,28 @@ Secure access from other devices and optional hosted infrastructure.
 Nothing here may weaken local-first operation or make a network
 connection mandatory.
 
+Planned parts (recorded 2026-12-05; **nothing implemented or deployed**):
+
+- **8A. Secure remote access** — authenticated, encrypted access to the
+  owner's own CortexChat from other devices.
+- **8B. Installable mobile web application (PWA).**
+- **8C. Downloadable Android application.**
+- **8D. iPhone application.**
+- **8E. Optional independent mobile AI inference** — a model running on the
+  device itself.
+
+Goal: every device reaches the same personal memories, conversations,
+projects and documents through one secure, authenticated connection.
+
+Prepared by the owner, not used by the application: the subdomain
+`cortexchat.ainiki.ee` (Zone.ee; document root `cortexchat`, HTTP/2, a
+Let's Encrypt certificate requested, application proxy port not set).
+Until Phase 8 starts: nothing is deployed there, the Windows PC is not
+exposed to the internet, and no mobile development begins. The current
+rule stands — the app answers on localhost only, and network access needs
+`CORTEXCHAT_NETWORK_ACCESS=true` plus a password and is not safe to expose
+directly to the internet.
+
 ### Phase 9 — Commercial SaaS platform
 
 Accounts, billing and multi-user operation. The `owner_id` column on
