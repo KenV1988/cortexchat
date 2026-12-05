@@ -27,6 +27,9 @@ const selftest = require('./lib/selftest');
 const SELFTEST = selftest.parseArgs(process.argv);
 
 app.setName('CortexChat');
+/** A separate data folder for the installation check; see lib/selftest.js parseProfile. */
+const PROFILE = selftest.parseProfile(process.argv);
+if (PROFILE) app.setPath('userData', PROFILE);
 if (process.platform === 'win32') app.setAppUserModelId('com.kenv1988.cortexchat');
 
 // One instance per user: a second start focuses the first window.

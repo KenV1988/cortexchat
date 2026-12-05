@@ -41,3 +41,13 @@ test('canary scan finds a leaked value', () => {
   fs.writeFileSync(path.join(dir, 'clean.txt'), 'nothing');
   assert.deepEqual(scanForCanary([dir]), ['log.txt']);
 });
+
+test('parseProfile accepts only an existing absolute folder', () => {
+  const { parseProfile } = require('../lib/selftest');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cc-profile-'));
+  assert.equal(parseProfile(['x', `--cortexchat-profile=${dir}`]), path.resolve(dir));
+  assert.equal(parseProfile(['--cortexchat-profile=relative/dir']), null);
+  assert.equal(parseProfile([`--cortexchat-profile=${path.join(dir, 'missing')}`]), null);
+  assert.equal(parseProfile(['--cortexchat-profile=']), null);
+  assert.equal(parseProfile([]), null);
+});

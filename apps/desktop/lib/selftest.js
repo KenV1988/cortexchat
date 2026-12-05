@@ -22,6 +22,22 @@ function parseArgs(argv) {
   return file ? { file: path.resolve(file), phase } : null;
 }
 
+/**
+ * `--cortexchat-profile=<folder>`: run with a separate data folder (used by
+ * the non-destructive installation check, installers/windows/check-cortexchat.ps1).
+ * The folder must be an absolute path that already exists; anything else is ignored.
+ * A separate profile also has its own single-instance lock, so a check can run
+ * while the user's own CortexChat is open, without touching its data.
+ */
+function parseProfile(argv, { exists = (p) => { try { return fs.statSync(p).isDirectory(); } catch { return false; } } } = {}) {
+  for (const arg of argv) {
+    if (!arg.startsWith('--cortexchat-profile=')) continue;
+    const dir = arg.slice('--cortexchat-profile='.length);
+    if (dir && path.isAbsolute(dir) && exists(dir)) return path.resolve(dir);
+  }
+  return null;
+}
+
 const CANARY = 'cc-selftest-canary-7f3a9e1b5d2c';
 
 /**
@@ -91,4 +107,4 @@ function scanForCanary(dirs) {
   return hits;
 }
 
-module.exports = { parseArgs, checkSecrets, scanForCanary, CANARY };
+module.exports = { parseArgs, parseProfile, checkSecrets, scanForCanary, CANARY };

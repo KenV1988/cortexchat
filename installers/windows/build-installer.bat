@@ -1,0 +1,32 @@
+@echo off
+setlocal enableextensions
+title CortexChat - build the Windows installer
+rem Builds CortexChat-Setup-<version>.exe from this folder (a copy of the
+rem CortexChat repository). Needs Node.js 20 or newer (22 LTS recommended)
+rem and an internet connection for the first build. No administrator rights.
+rem It does NOT install, uninstall or change CortexChat or its data; run the
+rem installer yourself afterwards. Takes 10-30 minutes the first time.
+cd /d "%~dp0..\.."
+where node >nul 2>nul
+if errorlevel 1 (
+  echo Node.js was not found.
+  echo Install Node.js 22 LTS from https://nodejs.org/ ^(the default options are fine^),
+  echo then open a NEW window and run this file again.
+  echo.
+  pause
+  exit /b 1
+)
+node scripts\build-desktop.mjs %*
+set RESULT=%ERRORLEVEL%
+echo.
+if "%RESULT%"=="0" (
+  echo Done. The installer and SHA256SUMS.txt are in apps\desktop\dist
+  explorer "apps\desktop\dist"
+) else (
+  echo The build stopped. The message above says which step failed.
+  echo If it was "Rebuilding better-sqlite3", install the "Desktop development with C++"
+  echo workload of Visual Studio Build Tools and run this file again.
+)
+echo.
+pause
+exit /b %RESULT%

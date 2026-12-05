@@ -50,7 +50,7 @@ jobs:
       - name: Deploy web app to a symlink-free bundle
         shell: bash
         run: |
-          pnpm --filter @cortexchat/web deploy --prod dist-deploy/web
+          pnpm --config.package-import-method=copy --filter @cortexchat/web deploy --prod dist-deploy/web
           # Runtime assets the Next tracer can't see (read via env-var paths):
           cp config/models.yaml dist-deploy/web/models.yaml
           cp -r packages/db/drizzle dist-deploy/web/drizzle

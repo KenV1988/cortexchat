@@ -41,44 +41,19 @@ jobs:
           cache: pnpm
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Build packages and web app
-        shell: bash
-        run: |
-          pnpm --filter "./packages/*" run build
-          pnpm --filter @cortexchat/web exec next build
+      - name: Build the installers (same script as installers/windows/build-installer.bat)
+        run: node scripts/build-desktop.mjs --skip-install --also-version ${{ env.OLD_VERSION }}
       - name: Desktop shell unit tests
         working-directory: apps/desktop
         run: node --test "test/*.test.js"
-      - name: Deploy web app bundle
-        shell: bash
-        run: |
-          pnpm --filter @cortexchat/web deploy --prod dist-deploy/web
-          cp config/models.yaml dist-deploy/web/models.yaml
-          cp -r packages/db/drizzle dist-deploy/web/drizzle
-          cd dist-deploy/web
-          test -d .next
-          for pkg in @cortexchat/documents @cortexchat/research @cortexchat/artifacts @cortexchat/db better-sqlite3 sharp; do
-            node -e "require.resolve('$pkg/package.json')" || { echo "missing $pkg in the bundle"; exit 1; }
-          done
-      - name: Install desktop dependencies
-        working-directory: apps/desktop
-        run: npm install --no-audit --no-fund
-      - name: Rebuild better-sqlite3 for Electron
-        working-directory: apps/desktop
-        run: npx @electron/rebuild --module-dir ../../dist-deploy/web --which-module better-sqlite3
-      - name: Build installers (current, and an older one for the upgrade test)
-        working-directory: apps/desktop
-        shell: bash
-        run: |
-          npx electron-builder --win nsis --publish never
-          npx electron-builder --win nsis --publish never -c.extraMetadata.version=$OLD_VERSION -c.directories.output=dist-old
       - name: Checksums and release notes
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item apps/desktop/dist/CortexChat-Setup-$env:APP_VERSION.exe out/
+          Copy-Item apps/desktop/dist/SHA256SUMS.txt out/
           $h = (Get-FileHash out/CortexChat-Setup-$env:APP_VERSION.exe -Algorithm SHA256).Hash.ToLower()
-          "$h  CortexChat-Setup-$env:APP_VERSION.exe" | Set-Content -Encoding ascii out/SHA256SUMS.txt
+          if (-not (Get-Content out/SHA256SUMS.txt -Raw).StartsWith($h)) { throw 'checksum file does not match the installer' }
           Copy-Item docs/WINDOWS-INSTALLATION.md out/ -ErrorAction SilentlyContinue
           $size = [math]::Round((Get-Item out/CortexChat-Setup-$env:APP_VERSION.exe).Length / 1MB, 1)
           Write-Host "::notice title=Installer::CortexChat-Setup-$env:APP_VERSION.exe $size MB sha256 $h (unsigned development build, commit $env:GITHUB_SHA)"

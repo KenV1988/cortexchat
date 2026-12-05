@@ -5,6 +5,16 @@
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
+
+# These scripts install, upgrade and UNINSTALL CortexChat and stop Ollama.
+# They refuse to run anywhere but a disposable GitHub-hosted runner.
+# On your own PC use installers\windows\check-cortexchat.bat instead.
+if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+  Write-Host 'Refusing to run: these checks uninstall CortexChat and are meant for a throw-away GitHub Actions runner only.'
+  Write-Host 'On your own computer use installers\windows\check-cortexchat.bat, which changes nothing.'
+  exit 2
+}
+
 $script:Results = [ordered]@{}
 
 function Check([string]$Name, [bool]$Ok, [string]$Note = '') {

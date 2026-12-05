@@ -11,6 +11,9 @@
 //   node scripts/verify-runtime.mjs --app http://localhost:3000   also check a running cortexchat
 //   node scripts/verify-runtime.mjs --app URL --documents   adds one document round trip through the app:
 //                                                   store a small synthetic file, find it, ask about it, delete it
+//   node scripts/verify-runtime.mjs --app URL --memory      a memory command, keyword search, and recall in a new conversation (then deleted)
+//   node scripts/verify-runtime.mjs --app URL --projects    a project with instructions and a conversation in it (then deleted)
+//   node scripts/verify-runtime.mjs --app URL --artifacts   a Word and an Excel file generated and downloaded (then deleted)
 //   node scripts/verify-runtime.mjs --out FILE      report path (default cortexchat-verify-report.json)
 //
 // It never downloads a model, never changes a setting, runs one model call
@@ -397,8 +400,115 @@ async function main() {
     await knowledgeStatus();
     if (flag('--documents')) await documentCheck();
     else record(report.app.checks, 'document round trip', 'skip', { note: 'add --documents to store, search, ask about and delete one small synthetic document' });
+    if (flag('--memory')) await memoryCheck();
+    if (flag('--projects')) await projectCheck();
+    if (flag('--artifacts')) await artifactCheck();
     if (flag('--agent')) await agentCheck();
     else record(report.app.checks, 'agent task with tools', 'skip', { note: 'add --agent to run one small read-only agent task in a temporary folder' });
+  }
+}
+
+const appJson = (path, body, method = body ? 'POST' : 'GET') => fetch(`${appUrl}${path}`, { method, headers: body ? { 'content-type': 'application/json' } : {}, ...(body ? { body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(CALL_TIMEOUT_MS) });
+/** One chat turn through the app; returns the reply text, the events and the conversation id. */
+async function appChat(body) {
+  const res = await appJson('/api/chat', body);
+  if (!res.ok) throw new Error(`chat answered HTTP ${res.status}`);
+  let conversationId = res.headers.get('x-conversation-id');
+  const events = (await res.text()).split('\n').filter(Boolean).map((l) => { try { return JSON.parse(l); } catch { return {}; } });
+  let reply = '';
+  for (const e of events) {
+    if (e.type === 'revision') reply = '';
+    else if (e.type === 'delta') reply += e.text ?? '';
+    conversationId ??= e.conversationId;
+  }
+  return { reply, events, conversationId };
+}
+
+/**
+ * Long-term memory through the running app: an explicit memory command
+ * (stored by the application, no model needed), found by keyword search,
+ * then supplied to the model in a NEW conversation. Whether the model then
+ * repeats it is recorded separately. The memory and both conversations are
+ * deleted afterwards.
+ */
+async function memoryCheck() {
+  const name = 'memory: store, find, supply in a new conversation';
+  const word = `kalmaar${Math.floor(Math.random() * 90000 + 10000)}`;
+  const conversations = [];
+  let memoryId;
+  try {
+    const first = await appChat({ message: `Remember that my verification code word is ${word}.` });
+    if (first.conversationId) conversations.push(first.conversationId);
+    const command = first.events.find((e) => e.type === 'memory');
+    const t0 = performance.now();
+    const found = await (await appJson(`/api/memory?${new URLSearchParams({ q: word })}`)).json();
+    const searchMs = Math.round(performance.now() - t0);
+    const item = (found.items ?? []).find((m) => JSON.stringify(m).includes(word));
+    memoryId = item?.id;
+    const second = await appChat({ message: 'What is my verification code word?' });
+    if (second.conversationId) conversations.push(second.conversationId);
+    const context = second.events.find((e) => e.type === 'context');
+    const supplied = JSON.stringify(context?.memory?.used ?? []).includes(word);
+    const repeated = second.reply.includes(word);
+    report.app.memory = { commandCarriedOut: command?.action ?? null, foundBySearch: Boolean(item), searchMs, suppliedInNewConversation: supplied, replyRepeatsIt: repeated };
+    record(report.app.checks, name, Boolean(command) && Boolean(item) && supplied ? 'pass' : 'fail', { note: `command: ${command?.action ?? 'none'}, found by search: ${item ? 'yes' : 'no'} (${searchMs} ms), supplied in a new conversation: ${supplied ? 'yes' : 'no'}` });
+    record(report.app.checks, 'model answers from a supplied memory', report.mock ? 'skip' : repeated ? 'pass' : 'fail', { note: report.mock ? 'development mock: scripted text, not a model' : `the reply contains the code word: ${repeated ? 'yes' : 'no'}` });
+  } catch (error) {
+    record(report.app.checks, name, 'fail', { error: String(error.message ?? error).slice(0, 200) });
+  } finally {
+    if (memoryId) await appJson(`/api/memory/${memoryId}`, undefined, 'DELETE').catch(() => {});
+    for (const id of conversations) await appJson(`/api/conversations/${id}`, undefined, 'DELETE').catch(() => {});
+  }
+}
+
+/** A project with instructions, a conversation inside it, read back, then deleted. No model call. */
+async function projectCheck() {
+  const name = 'project: create, attach a conversation, read back';
+  let projectId;
+  let conversationId;
+  try {
+    const created = await appJson('/api/projects', { name: `verify-${Date.now()}`, instructions: 'Answer briefly.' });
+    if (!created.ok) return record(report.app.checks, name, 'fail', { error: `HTTP ${created.status}` });
+    projectId = (await created.json()).project.id;
+    const conv = await appJson('/api/conversations', { projectId });
+    conversationId = conv.ok ? (await conv.json()).id : undefined;
+    const list = await (await appJson('/api/projects')).json();
+    const back = (list.projects ?? []).find((p) => p.id === projectId);
+    const inProject = conversationId ? (await (await appJson(`/api/conversations?${new URLSearchParams({ project: projectId })}`)).json()).some((c) => c.id === conversationId) : false;
+    report.app.projects = { created: true, listed: Boolean(back), instructionsKept: back?.instructions === 'Answer briefly.', conversationInProject: inProject };
+    record(report.app.checks, name, back && back.instructions === 'Answer briefly.' && inProject ? 'pass' : 'fail', { note: `listed: ${back ? 'yes' : 'no'}, instructions kept: ${back?.instructions === 'Answer briefly.' ? 'yes' : 'no'}, conversation in project: ${inProject ? 'yes' : 'no'}` });
+  } catch (error) {
+    record(report.app.checks, name, 'fail', { error: String(error.message ?? error).slice(0, 200) });
+  } finally {
+    if (conversationId) await appJson(`/api/conversations/${conversationId}`, undefined, 'DELETE').catch(() => {});
+    if (projectId) await appJson(`/api/projects/${projectId}`, undefined, 'DELETE').catch(() => {});
+  }
+}
+
+/** A Word and an Excel file generated by the application from a fixed specification, downloaded, checked as ZIP containers, deleted. No model call. */
+async function artifactCheck() {
+  const specs = [
+    ['docx', { kind: 'document', title: 'Kontroll õäöü', blocks: [{ type: 'heading', level: 1, text: 'Kokkuvõte' }, { type: 'paragraph', text: 'Verification document.' }] }],
+    ['xlsx', { kind: 'spreadsheet', title: 'Kontroll', sheets: [{ name: 'Andmed', columns: [{ header: 'Kuu', type: 'text' }, { header: 'Summa', type: 'number' }], rows: [['Jaanuar', 1200.5], ['Veebruar', 1800]], totals: { label: 'Kokku', columns: { Summa: 'sum' } } }] }],
+  ];
+  for (const [format, spec] of specs) {
+    const name = `generated ${format.toUpperCase()} file`;
+    let id;
+    try {
+      const t0 = performance.now();
+      const res = await appJson('/api/artifacts', { filename: `verify.${format}`, format, spec });
+      const body = await res.json();
+      id = body.artifact?.id;
+      const ms = Math.round(performance.now() - t0);
+      const file = id ? await appJson(`/api/artifacts/${id}/file`) : undefined;
+      const bytes = file?.ok ? Buffer.from(await file.arrayBuffer()) : Buffer.alloc(0);
+      const zip = bytes.length > 500 && bytes[0] === 0x50 && bytes[1] === 0x4b;
+      record(report.app.checks, name, res.status === 201 && body.artifact?.validation?.ok === true && zip ? 'pass' : 'fail', { note: `status ${res.status}, checked by the app: ${body.artifact?.validation?.ok ? 'yes' : 'no'}, downloaded ${bytes.length} bytes, ${ms} ms` });
+    } catch (error) {
+      record(report.app.checks, name, 'fail', { error: String(error.message ?? error).slice(0, 200) });
+    } finally {
+      if (id) await appJson(`/api/artifacts/${id}`, undefined, 'DELETE').catch(() => {});
+    }
   }
 }
 
