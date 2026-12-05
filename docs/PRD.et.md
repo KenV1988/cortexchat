@@ -242,7 +242,7 @@ Järjekorra on kinnitanud tooteomanik (vt `DEVELOPMENT-ROADMAP.md`).
   kategooriates ilma võrguta; muul juhul nähtav halvenemine.
 - **Kvaliteet:** range TypeScript kõikjal; 70+ automaattesti igas
   paketis; CI käivitab tüübikontrolli, testid, veebi- ja Dockeri ehituse.
-- **Kaasaskantavus:** Node 20+, mistahes OS; Dockeri tõmmis kaasas;
+- **Kaasaskantavus:** Node 22+, mistahes OS; Dockeri tõmmis kaasas;
   SQLite tähendab nulli välist taristut.
 
 ## 9. Platvormid ja levitamine

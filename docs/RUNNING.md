@@ -8,7 +8,7 @@ every device connects to it.
 
 ## 0. Prerequisites (server machine)
 
-1. **Node.js 20+** — https://nodejs.org (check: `node --version`)
+1. **Node.js 22+** — https://nodejs.org (check: `node --version`)
 2. **pnpm 9+** — `npm install -g pnpm` (check: `pnpm --version`)
 3. **Ollama** (optional but strongly recommended — it's what makes local,
    free, offline answers possible): install from https://ollama.com.

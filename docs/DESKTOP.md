@@ -140,17 +140,21 @@ uninstalling does not touch it.
 
 ## Building and versions
 
-The shell runs on **Electron 42.11.18** with **better-sqlite3 12.11.1**.
-`scripts/build-desktop.mjs` builds it (CI and the local Windows launcher);
-`apps/desktop/README.md` lists the steps and why Electron is on the 42
-line. `--cortexchat-profile=<existing absolute folder>` starts the app with
+The shell runs on **Electron 45.6.1** (a supported line) with
+**better-sqlite3 13.2.0**, which uses Node-API and ships its binaries for
+every platform in the npm package: the same binary loads in Node and in
+Electron, and building needs no C++ compiler. `scripts/build-desktop.mjs`
+builds it (CI and the local Windows launcher); it checks that the bundle
+holds the target's binary and no compiled copy, loads it in Electron (when
+building for this computer's system) and loads the workspace copy in Node.
+`apps/desktop/README.md` lists the steps. `--cortexchat-profile=<existing absolute folder>` starts the app with
 a separate data folder and its own single-instance lock; the installation
 check uses it so it never touches the user's data.
 
 ## Tests
 
 ```bash
-pnpm test:desktop     # 36 tests, plain Node, no Electron
+pnpm test:desktop     # 40 tests, plain Node, no Electron
 ```
 
 They cover port choice, service ownership, readiness, restart limits,

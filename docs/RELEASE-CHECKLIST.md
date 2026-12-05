@@ -18,7 +18,7 @@ Classifications:
 | Gate | Requirement | Status |
 | --- | --- | --- |
 | DEVELOPMENT BUILD | Builds, all automated checks pass on Linux | **Reached** |
-| WINDOWS RELEASE CANDIDATE | An installer built on Windows; installs, starts, upgrades, uninstalls keeping data; self-test incl. DPAPI passes on Windows | **Not reached** — no installer has been built on Windows (GitHub Actions blocked by a billing lock; the local launcher has not been run on Windows) |
+| WINDOWS RELEASE CANDIDATE | An installer generated and validated for controlled testing; installs, starts, upgrades, uninstalls keeping data; self-test incl. DPAPI passes on Windows | **Not reached** — no installer exists. GitHub Actions is blocked by a billing lock; a Linux cross-build needs a working Wine, which cannot run in the cloud build container; the local launcher has not been run on Windows. Next step: `installers\windows\build-installer.bat` on a Windows PC (`START-HERE-WINDOWS.md`) |
 | PERSONAL BETA | Release candidate + real Ollama checks (`check-cortexchat.bat`) pass on the owner's Windows 11 PC; a week of daily use without data loss | Not reached |
 | LOCAL PRODUCTION RELEASE | Beta + signed installer, release notes, known limitations accepted | Not reached |
 
@@ -35,8 +35,8 @@ There is **no installer file** and no download link at this time.
 | Copy controls | Verified (browser incl. fallback) | Desktop clipboard permission present in `main.js`; not run in Electron on Windows |
 | Branching, edit with versions, export/import of conversations | Verified (tests) | |
 | Memory Center, provenance labels, supplied-per-reply | Verified (tests, browser, stand-in) | Real extraction quality unverified |
-| Projects workspace and isolation | Verified (tests, browser, stand-in) | Summary headings English (known) |
-| Agents UI, approvals, revoke | Verified (browser, stand-in) | Pause/resume not clicked in a browser; no real model drove a task |
+| Projects workspace and isolation | Verified (tests, browser, stand-in) | Summary headings translated (keyed sections; stored text unchanged) |
+| Agents UI, approvals, revoke | Verified (browser, stand-in) | Plan steps not tracked one by one are shown as "Not tracked" after the task ends, never as done; Pause and Resume clicked in a browser (built app, stand-in model): passed; no real model drove a task |
 | Research UI, offline enforcement | Verified (stand-in web) | No real website or search service contacted |
 | Artifact permission classification | Verified (tests) | `artifact_create` needs no approval: adds a new file to the app store only |
 | Conversational artifact revision | Verified (tests, stand-in) | Regeneration from a specification, not native editing |
@@ -46,18 +46,38 @@ There is **no installer file** and no download link at this time.
 | Folder sync (approved folders, on request and watching) | Verified (tests) | Windows file events unverified |
 | Backup / restore / scheduled backups | Verified (tests with isolated fixtures: byte-for-byte restore, interrupted restore rollback, zip-slip refusal, secrets excluded) | Not run on Windows |
 | Secure credentials (DPAPI) | Unverified | Linux without keyring correctly refuses; Windows not run |
-| Localization EN/ET | Verified (i18n key-parity tests, screenshots) | Some server-written strings remain English (known) |
+| Localization EN/ET | Verified (i18n key-parity tests, screenshots) | App-written agent timeline lines translated in the interface; notes, tool calls and errors' technical detail stay as stored (English) |
 | Accessibility | Partial | Keyboard focus, labels, contrast by hand; no screen reader, no automated scan |
 | Keyboard shortcuts | Verified (tests) | |
 | Tray, start with Windows | Verified on Linux (tray only) / Unverified on Windows | |
 | Start-up / shutdown lifecycle, single instance, port conflicts, Ollama ownership | Verified (desktop unit tests, Linux Electron self-test) | Windows unverified |
 | Resource monitoring in Settings | Implemented; shown from `GET /api/system` | Pre-flight checks, not OS caps; figures not checked against Windows Task Manager |
 | Data preservation (additive migrations, uninstall keeps data) | Verified (migrations, tests) / Unverified (uninstaller) | |
-| Local Windows build launcher | Verified on Linux (`--dir`) | Not run on Windows |
-| Non-destructive installation check | Written | Never executed (PowerShell unavailable here) |
+| Local Windows build launcher | Verified on Linux (`--dir`, Electron 45.6.1) | Not run on Windows; checks Node 22 x64, pnpm, disk, Git, download hosts; no compiler needed |
+| Supported Electron (45.6.1) with better-sqlite3 13.2.0 (Node-API) | Verified on Linux (tests, packaged self-test) | Windows unverified |
+| Windows cross-build from Linux | Blocked | Needs a working Wine; Wine aborts at start in the cloud container |
+| Real-model performance diagnostics (`verify-runtime.mjs`) | Written | Not run against a real model |
+| Practical memory evaluation (two halves around a restart) | Written | Not run against a real model |
+| Non-destructive installation check (PASS/FAIL/SKIPPED/UNAVAILABLE) | Written | Never executed (no Windows/PowerShell here) |
 | Code signing | Not implemented | Needs a purchased certificate |
 | Automatic updates | Not implemented | Installing a newer build over an older one keeps data |
 | Image generation, speech, Android, remote MCP, extra providers, hosting, multi-user, billing | Deferred | Feature freeze for this release |
+
+## Release security gates
+
+| Gate | Status |
+| --- | --- |
+| Supported Electron line | Electron 45.6.1 — verified on Linux; Windows unverified |
+| Native module ABI | better-sqlite3 13 uses Node-API: one binary for Node and Electron; build checks the bundled `win32-x64` binary and loads it in Electron (host only) |
+| Renderer sandbox, context isolation, no Node integration | Verified (packaged self-test, Linux); Windows unverified |
+| IPC surface | Reviewed (sender checks, preload bridge — `SECURITY.md` release audit); not covered by an automated test |
+| Localhost binding, password for network access, Origin/Host checks | Verified (policy unit tests) |
+| Offline / local-only mode | Verified (tests, stand-in web); application policy, not a firewall |
+| Agent permissions and workspace guard | Verified (tests, agent benchmark); Windows program execution has no OS isolation and is not a sandbox |
+| Secrets (`.env`, Windows DPAPI) | Linux refusal verified; DPAPI unverified on Windows |
+| Temporary-profile isolation of the check script | Written; not executed on Windows |
+| Backup integrity | Verified (tests) |
+| Data-preserving install, upgrade, uninstall | Additive migrations verified; installer upgrade/uninstall unverified |
 
 ## Before calling a build a Windows release candidate
 

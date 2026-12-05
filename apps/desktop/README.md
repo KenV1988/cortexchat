@@ -48,17 +48,19 @@ Windows launcher `installers/windows/build-installer.bat`.
    bundle; `main.js` points the server at them through environment
    variables. A step checks that the document, research and artifact
    packages are in the bundle.
-3. `prebuild-install`, run inside the bundle's own `better-sqlite3` folder,
-   fetches the published Electron build of better-sqlite3 (12.11.1 for
-   Electron 42, ABI 146); if none can be downloaded it compiles with
-   node-gyp (needs a C++ toolchain). Only the bundle's copy changes; the
-   script then checks that the bundle loads in Electron and the workspace
-   copy still loads in Node.
+3. Native modules are Node-API: better-sqlite3 13 ships
+   `prebuilds/<platform>-<arch>.node` inside its npm package, so nothing is
+   fetched or compiled for Electron. The script checks that the bundle has
+   the target's binary (`win32-x64` for the installer) and no compiled
+   `build/Release` copy, loads the bundle in Electron when the target is
+   this computer's system, and checks that the workspace copy still loads
+   in Node. For `--win` on Linux or macOS it adds the Windows variants of
+   sharp and canvas at the versions the bundle pins.
 4. `electron-builder` packs everything into the installer. It is not
    code-signed. The installation check (`resources/tools/`) is included.
 
-Electron is pinned to the 42 line because it is the newest major with a
-published ready-made better-sqlite3 build for Windows; 43 and later would
-require every builder to install Visual Studio Build Tools. Electron 42 is
-older than the three majors upstream currently supports — a known
-limitation, recorded in `docs/SECURITY.md`.
+Electron is on 45.6.1, a line upstream currently supports. Because the
+database module is Node-API, moving to a newer Electron needs no new
+database build. Building the Windows installer on Linux or macOS
+(`--win`) needs a working Wine: electron-builder uses it to write the
+program's icon and version and to create the uninstaller.

@@ -169,3 +169,92 @@ use, and shutdown on Windows; it has not been run.
   installation check, the diagnostics script, DPAPI, tray and start-up there.
 - Any real model, real website or real search service.
 - `check-cortexchat.ps1` was never parsed by PowerShell (not available here).
+
+## Phase 7 release candidate preparation, 2026-12-05
+
+Run in the Linux build container (Node 22). Nothing here ran on Windows or
+against a real model.
+
+### Supported Electron and the database module
+
+- Electron 42.11.18 (end of support) → **45.6.1** (Node 24.23.0, Node-API
+  10). better-sqlite3 12.11.1 → **13.2.0**: Node-API binaries for every
+  platform ship inside the npm package (`prebuilds/win32-x64.node`, …); the
+  same binary loaded in Node 22 and in Electron 45.6.1. No Electron-specific
+  rebuild, no `prebuild-install`, no C++ compiler. Node 22 is the minimum
+  (better-sqlite3 13 requires it).
+- Tests after the change: db 38, memory 157, agent 245 (+1 skipped), web
+  358 (+1 skipped), desktop 40 — all passed. `pnpm typecheck` and
+  `pnpm lint` passed.
+- `node scripts/build-desktop.mjs --dir --skip-install`: completed; the
+  bundle's better-sqlite3 loaded in Electron 45.6.1 and the workspace copy
+  in Node.
+- Packaged app self-test (write, then read, temporary profile, Xvfb,
+  `--no-sandbox` for the container): window visible, context isolation and
+  renderer sandbox on, Node integration off, backend HTTP 200 with database
+  ok in both starts. `ok: false` only because secure storage is not
+  available on Linux without a keyring (expected; DPAPI is Windows-only and
+  unverified).
+
+### Windows installer from Linux (cross-build)
+
+`node scripts/build-desktop.mjs --win --skip-install`: the bundle received
+the Windows variants (`@img/sharp-win32-x64` 0.35.6 with its libvips DLLs,
+`@napi-rs/canvas-win32-x64-msvc` 1.2.1) and holds better-sqlite3
+`prebuilds/win32-x64.node` (a PE32+ x86-64 DLL). electron-builder produced
+`dist/win-unpacked` (Electron 45.6.1 for win32-x64, `resources/web`,
+`resources/tools` with the check scripts) and then stopped: it needs Wine
+to write the program's icon and version (rcedit) and — also in
+electron-builder 26.18 — runs the NSIS installer under Wine to create the
+uninstaller. Wine 9.0 was installed in the container, but every Wine
+program aborted at start (`free(): invalid pointer`). No Docker daemon is
+available for electron-builder's Wine image. **No installer was produced;
+no installer file exists.** The script now checks Wine first and stops with
+that explanation. GitHub Actions remains blocked by the billing lock.
+
+### Interface corrections
+
+- Agent plan steps still pending or active when a task ends become
+  "untracked" (shown as "Not tracked" / "Ei jälgitud" with a pointer to the
+  timeline); none is marked done without evidence. Two regression tests
+  fail without the fix (checked by removing the fix and running them).
+- Project summary: keyed sections (`projectSummarySections`), headings
+  translated in the interface, stored memory text unchanged (test).
+- Application-written agent timeline lines translated by a pure client
+  function (`lib/client/stepSummary.ts`, 3 tests; i18n key parity passed).
+- Browser check that Pause and Resume work from the task page added to
+  `scripts/e2e/phase5-ui.cjs`.
+  Result: `node scripts/e2e/phase5.mjs --ui` on the built app (stand-in
+  model and web) — 97 of 97 checks passed, including "clicking Pause stops
+  the task: it stays paused after a reload and runs no further tool calls",
+  "clicking Resume continues the task to the end without repeating finished
+  calls" and "after completion no plan step is still shown as not started".
+  Stand-in results are not evidence about a model.
+
+### Diagnostics and checks (written, not run against a real model)
+
+- `verify-runtime.mjs`: cold/warm start, load time, time to first output,
+  prompt and generation speed, context use, peak memory and graphics
+  memory, CPU/GPU placement, reasoning and tool-definition cost,
+  suggestions computed from the measurements; PASS/FAIL/SKIPPED/
+  UNAVAILABLE; two-phase memory evaluation (`--memory-eval write|read`).
+  Run against the stand-in model only, to check the script itself:
+  - per-model measurements on `mock-small:1b` and `mock-mid:8b`: every
+    step ran (cold/warm start, prompt processing, tool-call and reasoning
+    overhead, suggestions); the numbers are the stand-in's and mean nothing
+    about a model.
+  - memory evaluation through the built app with a real restart between the
+    halves: all deterministic checks PASS (preference saved by an English
+    command and supplied in a new conversation; Estonian project decision
+    stored in its project; not supplied in an isolated conversation of
+    another project; "Update my preference: …" moves the old value to
+    history and only the new one is supplied; a deleted memory is neither
+    found nor supplied; after the restart the preference, the decision, the
+    conversations and the deletion all held). Model checks were SKIPPED
+    (stand-in). Found on the way: a second plain "Remember that …" with a
+    new value adds a second memory instead of replacing the first; only the
+    documented update command replaces (`docs/MEMORY.md`). The evaluation
+    uses the update command.
+- `check-cortexchat.ps1`: rewritten with per-check statuses, a restart in
+  the same temporary profile and a grouped summary. Not parsed or run by
+  PowerShell (not available here).

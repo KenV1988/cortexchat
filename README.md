@@ -39,7 +39,10 @@ dollar and per watt instead of assuming more compute is always better.
 
 ## Quickstart
 
-Requirements: Node.js 20+, pnpm 9+. [Ollama](https://ollama.com) is
+On Windows and want the desktop app? Start with
+[`START-HERE-WINDOWS.md`](START-HERE-WINDOWS.md).
+
+Requirements: Node.js 22+, pnpm 9+. [Ollama](https://ollama.com) is
 optional but recommended — cortexchat works with zero API keys if it's
 running locally.
 

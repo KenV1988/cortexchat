@@ -10,7 +10,8 @@ explain the provider interface, routing strategy and memory design,
 collections, file reading and pictures, `docs/RESEARCH.md` internet
 research, `docs/ARTIFACTS.md` and `docs/DATA-ANALYSIS.md` generated files
 and calculations, `docs/PHASE5-BENCHMARKS.md` what was measured for them,
-`docs/DESKTOP.md`, `docs/WINDOWS-INSTALLATION.md`, `docs/BACKUP-RESTORE.md`
+`START-HERE-WINDOWS.md` (build, install and check on Windows, for
+the owner), `docs/DESKTOP.md`, `docs/WINDOWS-INSTALLATION.md`, `docs/BACKUP-RESTORE.md`
 and `docs/EXECUTION-ISOLATION.md` describe the desktop app,
 `docs/DESIGN-SYSTEM.md`, `docs/LOCALIZATION.md` and `docs/ACCESSIBILITY.md`
 the interface, `docs/PHASE6-VERIFICATION.md` what was run for Phases 6
@@ -69,7 +70,7 @@ scripts              verify-runtime.mjs (real-runtime check), dev/mock-ollama.mj
 
 ## Commands
 
-Node 20+, pnpm 9 (`packageManager` pins pnpm 9.12.0). Run from the repo root.
+Node 22+, pnpm 9 (`packageManager` pins pnpm 9.12.0). Run from the repo root.
 
 ```bash
 pnpm install
@@ -221,13 +222,15 @@ The web server is started through `apps/web/scripts/start.mjs` (`pnpm dev`,
   new variable is introduced.
 - **Don't add `apps/desktop` to `pnpm-workspace.yaml`;** it is excluded on
   purpose to keep Electron out of normal installs.
-- **The desktop bundle gets its own native modules.** `build-desktop.mjs`
-  deploys the web app with real copies in a flat layout and places the
-  Electron build of better-sqlite3 in the bundle only; the workspace copy
-  must keep loading in Node (the script checks both). Do not run
-  `@electron/rebuild` against the bundle: it walks up into the workspace.
-  Electron stays on a line for which better-sqlite3 publishes a Windows
-  build, so building needs no C++ compiler.
+- **The desktop bundle gets its own copy of native modules.**
+  `build-desktop.mjs` deploys the web app with real copies in a flat
+  layout. better-sqlite3 ships Node-API binaries in its package; the
+  bundle must contain `prebuilds/win32-x64.node` (for the installer) and
+  no compiled `build/Release` copy, and the workspace copy must keep
+  loading in Node (the script checks both). Do not run `@electron/rebuild`
+  against the bundle: it walks up into the workspace. Native modules stay
+  Node-API, so building needs no C++ compiler and Electron can stay on a
+  supported line.
 - Windows is a supported target (`installers/windows`, the desktop build).
   Check that script or path changes still work there.
 - **Network access is off by default.** The app answers only on

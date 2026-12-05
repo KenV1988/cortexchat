@@ -233,7 +233,7 @@ The order is fixed by the product owner (see `DEVELOPMENT-ROADMAP.md`).
   network; visible degradation otherwise.
 - **Quality:** strict TypeScript everywhere; 70+ automated tests across
   every package; CI runs typecheck, tests, web build, and Docker build.
-- **Portability:** Node 20+, any OS; Docker image provided; SQLite means
+- **Portability:** Node 22+, any OS; Docker image provided; SQLite means
   zero external infrastructure.
 
 ## 9. Platforms & distribution

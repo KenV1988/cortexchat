@@ -20,11 +20,15 @@ same build script (`scripts/build-desktop.mjs`).
 
 What you need once (no administrator rights for CortexChat itself):
 
-- [Node.js 22 LTS](https://nodejs.org) (the installer from nodejs.org;
-  20 is the minimum). pnpm is taken from Node's own `corepack`, nothing to
-  install.
-- [Git](https://git-scm.com) to download this repository, and about 6 GB
-  of free disk space for the build.
+- [Node.js 22 LTS](https://nodejs.org), the **x64** installer from
+  nodejs.org (22 is the minimum). pnpm is taken from Node's own `corepack`,
+  nothing to install.
+- About 6 GB of free disk space and an internet connection for the first
+  build (it downloads packages from registry.npmjs.org and Electron from
+  github.com; the launcher checks both can be reached).
+- [Git](https://git-scm.com) is optional (Code -> Download ZIP works too);
+  with Git the launcher shows the branch and commit it builds.
+- **No C++ compiler and no Visual Studio Build Tools.**
 
 Then:
 
@@ -32,11 +36,11 @@ Then:
    `git clone`), on the branch you want.
 2. Double-click `installers\windows\build-installer.bat`.
 
-It checks Node.js, pnpm and free disk space, installs the dependencies,
-builds the packages and the web application, makes the self-contained
-bundle, fetches the ready-made Windows build of the database module for
-Electron, checks that the module loads in Electron **and** still loads in
-Node, builds the installer and writes `SHA256SUMS.txt`. At the end it
+It checks Node.js (22 or newer, x64), pnpm, free disk space and the two
+download hosts, installs the dependencies, builds the packages and the web
+application, makes the self-contained bundle, checks that the bundle holds
+the Windows binary of the database module and that it loads in Electron
+**and** that the workspace copy still loads in Node, builds the installer and writes `SHA256SUMS.txt`. At the end it
 prints the installer's path, size and SHA-256 and opens the folder
 (`apps\desktop\dist`). It changes nothing outside the repository folder:
 it does not touch an installed CortexChat, its data, or any Windows setting.
@@ -44,14 +48,21 @@ it does not touch an installed CortexChat, its data, or any Windows setting.
 The same from a terminal: `node scripts\build-desktop.mjs`
 (`--skip-install` to reuse installed dependencies).
 
-The database module (better-sqlite3 12.11.1) has a published ready-made
-binary for the Electron version used (42), so no C++ compiler is needed.
-If that download fails (no internet, or a blocked host), the step falls
-back to compiling, which needs Visual Studio Build Tools with the "Desktop
-development with C++" workload; the launcher says so.
+The desktop shell is Electron 45.6.1 (a supported line). The database
+module, better-sqlite3 13.2.0, uses Node-API and ships its ready-made
+binaries for every platform inside the npm package
+(`prebuilds/win32-x64.node`), so the same file loads in Node and in
+Electron: nothing is downloaded or compiled for Electron.
 
-**Status:** the script has run on Linux (unpacked application, see
-`PHASE6-VERIFICATION.md`); it has **not yet been run on Windows**.
+Building the Windows installer on Linux (`node scripts/build-desktop.mjs
+--win`) needs a working Wine, because electron-builder uses it to write the
+program's icon and version and to create the uninstaller. In the cloud
+build container used for development Wine could not run, so **no installer
+was produced there**; the script now stops early with that message.
+
+**Status:** the script has run on Linux (unpacked application on Electron
+45.6.1, see `PHASE6-VERIFICATION.md`); it has **not yet been run on
+Windows** and no installer file exists yet.
 
 ### B. GitHub Actions
 
@@ -143,21 +154,43 @@ After installing, double-click
 - runs everything in a **new, empty temporary profile** that is deleted at
   the end; your own conversations, memories, documents, settings and keys
   are never opened, and your own CortexChat can stay open;
-- runs the built-in self-test twice (window, menu, tray, backend, Windows
-  secure storage written in one start and read back in the next);
+- runs the built-in self-test twice (window with renderer sandbox and
+  context isolation, menu, tray, backend, Windows secure storage written in
+  one start, read back in the next, then removed);
 - starts CortexChat in that profile and measures start-up time, memory and
   processor use while idle;
-- if Ollama is running: Ollama, installed models, a reply, streaming,
-  cancellation, embeddings, a document round trip (OCR when available), a
-  memory command and recall, a project, a Word and an Excel file;
+- if Ollama is running: Ollama, installed models with measurements (cold
+  start when the model was not already loaded, warm start, time to first
+  output, prompt and generation speed, context use, memory and graphics
+  memory, CPU or GPU, cost of reasoning and of tool definitions), a reply,
+  streaming, cancellation, embeddings, a document round trip (OCR when
+  available), memory, a project, a Word and an Excel file, one small
+  read-only agent task, and the first half of a memory evaluation (save,
+  recall in a new conversation, update, delete, project isolation, English
+  and Estonian);
 - runs the diagnostics below against it;
 - closes CortexChat normally and checks that it ended, released its port,
-  and left an Ollama that was already running still running.
+  and left an Ollama that was already running still running;
+- starts it again in the same temporary profile and checks what survived
+  the restart (memories, project decision, conversations, a deleted memory
+  staying deleted, memories extracted from ordinary sentences), then closes
+  it again.
+
+Every result is **PASS**, **FAIL**, **SKIPPED** (not asked for or not
+applicable) or **UNAVAILABLE** (cannot be checked on this computer, for
+example Ollama not running), with the reason. Model-dependent results are
+marked apart from what the application itself guarantees. The summary ends
+with suggestions for this computer (context size, smaller model, reasoning,
+keep-alive, background work) computed from the measurements; nothing is
+changed. It never unloads a model another program had loaded. Optional:
+`-Model <name>` tests one installed model.
 
 It never installs, upgrades or uninstalls anything, never downloads a
 model, changes no Windows setting and needs no administrator rights. It
-writes `cortexchat-check.txt` and `cortexchat-check.json` to a
-`CortexChat-check` folder on your desktop; they contain no user name,
+writes `cortexchat-check.txt`, `cortexchat-check.json`,
+`cortexchat-verify-report.json` and
+`cortexchat-verify-report-after-restart.json` to a `CortexChat-check`
+folder on your desktop; they contain no user name,
 computer name, paths, keys or conversation text. **It has not yet been run
 on Windows.**
 

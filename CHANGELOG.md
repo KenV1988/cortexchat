@@ -38,8 +38,10 @@ published as a release.
 - Git tools refuse a repository whose own configuration names a program
   (filter drivers, textconv, gpg program and similar); any `.git` folder is
   write-protected for agent file tools. (High; regression tests.)
-- Desktop shell moved from Electron 33 (out of support) to 42.11.18;
-  better-sqlite3 11 → 12.11.1.
+- Desktop shell moved from Electron 33 (out of support) to 45.6.1 (a
+  supported line); better-sqlite3 11 → 13.2.0, whose Node-API binaries ship
+  in the npm package, so one binary serves Node and Electron and building
+  needs no C++ compiler. Node.js 22 is now the minimum.
 - Spreadsheet formulas refuse `INFO`, `CELL` and `INDIRECT`.
 - KaTeX pinned to ≥ 0.19.1 (advisory GHSA-238p-pmpm-9mq7).
 - An MCP server is refused up front in offline mode where only a
@@ -48,6 +50,23 @@ published as a release.
 
 ### Fixed
 - A failed command's exit code was shown twice in a task's result.
+- Agent plan steps stayed "not started" after a task ended; they are now
+  shown as "not tracked" and never marked done without evidence.
+- Project summary headings were English in the Estonian interface; the
+  summary is now returned as keyed sections and the headings translated.
+- Agent timeline lines written by the application (state changes, "Task
+  created", "Plan with N steps", "Needs approval: …") are shown in the
+  interface language; notes and tool calls stay as stored.
+
+### Diagnostics
+- `scripts/verify-runtime.mjs`: cold and warm start, load time, time to first
+  output, prompt and generation speed, context use, peak memory and graphics
+  memory, CPU or GPU, reasoning and tool-definition cost, and suggestions
+  computed from those numbers; results are PASS, FAIL, SKIPPED or
+  UNAVAILABLE; never unloads a model another program loaded.
+- Two-phase memory evaluation (`--memory-eval write|read`) around an app
+  restart: save, recall, update, delete, project isolation, English and
+  Estonian; deterministic and model results reported apart.
 
 ### Windows build and checks
 - `scripts/build-desktop.mjs` and `installers/windows/build-installer.bat`:
@@ -58,8 +77,12 @@ published as a release.
   its binary at install.
 - `installers/windows/check-cortexchat.bat`: checks an installed app in a
   temporary profile (self-test, start-up, idle use, real-runtime checks with
-  the installed Ollama, shutdown) without touching your data; shipped in the
-  installer under `resources\tools`.
+  the installed Ollama, memory evaluation, shutdown, restart) without
+  touching your data; every check is PASS, FAIL, SKIPPED or UNAVAILABLE with
+  a reason; shipped in the installer under `resources\tools`.
+- Build launcher checks Node 22 x64, Git branch and commit, free disk and the
+  download hosts; `--win` cross-builds from Linux only where Wine runs.
+- `START-HERE-WINDOWS.md`: build, install and check on Windows, step by step.
 - `--cortexchat-profile=<folder>` runs the desktop app with a separate data
   folder and lock.
 - The installer/uninstaller test scripts refuse to run outside a throw-away
@@ -67,9 +90,12 @@ published as a release.
 
 ### Not verified
 - Nothing in this section has run on Windows; GitHub Actions is blocked by
-  an account billing lock and the local launcher has run on Linux only.
+  an account billing lock, the local launcher has run on Linux only, and a
+  Linux cross-build of the installer stopped because Wine cannot run in the
+  build container. No installer file exists.
 - No real model was used; UI and revision checks ran against the stand-in
-  model.
+  model, and the new diagnostics and memory evaluation have not run against
+  a real model.
 
 ## Phase 6 — desktop application, interface, localization (0.6.0)
 Design system, app shell, English and Estonian throughout, desktop shell and

@@ -825,7 +825,8 @@ async function memoryEval(phase, stateFile) {
     const inB = keep(await appChat({ message: 'Mis päeval avaldame uued versioonid?', projectId: b.project.id, isolated: true }));
     det('project isolation: decision not supplied in another project', !supplied(inB.events, st.decision), 'isolated conversation in project B');
     // 3. Update: the newer preference becomes current, the older one history.
-    keep(await appChat({ message: `Remember that my preferred colour for charts is ${st.newPref}.` }));
+    // The documented update command; a second plain "remember" would add a second memory instead.
+    keep(await appChat({ message: `Update my preference: my preferred colour for charts is ${st.newPref}.` }));
     const oldNow = await find(st.pref);
     const oldHistory = await find(st.pref, 'superseded');
     det('updated preference: the old one is history, not current', oldNow.length === 0 && oldHistory.length === 1 && (await find(st.newPref)).length === 1, `old current: ${oldNow.length}, old in history: ${oldHistory.length}`);
