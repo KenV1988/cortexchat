@@ -1,14 +1,16 @@
 'use client';
 
-import { Archive, Bot, Brain, Clock, Cpu, FileText, FolderKanban, Library, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Search, Settings, SquarePen, Trash2 } from 'lucide-react';
+import { Archive, Bot, Brain, ChevronRight, Clock, Cpu, FileText, Folder, FolderInput, FolderKanban, FolderPlus, Library, ListChecks, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Pencil, Pin, PinOff, Search, Settings, SquarePen, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SHELL_EVENTS, shortcutKeys, SHORTCUTS } from '../../lib/client/shortcuts';
-import type { ConversationSummary } from '../../lib/client/types';
+import { api } from '../../lib/client/api';
+import type { ConversationFolder, ConversationSummary } from '../../lib/client/types';
 import { dateGroup, type DateGroup, type MessageKey } from '../../lib/i18n';
 import { useI18n } from '../../lib/i18n/client';
-import { cn, IconButton, Input, Menu, MenuItem, MenuSeparator, Skeleton, useToast } from '../ui';
+import { DeleteConversationDialog, type DeleteTarget } from '../chat/DeleteConversationDialog';
+import { ConfirmDialog, cn, IconButton, Input, Menu, MenuItem, MenuLabel, MenuSeparator, Skeleton, useToast } from '../ui';
 import { Logo } from './Logo';
 import { useShell } from './ShellContext';
 
@@ -41,16 +43,23 @@ export function Sidebar({ collapsed = false, onNavigate = noop }: { collapsed?: 
   const [rows, setRows] = useState<Row[] | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [renaming, setRenaming] = useState<string | null>(null);
+  const [folders, setFolders] = useState<ConversationFolder[]>([]);
+  const [deleting, setDeleting] = useState<DeleteTarget | null>(null);
+  const [folderEdit, setFolderEdit] = useState<{ id: string | null; name: string } | null>(null);
+  const [folderDelete, setFolderDelete] = useState<ConversationFolder | null>(null);
   const activeId = pathname.startsWith('/c/') ? pathname.slice(3) : null;
 
   const refresh = useCallback(async () => {
     try {
-      const res = await fetch('/api/conversations');
+      const res = await fetch('/api/conversations?view=active');
       if (res.ok) setRows((await res.json()) as Row[]);
       else setRows((prev) => prev ?? []);
     } catch {
       setRows((prev) => prev ?? []);
     }
+    api<{ folders: ConversationFolder[] }>('/api/conversation-folders')
+      .then((r) => setFolders(r.folders))
+      .catch(() => undefined); // the list still works without folders
   }, []);
 
   useEffect(() => {
@@ -64,43 +73,47 @@ export function Sidebar({ collapsed = false, onNavigate = noop }: { collapsed?: 
 
   const patch = useCallback(
     async (id: string, body: Record<string, unknown>) => {
-      await fetch(`/api/conversations/${id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+      try {
+        await api(`/api/conversations/${encodeURIComponent(id)}`, { method: 'PATCH', body });
+      } catch {
+        toast({ tone: 'danger', message: t('conversations.changeFailed') });
+      }
       await refresh();
     },
-    [refresh],
+    [refresh, t, toast],
   );
 
-  const remove = useCallback(
-    async (row: Row) => {
-      const res = await fetch(`/api/conversations/${row.id}`, { method: 'DELETE' });
-      if (!res.ok) {
-        toast({ tone: 'danger', message: t('conversations.deleteFailed') });
-        return;
-      }
-      const body = (await res.json().catch(() => ({}))) as { restorable?: boolean };
-      if (activeId === row.id) router.push('/');
-      await refresh();
-      toast({
-        message: t('conversations.deleted', { title: row.title || t('nav.untitled') }),
-        ...(body.restorable
-          ? {
-              action: {
-                label: t('common.undo'),
-                onClick: () => {
-                  void fetch(`/api/conversations/${row.id}/restore`, { method: 'POST' }).then(() => refresh());
-                },
-              },
-            }
-          : {}),
-      });
-    },
-    [activeId, refresh, router, t, toast],
-  );
+  const remove = useCallback(async (row: Row) => setDeleting({ ids: [row.id], title: row.title }), []);
+
+  async function saveFolder() {
+    const edit = folderEdit;
+    setFolderEdit(null);
+    const name = edit?.name.trim();
+    if (!edit || !name) return;
+    try {
+      if (edit.id) await api(`/api/conversation-folders/${encodeURIComponent(edit.id)}`, { method: 'PATCH', body: { name } });
+      else await api('/api/conversation-folders', { method: 'POST', body: { name } });
+    } catch {
+      toast({ tone: 'danger', message: t('conversations.folderFailed') });
+    }
+    await refresh();
+  }
+
+  async function deleteFolder(folder: ConversationFolder) {
+    setFolderDelete(null);
+    try {
+      await api(`/api/conversation-folders/${encodeURIComponent(folder.id)}`, { method: 'DELETE' });
+    } catch {
+      toast({ tone: 'danger', message: t('conversations.folderFailed') });
+    }
+    await refresh();
+  }
 
   const { pinned, groups, total } = useMemo(() => {
-    const visible = (rows ?? []).filter((row) => !row.archived);
+    const visible = (rows ?? []).filter((row) => !row.archived && !row.archivedAt);
     const pinnedRows = visible.filter((row) => row.pinned);
-    const rest = visible.filter((row) => !row.pinned).sort((a, b) => b.updatedAt - a.updatedAt);
+    // A conversation in a folder is listed under its folder, not by date.
+    const rest = visible.filter((row) => !row.pinned && !row.folderId).sort((a, b) => b.updatedAt - a.updatedAt);
     const shown = showAll ? rest : rest.slice(0, FIRST_PAGE);
     const now = new Date();
     const byGroup = new Map<DateGroup, Row[]>();
@@ -110,6 +123,17 @@ export function Sidebar({ collapsed = false, onNavigate = noop }: { collapsed?: 
     }
     return { pinned: pinnedRows, groups: GROUP_ORDER.filter((g) => byGroup.has(g)).map((g) => ({ group: g, rows: byGroup.get(g)! })), total: rest.length };
   }, [rows, showAll]);
+
+  const inFolder = useMemo(() => {
+    const map = new Map<string, Row[]>();
+    for (const row of rows ?? []) {
+      if (!row.folderId || row.pinned || row.archivedAt) continue;
+      map.set(row.folderId, [...(map.get(row.folderId) ?? []), row]);
+    }
+    for (const list of map.values()) list.sort((a, b) => b.updatedAt - a.updatedAt);
+    return map;
+  }, [rows]);
+  const rowProps = { activeId, renaming, setRenaming, patch, remove, onNavigate, folders };
 
   const searchKeys = shortcutKeys(SHORTCUTS.find((s) => s.id === 'search')!).join('+');
 
@@ -190,14 +214,66 @@ export function Sidebar({ collapsed = false, onNavigate = noop }: { collapsed?: 
         {pinned.length > 0 && (
           <Group label={t('nav.pinned')}>
             {pinned.map((row) => (
-              <ConversationRow key={row.id} row={row} active={row.id === activeId} renaming={renaming === row.id} setRenaming={setRenaming} patch={patch} remove={remove} onNavigate={onNavigate} />
+              <ConversationRow key={row.id} row={row} {...rowProps} />
             ))}
           </Group>
         )}
+        <section className="mb-3" aria-label={t('conversations.folders')}>
+          <div className="flex items-center justify-between px-2 pb-1">
+            <h2 className="text-fg-subtle text-xs font-medium">{t('conversations.folders')}</h2>
+            <IconButton label={t('conversations.newFolder')} size="sm" className="size-6" onClick={() => setFolderEdit({ id: null, name: '' })} data-testid="folder-new">
+              <FolderPlus size={14} aria-hidden />
+            </IconButton>
+          </div>
+          {folderEdit && folderEdit.id === null && <FolderNameInput value={folderEdit.name} onChange={(name) => setFolderEdit({ id: null, name })} onCommit={() => void saveFolder()} onCancel={() => setFolderEdit(null)} />}
+          <ul className="flex flex-col gap-px">
+            {folders.map((folder) =>
+              folderEdit?.id === folder.id ? (
+                <li key={folder.id}>
+                  <FolderNameInput value={folderEdit.name} onChange={(name) => setFolderEdit({ id: folder.id, name })} onCommit={() => void saveFolder()} onCancel={() => setFolderEdit(null)} />
+                </li>
+              ) : (
+                <li key={folder.id} className="relative" data-testid="folder-row">
+                  <details className="group/folder">
+                    <summary className={cn(ITEM, 'relative cursor-pointer list-none pr-8 [&::-webkit-details-marker]:hidden')}>
+                      <ChevronRight size={14} className="shrink-0 transition-transform group-open/folder:rotate-90" aria-hidden />
+                      <Folder size={14} className="shrink-0" aria-hidden />
+                      <span className="truncate">{folder.name}</span>
+                      <span className="text-fg-subtle ml-auto text-xs">{inFolder.get(folder.id)?.length ?? 0}</span>
+                    </summary>
+                    <ul className="ml-4 flex flex-col gap-px">
+                      {(inFolder.get(folder.id) ?? []).map((row) => (
+                        <ConversationRow key={row.id} row={row} {...rowProps} />
+                      ))}
+                    </ul>
+                  </details>
+                  <div className="absolute top-1 right-1">
+                    <Menu
+                      align="start"
+                      trigger={
+                        <IconButton label={t('conversations.folderActions', { name: folder.name })} size="sm" className="size-6" data-testid="folder-menu">
+                          <MoreHorizontal size={14} aria-hidden />
+                        </IconButton>
+                      }
+                    >
+                      <MenuItem icon={<Pencil size={14} aria-hidden />} onSelect={() => setFolderEdit({ id: folder.id, name: folder.name })}>
+                        {t('common.rename')}
+                      </MenuItem>
+                      <MenuItem danger icon={<Trash2 size={14} aria-hidden />} onSelect={() => setFolderDelete(folder)}>
+                        {t('conversations.deleteFolder')}
+                      </MenuItem>
+                    </Menu>
+                  </div>
+                </li>
+              ),
+            )}
+          </ul>
+        </section>
+
         {groups.map(({ group, rows: groupRows }) => (
           <Group key={group} label={t(`common.dateGroup.${group}`)}>
             {groupRows.map((row) => (
-              <ConversationRow key={row.id} row={row} active={row.id === activeId} renaming={renaming === row.id} setRenaming={setRenaming} patch={patch} remove={remove} onNavigate={onNavigate} />
+              <ConversationRow key={row.id} row={row} {...rowProps} />
             ))}
           </Group>
         ))}
@@ -206,7 +282,35 @@ export function Sidebar({ collapsed = false, onNavigate = noop }: { collapsed?: 
             {t('nav.showAll')} ({total})
           </button>
         )}
+        <div className="border-line mt-3 flex flex-col gap-px border-t pt-2">
+          <Link href="/conversations?view=archived" onClick={onNavigate} className={cn(ITEM, 'text-sm')} data-testid="nav-archived">
+            <Archive size={14} aria-hidden />
+            {t('conversations.archived')}
+          </Link>
+          <Link href="/conversations" onClick={onNavigate} aria-current={pathname.startsWith('/conversations') ? 'page' : undefined} className={cn(ITEM, 'text-sm', pathname.startsWith('/conversations') && ITEM_ACTIVE)} data-testid="nav-manage">
+            <ListChecks size={14} aria-hidden />
+            {t('conversations.manage')}
+          </Link>
+        </div>
       </div>
+
+      <DeleteConversationDialog
+        target={deleting}
+        onClose={() => setDeleting(null)}
+        onDone={() => void refresh()}
+        onDeleted={(ids) => {
+          if (activeId && ids.includes(activeId)) router.push('/');
+        }}
+      />
+      <ConfirmDialog
+        open={folderDelete !== null}
+        onOpenChange={(open) => !open && setFolderDelete(null)}
+        title={t('conversations.deleteFolderTitle', { name: folderDelete?.name ?? '' })}
+        description={t('conversations.deleteFolderBody')}
+        confirmLabel={t('conversations.deleteFolder')}
+        variant="danger"
+        onConfirm={() => folderDelete && void deleteFolder(folderDelete)}
+      />
 
       <div className="border-line shrink-0 border-t px-2 py-2">
         <Link href="/settings" onClick={onNavigate} aria-current={pathname.startsWith('/settings') ? 'page' : undefined} className={cn(ITEM, pathname.startsWith('/settings') && ITEM_ACTIVE)} data-testid="nav-settings">
@@ -227,18 +331,41 @@ function Group({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+function FolderNameInput({ value, onChange, onCommit, onCancel }: { value: string; onChange: (value: string) => void; onCommit: () => void; onCancel: () => void }) {
+  const { t } = useI18n();
+  return (
+    <Input
+      autoFocus
+      value={value}
+      onChange={(event) => onChange(event.target.value)}
+      aria-label={t('conversations.folderName')}
+      placeholder={t('conversations.folderName')}
+      maxLength={80}
+      className="mb-1 h-8"
+      onBlur={onCommit}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter') onCommit();
+        if (event.key === 'Escape') onCancel();
+      }}
+      data-testid="folder-name"
+    />
+  );
+}
+
 function ConversationRow({
   row,
-  active,
-  renaming,
+  activeId,
+  renaming: renamingId,
   setRenaming,
   patch,
   remove,
   onNavigate,
+  folders,
 }: {
   row: Row;
-  active: boolean;
-  renaming: boolean;
+  activeId: string | null;
+  renaming: string | null;
+  folders: ConversationFolder[];
   setRenaming: (id: string | null) => void;
   patch: (id: string, body: Record<string, unknown>) => Promise<void>;
   remove: (row: Row) => Promise<void>;
@@ -247,6 +374,8 @@ function ConversationRow({
   const { t } = useI18n();
   const title = row.title || t('nav.untitled');
   const input = useRef<HTMLInputElement>(null);
+  const active = row.id === activeId;
+  const renaming = renamingId === row.id;
 
   useEffect(() => {
     if (renaming) input.current?.select();
@@ -302,6 +431,24 @@ function ConversationRow({
             <MenuItem icon={<Archive size={14} aria-hidden />} onSelect={() => void patch(row.id, { archived: true })}>
               {t('conversations.archive')}
             </MenuItem>
+          )}
+          {!row.temporary && (folders.length > 0 || row.folderId) && (
+            <>
+              <MenuSeparator />
+              <MenuLabel>{t('conversations.moveTo')}</MenuLabel>
+              {row.folderId && (
+                <MenuItem icon={<FolderInput size={14} aria-hidden />} onSelect={() => void patch(row.id, { folderId: null })}>
+                  {t('conversations.noFolder')}
+                </MenuItem>
+              )}
+              {folders
+                .filter((f) => f.id !== row.folderId)
+                .map((f) => (
+                  <MenuItem key={f.id} icon={<Folder size={14} aria-hidden />} onSelect={() => void patch(row.id, { folderId: f.id })} data-testid="move-to-folder">
+                    {f.name}
+                  </MenuItem>
+                ))}
+            </>
           )}
           <MenuSeparator />
           <MenuItem danger icon={<Trash2 size={14} aria-hidden />} onSelect={() => void remove(row)} data-testid="conversation-delete">

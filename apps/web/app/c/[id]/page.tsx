@@ -1,7 +1,7 @@
 import { eq, inArray, sql } from 'drizzle-orm';
 import { conversations, listConversationMessages, messageMemories, messageSources } from '@cortexchat/db';
 import { notFound } from 'next/navigation';
-import { ChatWindow } from '../../../components/ChatWindow';
+import { ChatWindow } from '../../../components/chat/ChatWindow';
 import { getDb } from '../../../lib/server/db';
 import { getDocumentStore } from '../../../lib/server/knowledge';
 import type { ClientMessage } from '../../../lib/client/types';
@@ -15,7 +15,8 @@ export default async function ConversationPage({ params }: Props) {
   const db = getDb();
 
   const [conversation] = await db.select().from(conversations).where(eq(conversations.id, id));
-  if (!conversation) notFound();
+  // A conversation in the trash is not shown; it can be restored from the conversation list.
+  if (!conversation || conversation.deletedAt != null) notFound();
 
   const rows = listConversationMessages(db, id);
   // How many memories were placed in each reply's prompt (recorded when the reply was generated).
@@ -59,12 +60,19 @@ export default async function ConversationPage({ params }: Props) {
     ...(attached.get(r.id)?.length ? { attachments: attached.get(r.id)!.map((d) => ({ id: d.id, filename: d.filename, kind: d.kind, status: d.status, sizeBytes: d.sizeBytes })) } : {}),
   }));
 
+  let forkedFrom: { id: string; title: string } | undefined;
+  if (conversation.forkedFromConversationId) {
+    const [origin] = await db.select({ id: conversations.id, title: conversations.title, deletedAt: conversations.deletedAt }).from(conversations).where(eq(conversations.id, conversation.forkedFromConversationId));
+    if (origin && origin.deletedAt == null) forkedFrom = { id: origin.id, title: origin.title };
+  }
+
   const memoryMode = conversation.memoryMode === 'normal' || conversation.memoryMode === 'read_only' || conversation.memoryMode === 'disabled' ? conversation.memoryMode : null;
   return (
     <ChatWindow
       key={id}
       conversationId={id}
       initialMessages={initialMessages}
+      {...(forkedFrom ? { forkedFrom } : {})}
       initialMemory={{ projectId: conversation.projectId ?? null, memoryMode, isolated: conversation.isolated === true, noMemory: conversation.noMemory === true, temporary: conversation.temporary === true }}
     />
   );

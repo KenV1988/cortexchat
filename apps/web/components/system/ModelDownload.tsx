@@ -1,7 +1,9 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { formatBytes, formatGb, pullModel, type ModelRow, type PullEvent } from '../../lib/client/api';
+import { pullModel, type ModelRow, type PullEvent } from '../../lib/client/api';
+import { useI18n } from '../../lib/i18n/client';
+import { Button, Checkbox, Notice } from '../ui';
 
 interface Props {
   /** Name as Ollama knows it. */
@@ -14,12 +16,15 @@ interface Props {
   onCancel: () => void;
 }
 
+const MB = 1024 * 1024;
+
 /**
  * Asks before downloading, showing size, disk space and whether the model
  * fits this computer; then shows progress. Nothing is downloaded until the
  * person presses Download.
  */
 export function ModelDownload({ model, row, source, freeDiskMb, onDone, onCancel }: Props) {
+  const { t, fmt } = useI18n();
   const [phase, setPhase] = useState<'confirm' | 'running' | 'error'>('confirm');
   const [progress, setProgress] = useState<{ status: string; percent: number; completedBytes: number; totalBytes: number } | undefined>();
   const [error, setError] = useState<string | undefined>();
@@ -53,60 +58,69 @@ export function ModelDownload({ model, row, source, freeDiskMb, onDone, onCancel
     }
   }
 
+  const need = row?.fit ? fmt.bytes(row.fit.requiredMb * MB) : '';
+
   return (
-    <div className="mt-2 rounded-md border border-[var(--border)] bg-[var(--bg-subtle)] p-3 text-xs" role="dialog" aria-label={`Download ${model}`}>
-      <p className="font-medium">Download {model}?</p>
-      <ul className="mt-1 space-y-0.5 text-[var(--text-muted)]">
-        <li>Source: {source}.</li>
-        <li>Download size: {row?.sizeBytes ? `about ${formatBytes(row.sizeBytes)} (catalog figure)` : 'unknown until the download starts'}.</li>
-        {freeDiskMb !== undefined && <li>Free disk space: {formatGb(freeDiskMb)}.</li>}
+    <div className="border-line bg-surface-2 mt-3 rounded-lg border p-3 text-sm" role="group" aria-label={t('onboarding.pull.title', { model })} data-testid="model-download">
+      <p className="text-fg text-base font-medium">{t('onboarding.pull.title', { model })}</p>
+      <ul className="text-fg-muted mt-1 flex flex-col gap-0.5">
+        <li>{t('onboarding.pull.source', { source })}</li>
+        <li>{row?.sizeBytes ? t('onboarding.pull.size', { size: fmt.bytes(row.sizeBytes) }) : t('onboarding.pull.sizeUnknown')}</li>
+        {freeDiskMb !== undefined && <li>{t('onboarding.pull.disk', { size: fmt.bytes(freeDiskMb * MB) })}</li>}
         {row?.fit && (
-          <li className={tooLarge ? 'text-red-500' : row.fit.fit === 'tight' ? 'text-amber-600' : ''}>
-            Memory needed: about {formatGb(row.fit.requiredMb)} ({row.footprint?.basis ?? 'estimated'}) —{' '}
-            {tooLarge ? 'more than this computer can spare. It will not be loaded unless memory is freed.' : row.fit.fit === 'tight' ? 'close to the limit; it will run with a small context window.' : `fits (${row.fit.placement === 'cpu' ? 'on the CPU' : row.fit.placement === 'gpu' ? 'on the graphics card' : 'split between graphics card and CPU'}).`}
+          <li className={tooLarge ? 'text-danger' : row.fit.fit === 'tight' ? 'text-warning' : undefined}>
+            {tooLarge ? t('onboarding.pull.memoryNo', { size: need }) : row.fit.fit === 'tight' ? t('onboarding.pull.memoryTight', { size: need }) : t('onboarding.pull.memoryOk', { size: need })}
           </li>
         )}
-        {unknown && <li className="text-amber-600">This model is not in the cortexchat catalog, so its size and memory needs are not known in advance.</li>}
       </ul>
+      {unknown && (
+        <Notice tone="warning" className="mt-2">
+          {t('onboarding.pull.unknown')}
+        </Notice>
+      )}
 
       {phase === 'confirm' && (
-        <div className="mt-2 flex flex-wrap items-center gap-3">
+        <div className="mt-3 flex flex-wrap items-center gap-3">
           {needsExtraConsent && (
-            <label className="flex items-center gap-1">
-              <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} /> I understand, download it anyway
+            <label className="text-fg flex items-center gap-2">
+              <Checkbox checked={accepted} onChange={(event) => setAccepted(event.target.checked)} /> {t('onboarding.pull.accept')}
             </label>
           )}
-          <button onClick={() => void start()} disabled={needsExtraConsent && !accepted} className="rounded-md bg-[var(--accent)] px-3 py-1 text-white disabled:opacity-50">
-            Download
-          </button>
-          <button onClick={onCancel} className="rounded-md border border-[var(--border)] px-3 py-1">
-            Cancel
-          </button>
+          <Button variant="primary" onClick={() => void start()} disabled={needsExtraConsent && !accepted} data-testid="model-download-start">
+            {t('onboarding.pull.start')}
+          </Button>
+          <Button onClick={onCancel}>{t('common.cancel')}</Button>
         </div>
       )}
 
       {phase === 'running' && (
-        <div className="mt-2">
-          <div className="h-2 w-full overflow-hidden rounded bg-[var(--border)]" role="progressbar" aria-valuenow={progress?.percent ?? 0} aria-valuemin={0} aria-valuemax={100}>
-            <div className="h-full bg-[var(--accent)]" style={{ width: `${progress?.percent ?? 0}%` }} />
+        <div className="mt-3">
+          <div className="bg-surface-3 h-2 w-full overflow-hidden rounded-full" role="progressbar" aria-label={t('onboarding.pull.title', { model })} aria-valuenow={progress?.percent ?? 0} aria-valuemin={0} aria-valuemax={100}>
+            <div className="bg-accent h-full" style={{ width: `${progress?.percent ?? 0}%` }} />
           </div>
-          <div className="mt-1 flex items-center justify-between">
-            <span>
-              {progress ? `${progress.status} · ${progress.percent}%${progress.totalBytes ? ` · ${formatBytes(progress.completedBytes)} of ${formatBytes(progress.totalBytes)}` : ''}` : 'Starting…'}
+          <div className="mt-2 flex items-center justify-between gap-3">
+            <span className="text-fg-muted tabular-nums">
+              {progress ? `${fmt.percent(progress.percent / 100)}${progress.totalBytes ? ` · ${t('onboarding.pull.progress', { done: fmt.bytes(progress.completedBytes), total: fmt.bytes(progress.totalBytes) })}` : ''}` : t('onboarding.pull.starting')}
             </span>
-            <button onClick={() => abortRef.current?.abort()} className="rounded-md border border-[var(--border)] px-2 py-0.5">
-              Stop
-            </button>
+            <Button size="sm" onClick={() => abortRef.current?.abort()}>
+              {t('onboarding.pull.stop')}
+            </Button>
           </div>
         </div>
       )}
 
       {phase === 'error' && (
-        <div className="mt-2">
-          <p className="text-red-500" role="alert">{error}</p>
-          <div className="mt-1 flex gap-2">
-            <button onClick={() => void start()} className="rounded-md border border-[var(--border)] px-2 py-0.5">Try again</button>
-            <button onClick={onCancel} className="rounded-md border border-[var(--border)] px-2 py-0.5">Close</button>
+        <div className="mt-3">
+          <Notice tone="danger" title={t('onboarding.pull.failed')}>
+            {error && <span lang="en">{error}</span>}
+          </Notice>
+          <div className="mt-2 flex gap-2">
+            <Button size="sm" onClick={() => void start()}>
+              {t('onboarding.pull.retry')}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={onCancel}>
+              {t('common.close')}
+            </Button>
           </div>
         </div>
       )}

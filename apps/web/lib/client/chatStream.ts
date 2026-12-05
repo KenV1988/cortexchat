@@ -146,6 +146,8 @@ export async function* readEvents<T = StreamEvent>(body: ReadableStream<Uint8Arr
 
 export interface RunTurnOptions {
   body: unknown;
+  /** Where to send the request. Absent: `/api/chat`. The edit and regenerate routes answer with the same stream. */
+  url?: string;
   signal: AbortSignal;
   fetchImpl?: typeof fetch;
   /** Called for every event that carries content for the UI (meta, context, delta). */
@@ -180,7 +182,7 @@ export async function runTurn(options: RunTurnOptions): Promise<TurnOutcome> {
   const aborted = () => options.signal.aborted;
 
   try {
-    const res = await doFetch('/api/chat', {
+    const res = await doFetch(options.url ?? '/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(options.body),

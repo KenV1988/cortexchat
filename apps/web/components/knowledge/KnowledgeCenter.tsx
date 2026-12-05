@@ -1,29 +1,20 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState, type DragEvent } from 'react';
+import { FileUp, Library, MoreHorizontal, Pencil, Plus, RefreshCw, Replace, Search, Trash2, Upload, X } from 'lucide-react';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import { api } from '../../lib/client/api';
-import { STATUS_LABEL, formatSize, uploadDocument, type CollectionRow, type DocumentRow, type FolderRow } from '../../lib/client/knowledgeTypes';
-import { DataAnalysis } from './DataAnalysis';
+import { uploadDocument, type CollectionRow, type DocumentRow, type DocumentStatus as Status } from '../../lib/client/knowledgeTypes';
+import type { MessageKey } from '../../lib/i18n';
+import { useI18n } from '../../lib/i18n/client';
+import { Button, cn, ConfirmDialog, Dialog, EmptyState, ErrorNotice, Field, IconButton, Input, Menu, MenuItem, MenuSeparator, Notice, Page, PageHeader, Select, Spinner, useToast } from '../ui';
+import { DocumentStatus } from './DocumentStatus';
+import { DocumentView } from './DocumentView';
+import { FolderPanel } from './FolderPanel';
 
 interface ProjectRow {
   id: string;
   name: string;
-}
-
-interface Detail {
-  document: DocumentRow;
-  versions: Array<{ id: string; version: number; filename: string; sizeBytes: number; superseded: boolean; status: string; createdAt: number }>;
-  tables: Array<{ name: string; columns: string[]; rows: number; truncated: boolean }>;
-  hasThumbnail: boolean;
-}
-
-interface Part {
-  id: number;
-  seq: number;
-  kind: string;
-  heading: string;
-  where: string;
-  text: string;
 }
 
 interface SearchHit {
@@ -41,170 +32,73 @@ interface Formats {
   maxFileBytes: number;
 }
 
-const button = 'rounded-md border border-[var(--border)] px-2 py-0.5 text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50';
-const input = 'rounded-md border border-[var(--border)] bg-[var(--bg)] px-2 py-1 text-sm';
+const STATES: Status[] = ['ready', 'processing', 'queued', 'failed', 'cancelled'];
+const STATE_LABEL: Record<Status, MessageKey> = {
+  ready: 'artifacts.status.ready',
+  processing: 'documents.status.processing',
+  queued: 'documents.status.queued',
+  failed: 'documents.status.failed',
+  cancelled: 'documents.status.cancelled',
+};
+/** Rows drawn at once; a large collection stays cheap to render. */
+const PAGE = 50;
 
-function statusText(doc: DocumentRow): string {
-  if (doc.status === 'failed') return `could not be read${doc.error ? `: ${doc.error}` : ''}`;
-  if (doc.status === 'ready') {
-    if (doc.extractionStatus === 'ocr_unavailable') return 'stored; text recognition is not available, so it cannot be searched';
-    const index = doc.indexStatus === 'embedded' ? 'keyword and meaning search' : 'keyword search';
-    return doc.chunkCount > 0 ? `ready — ${doc.chunkCount} part${doc.chunkCount === 1 ? '' : 's'}, ${index}${doc.ocrUsed ? ', OCR used' : ''}` : 'ready — no text found in it';
-  }
-  if (doc.status === 'processing' || doc.active) return 'being read…';
-  return STATUS_LABEL[doc.status];
-}
-
-/** Preview of one document: what was extracted, part by part, its versions, and calculations over its tables. */
-function DocumentPreview({ id, onClose, onChanged }: { id: string; onClose: () => void; onChanged: () => void }) {
-  const [detail, setDetail] = useState<Detail | undefined>();
-  const [parts, setParts] = useState<Part[]>([]);
-  const [error, setError] = useState<string | undefined>();
-
-  const loadParts = useCallback(
-    async (from: number) => {
-      const res = await api<{ parts: Part[] }>(`/api/documents/${encodeURIComponent(id)}/chunks?from=${from}&count=10`);
-      setParts((prev) => (from === 0 ? res.parts : [...prev, ...res.parts]));
-    },
-    [id],
-  );
-
-  useEffect(() => {
-    let cancelled = false;
-    setDetail(undefined);
-    setParts([]);
-    setError(undefined);
-    api<Detail>(`/api/documents/${encodeURIComponent(id)}`)
-      .then((d) => {
-        if (cancelled) return;
-        setDetail(d);
-        if (d.document.chunkCount > 0) void loadParts(0).catch(() => undefined);
-      })
-      .catch((e: unknown) => !cancelled && setError(e instanceof Error ? e.message : 'Could not open the document.'));
-    return () => {
-      cancelled = true;
-    };
-  }, [id, loadParts]);
-
-  const doc = detail?.document;
-  return (
-    <aside className="mt-4 rounded-lg border border-[var(--border)] p-3" data-testid="document-preview">
-      <div className="flex items-start justify-between gap-2">
-        <h2 className="min-w-0 break-words text-sm font-semibold">{doc?.filename ?? 'Document'}</h2>
-        <button type="button" className={button} onClick={onClose}>
-          Close
-        </button>
-      </div>
-      {error && <p className="text-sm text-red-500">{error}</p>}
-      {doc && detail && (
-        <>
-          <p className="mt-1 text-xs text-[var(--text-muted)]">
-            {doc.kind} · {formatSize(doc.sizeBytes)} · version {doc.version}
-            {doc.meta.pages ? ` · ${doc.meta.pages} page${doc.meta.pages === 1 ? '' : 's'}` : ''} · {statusText(doc)}
-          </p>
-          {detail.hasThumbnail && (
-            // The preview picture is made by the application from the stored file and served from this app only.
-            <img src={`/api/documents/${encodeURIComponent(doc.id)}/file?kind=thumbnail`} alt={`Preview of ${doc.filename}`} className="mt-2 max-h-48 rounded border border-[var(--border)]" data-testid="document-thumbnail" />
-          )}
-          {(doc.meta.warnings ?? []).length > 0 && (
-            <ul className="mt-2 list-disc pl-5 text-xs text-amber-600" data-testid="document-warnings">
-              {doc.meta.warnings!.map((w, i) => (
-                <li key={i}>{w}</li>
-              ))}
-            </ul>
-          )}
-          {doc.meta.ocr && doc.meta.ocr.length > 0 && (
-            <p className="mt-1 text-xs text-[var(--text-muted)]" data-testid="document-ocr">
-              Text recognised by OCR on {doc.meta.ocr.length} page{doc.meta.ocr.length === 1 ? '' : 's'}
-              {doc.meta.ocr.some((o) => o.confidence !== undefined) ? ` (engine confidence ${Math.round(Math.min(...doc.meta.ocr.map((o) => o.confidence ?? 100)))}–${Math.round(Math.max(...doc.meta.ocr.map((o) => o.confidence ?? 0)))} %)` : ''}. Recognised text can contain mistakes.
-            </p>
-          )}
-          <p className="mt-2 flex flex-wrap gap-2 text-xs">
-            <a className="underline" href={`/api/documents/${encodeURIComponent(doc.id)}/file`}>
-              Download original
-            </a>
-            <a className="underline" href={`/api/documents/${encodeURIComponent(doc.id)}/file?kind=text`}>
-              Export extracted text
-            </a>
-          </p>
-          {detail.versions.length > 1 && (
-            <details className="mt-2 text-xs">
-              <summary className="cursor-pointer">Versions ({detail.versions.length})</summary>
-              <ul className="mt-1">
-                {detail.versions.map((v) => (
-                  <li key={v.id}>
-                    Version {v.version}: {v.filename} · {formatSize(v.sizeBytes)} · {new Date(v.createdAt).toLocaleString()} {v.superseded ? '(kept as history, not searched)' : '(current)'}{' '}
-                    <a className="underline" href={`/api/documents/${encodeURIComponent(v.id)}/file`}>
-                      download
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
-          {detail.tables.length > 0 && doc.status === 'ready' && <DataAnalysis documentId={doc.id} tables={detail.tables} />}
-          {parts.length > 0 && (
-            <section className="mt-3">
-              <h3 className="text-sm font-semibold">Extracted text</h3>
-              <p className="text-xs text-[var(--text-muted)]">This is what cortexchat read from the file and searches in. Each part shows where in the file it comes from.</p>
-              <ul className="mt-1 max-h-96 space-y-2 overflow-y-auto">
-                {parts.map((p) => (
-                  <li key={p.id} className="rounded border border-[var(--border)] p-2 text-xs" data-testid="document-part">
-                    <p className="text-[11px] text-[var(--text-muted)]">{p.where || `part ${p.seq + 1}`}</p>
-                    <p className="whitespace-pre-wrap">{p.text}</p>
-                  </li>
-                ))}
-              </ul>
-              {parts.length < doc.chunkCount && (
-                <button type="button" className={`${button} mt-2`} onClick={() => void loadParts(parts.length).catch(() => undefined)}>
-                  Show more ({parts.length} of {doc.chunkCount})
-                </button>
-              )}
-            </section>
-          )}
-          <p className="mt-3">
-            <button
-              type="button"
-              className={`${button} text-red-500`}
-              onClick={() => {
-                if (!confirm(`Delete "${doc.filename}" with all its versions, its extracted text and its search index entries? The file is removed from cortexchat only.`)) return;
-                void api(`/api/documents/${encodeURIComponent(doc.id)}`, { method: 'DELETE' }).then(() => {
-                  onChanged();
-                  onClose();
-                });
-              }}
-            >
-              Delete document
-            </button>
-          </p>
-        </>
-      )}
-    </aside>
-  );
-}
-
-/** Knowledge collections: the user's own documents, grouped, searchable, and tied to projects when wanted. */
+/**
+ * Knowledge collections: the user's own documents, grouped, searchable,
+ * and tied to projects when wanted.
+ *
+ * Address: `/knowledge?collection=<id>&doc=<document id>&chunk=<passage id>`.
+ * `doc` opens that document; `chunk` opens it at the cited passage and
+ * highlights it. `collection` may be left out when `doc` is given.
+ */
 export function KnowledgeCenter() {
-  const [collections, setCollections] = useState<CollectionRow[]>([]);
+  const { t, fmt } = useI18n();
+  const toast = useToast();
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const paramCollection = params.get('collection') ?? undefined;
+  const paramDoc = params.get('doc') ?? undefined;
+  const chunkRaw = params.get('chunk') ?? params.get('loc');
+  const paramChunk = chunkRaw !== null && /^\d+$/.test(chunkRaw) ? Number(chunkRaw) : undefined;
+
+  const [collections, setCollections] = useState<CollectionRow[] | null>(null);
   const [formats, setFormats] = useState<Formats | undefined>();
   const [projects, setProjects] = useState<ProjectRow[]>([]);
-  const [selectedId, setSelectedId] = useState<string | undefined>();
+  const [selectedId, setSelectedId] = useState<string | undefined>(paramCollection);
   const [documents, setDocuments] = useState<DocumentRow[]>([]);
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<unknown>();
   const [notice, setNotice] = useState<string | undefined>();
+  const [problems, setProblems] = useState<string[]>([]);
   const [name, setName] = useState('');
-  const [folderPath, setFolderPath] = useState('');
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(0);
   const [dragging, setDragging] = useState(false);
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<{ results: SearchHit[]; meaningSearch: boolean } | undefined>();
-  const [preview, setPreview] = useState<string | undefined>();
+  const [filter, setFilter] = useState('');
+  const [filterText, setFilterText] = useState('');
+  const [stateFilter, setStateFilter] = useState<Status | ''>('');
+  const [shown, setShown] = useState(PAGE);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const [deletingCollection, setDeletingCollection] = useState(false);
+  const [deletingDoc, setDeletingDoc] = useState<DocumentRow | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const replaceRef = useRef<HTMLInputElement>(null);
   const replaceTarget = useRef<string | undefined>(undefined);
+  const resolvedDoc = useRef<string | undefined>(undefined);
 
-  const fail = (e: unknown, fallback: string) => setError(e instanceof Error ? e.message : fallback);
+  const open = useCallback(
+    (next: { collection?: string | undefined; doc?: string | undefined; chunk?: number | undefined }) => {
+      const query = new URLSearchParams();
+      if (next.collection) query.set('collection', next.collection);
+      if (next.doc) query.set('doc', next.doc);
+      if (next.doc && next.chunk !== undefined) query.set('chunk', String(next.chunk));
+      const text = query.toString();
+      router.replace(text ? `${pathname}?${text}` : pathname, { scroll: false });
+    },
+    [router, pathname],
+  );
 
   const loadCollections = useCallback(async () => {
     const res = await api<{ collections: CollectionRow[] } & Formats>('/api/collections');
@@ -219,182 +113,153 @@ export function KnowledgeCenter() {
   }, []);
 
   useEffect(() => {
-    loadCollections().catch((e: unknown) => fail(e, 'Could not load the collections.'));
+    loadCollections().catch(setError);
     api<{ projects: ProjectRow[] }>('/api/projects')
       .then((p) => setProjects(p.projects))
       .catch(() => undefined);
   }, [loadCollections]);
 
+  // The address decides the collection when it names one.
+  useEffect(() => {
+    if (paramCollection) setSelectedId(paramCollection);
+  }, [paramCollection]);
+
+  // A link that names only a document: find its collection.
+  useEffect(() => {
+    if (!paramDoc || paramCollection || resolvedDoc.current === paramDoc) return;
+    resolvedDoc.current = paramDoc;
+    api<{ document: DocumentRow }>(`/api/documents/${encodeURIComponent(paramDoc)}`)
+      .then((d) => d.document.collectionId && setSelectedId(d.document.collectionId))
+      .catch(() => undefined);
+  }, [paramDoc, paramCollection]);
+
   useEffect(() => {
     setDocuments([]);
     setHits(undefined);
-    setPreview(undefined);
-    if (selectedId) loadDocuments(selectedId).catch((e: unknown) => fail(e, 'Could not load the documents.'));
+    setShown(PAGE);
+    if (selectedId) loadDocuments(selectedId).catch(setError);
   }, [selectedId, loadDocuments]);
 
   // While something is being read, refresh its state.
   const working = documents.some((d) => d.status === 'queued' || d.status === 'processing');
   useEffect(() => {
     if (!working || !selectedId) return;
-    const timer = setInterval(() => {
-      loadDocuments(selectedId).catch(() => undefined);
-    }, 1000);
+    const timer = setInterval(() => void loadDocuments(selectedId).catch(() => undefined), 1500);
     return () => clearInterval(timer);
   }, [working, selectedId, loadDocuments]);
 
-  const selected = collections.find((c) => c.id === selectedId);
+  // The name filter waits for a pause in typing.
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setFilter(filterText.trim().toLowerCase());
+      setShown(PAGE);
+    }, 200);
+    return () => clearTimeout(timer);
+  }, [filterText]);
+
+  const selected = collections?.find((c) => c.id === selectedId);
+  const visible = useMemo(() => documents.filter((d) => (!filter || d.filename.toLowerCase().includes(filter)) && (!stateFilter || d.status === stateFilter)), [documents, filter, stateFilter]);
+
+  const refresh = useCallback(async () => {
+    await loadCollections();
+    if (selectedId) await loadDocuments(selectedId);
+  }, [loadCollections, loadDocuments, selectedId]);
+
+  async function attempt(action: () => Promise<void>) {
+    setError(undefined);
+    try {
+      await action();
+    } catch (e) {
+      setError(e);
+    }
+  }
 
   async function createCollection() {
     if (!name.trim()) return;
     setBusy(true);
-    setError(undefined);
-    try {
+    await attempt(async () => {
       const { collection } = await api<{ collection: CollectionRow }>('/api/collections', { method: 'POST', body: { name: name.trim() } });
       setName('');
       await loadCollections();
       setSelectedId(collection.id);
-    } catch (e) {
-      fail(e, 'The collection could not be created.');
-    } finally {
-      setBusy(false);
-    }
+      open({ collection: collection.id });
+    });
+    setBusy(false);
   }
 
   async function upload(files: File[]) {
     if (!selectedId || files.length === 0) return;
     setError(undefined);
     setNotice(undefined);
+    setProblems([]);
     setUploading((n) => n + files.length);
-    const problems: string[] = [];
+    const failed: string[] = [];
     let duplicates = 0;
     for (const file of files) {
       try {
         const res = await uploadDocument(file, file.name, { collectionId: selectedId });
         if (res.duplicate) duplicates += 1;
       } catch (e) {
-        problems.push(`${file.name}: ${e instanceof Error ? e.message : 'upload failed'}`);
+        failed.push(`${file.name}: ${e instanceof Error && e.message ? e.message : t('knowledge.uploadFailed', { name: file.name })}`);
       } finally {
         setUploading((n) => n - 1);
       }
     }
-    if (problems.length) setError(problems.join(' '));
-    if (duplicates) setNotice(`${duplicates} file${duplicates === 1 ? ' was' : 's were'} already in this collection with the same content and ${duplicates === 1 ? 'was' : 'were'} not stored again.`);
-    await loadDocuments(selectedId).catch(() => undefined);
-    await loadCollections().catch(() => undefined);
+    setProblems(failed);
+    if (duplicates) setNotice(t('knowledge.duplicates', { count: duplicates }));
+    await refresh().catch(() => undefined);
   }
 
-  async function act(doc: DocumentRow, action: 'cancel' | 'reprocess') {
-    setError(undefined);
-    try {
+  const act = (doc: DocumentRow, action: 'cancel' | 'reprocess') =>
+    attempt(async () => {
       await api(`/api/documents/${encodeURIComponent(doc.id)}/actions`, { method: 'POST', body: { action } });
       if (selectedId) await loadDocuments(selectedId);
-    } catch (e) {
-      fail(e, 'That did not work.');
-    }
-  }
+    });
 
-  async function removeDocument(doc: DocumentRow) {
-    if (!confirm(`Delete "${doc.filename}" with all its versions, its extracted text and its search index entries? The file is removed from cortexchat only.`)) return;
-    try {
+  const removeDocument = (doc: DocumentRow) =>
+    attempt(async () => {
       await api(`/api/documents/${encodeURIComponent(doc.id)}`, { method: 'DELETE' });
-      if (preview === doc.id) setPreview(undefined);
-      if (selectedId) await loadDocuments(selectedId);
-      await loadCollections();
-    } catch (e) {
-      fail(e, 'The document could not be deleted.');
-    }
-  }
+      setDeletingDoc(null);
+      if (paramDoc === doc.id) open({ collection: selectedId });
+      await refresh();
+      toast({ message: t('documents.deleted', { name: doc.filename }) });
+    });
 
   async function replace(file: File) {
     const id = replaceTarget.current;
     if (!id || !selectedId) return;
-    setError(undefined);
-    try {
-      const res = await uploadDocument(file, file.name, { replaces: id });
-      setNotice(res.duplicate ? 'That file has the same content as the current version; nothing was replaced.' : 'The new version is being read. The previous version is kept as history.');
-      await loadDocuments(selectedId);
-    } catch (e) {
-      fail(e, 'The file could not be replaced.');
-    }
-  }
-
-  async function addFolder() {
-    if (!selectedId || !folderPath.trim()) return;
-    setBusy(true);
-    setError(undefined);
     setNotice(undefined);
-    try {
-      const res = await api<{ result: Record<string, number | boolean> }>(`/api/collections/${encodeURIComponent(selectedId)}/folders`, { method: 'POST', body: { path: folderPath.trim(), sync: true } });
-      setFolderPath('');
-      setNotice(describeScan(res.result));
-      await loadCollections();
+    await attempt(async () => {
+      const res = await uploadDocument(file, file.name, { replaces: id });
+      setNotice(res.duplicate ? t('documents.sameContent') : t('documents.newVersion'));
       await loadDocuments(selectedId);
-    } catch (e) {
-      fail(e, 'The folder could not be added.');
-    } finally {
-      setBusy(false);
-    }
+      // The new version has a new id: follow it if the old one was open.
+      if (paramDoc === id && !res.duplicate) open({ collection: selectedId, doc: res.document.id });
+    });
   }
 
-  async function syncFolder(folder: FolderRow) {
-    if (!selectedId) return;
-    setBusy(true);
-    setError(undefined);
-    try {
-      const res = await api<{ result: Record<string, number | boolean> }>(`/api/collections/${encodeURIComponent(selectedId)}/folders/${encodeURIComponent(folder.id)}`, { method: 'POST' });
-      setNotice(describeScan(res.result));
-      await loadCollections();
-      await loadDocuments(selectedId);
-    } catch (e) {
-      fail(e, 'The folder could not be read.');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function removeFolder(folder: FolderRow) {
-    if (!selectedId) return;
-    const removeDocs = confirm(`Stop using "${folder.rootPath}".\n\nOK: also remove the documents that came from it from this collection.\nCancel: keep those documents.\n\nFiles on disk are never touched.`);
-    try {
-      await api(`/api/collections/${encodeURIComponent(selectedId)}/folders/${encodeURIComponent(folder.id)}?documents=${removeDocs ? 'remove' : 'keep'}`, { method: 'DELETE' });
-      await loadCollections();
-      await loadDocuments(selectedId);
-    } catch (e) {
-      fail(e, 'The folder could not be removed.');
-    }
-  }
-
-  async function search() {
-    if (!selectedId || query.trim().length < 2) return;
-    setError(undefined);
-    try {
+  const search = () =>
+    attempt(async () => {
+      if (!selectedId || query.trim().length < 2) return;
       setHits(await api<{ results: SearchHit[]; meaningSearch: boolean }>('/api/documents/search', { method: 'POST', body: { query: query.trim(), collectionIds: [selectedId] } }));
-    } catch (e) {
-      fail(e, 'The search failed.');
-    }
-  }
+    });
 
-  async function patchCollection(patch: { name?: string; projectId?: string | null }) {
-    if (!selectedId) return;
-    try {
+  const patchCollection = (patch: { name?: string; projectId?: string | null }) =>
+    attempt(async () => {
+      if (!selectedId) return;
       await api(`/api/collections/${encodeURIComponent(selectedId)}`, { method: 'PATCH', body: patch });
       await loadCollections();
-    } catch (e) {
-      fail(e, 'The collection could not be changed.');
-    }
-  }
+    });
 
-  async function deleteCollection() {
-    if (!selected) return;
-    if (!confirm(`Delete the collection "${selected.name}" and its ${selected.documentCount} document(s)? Stored copies, extracted text and index entries are removed. Files in folders on disk are not touched.`)) return;
-    try {
+  const deleteCollection = () =>
+    attempt(async () => {
+      if (!selected) return;
       await api(`/api/collections/${encodeURIComponent(selected.id)}`, { method: 'DELETE' });
+      setDeletingCollection(false);
       setSelectedId(undefined);
+      open({});
       await loadCollections();
-    } catch (e) {
-      fail(e, 'The collection could not be deleted.');
-    }
-  }
+    });
 
   function onDrop(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
@@ -403,295 +268,352 @@ export function KnowledgeCenter() {
   }
 
   return (
-    <div className="h-full overflow-y-auto">
-      <div className="mx-auto max-w-5xl p-4">
-        <h1 className="text-xl font-semibold">Knowledge</h1>
-        <p className="mt-1 text-sm text-[var(--text-muted)]">
-          Your own documents, grouped into collections. Files are stored, read and indexed on this computer; nothing is uploaded anywhere. Documents are source material for answers — they do not become memories.
-        </p>
-        <div aria-live="polite">
-          {error && (
-            <p role="alert" className="mt-2 text-sm text-red-500" data-testid="knowledge-error">
-              {error}
-            </p>
-          )}
-          {notice && (
-            <p className="mt-2 text-sm text-[var(--text-muted)]" data-testid="knowledge-notice">
-              {notice}
-            </p>
-          )}
-        </div>
+    <Page width="wide">
+      <PageHeader title={t('knowledge.title')} description={t('knowledge.intro')} />
 
-        <div className="mt-4 grid gap-4 md:grid-cols-[220px_1fr]">
-          <nav aria-label="Collections">
-            <ul className="space-y-0.5" data-testid="collection-list">
-              {collections.map((c) => (
-                <li key={c.id}>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedId(c.id)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-[var(--bg-subtle)] ${c.id === selectedId ? 'bg-[var(--bg-subtle)] font-medium' : ''}`}
-                    aria-current={c.id === selectedId}
-                  >
-                    <span className="truncate">{c.name}</span>
-                    <span className="shrink-0 text-xs text-[var(--text-muted)]">{c.documentCount}</span>
-                  </button>
+      <div aria-live="polite" className="flex flex-col gap-2 empty:hidden">
+        {error !== undefined && (
+          <div data-testid="knowledge-error">
+            <ErrorNotice error={error} />
+          </div>
+        )}
+        {problems.length > 0 && (
+          <Notice tone="danger" data-testid="knowledge-error">
+            <ul>
+              {problems.map((p, i) => (
+                <li key={i} className="break-words">
+                  {p}
                 </li>
               ))}
-              {collections.length === 0 && <li className="px-2 py-1 text-sm text-[var(--text-muted)]">No collections yet.</li>}
             </ul>
-            <form
-              className="mt-3 flex gap-1"
-              onSubmit={(e) => {
-                e.preventDefault();
-                void createCollection();
-              }}
-            >
-              <input className={`${input} min-w-0 flex-1`} value={name} onChange={(e) => setName(e.target.value)} placeholder="New collection" aria-label="New collection name" maxLength={120} data-testid="collection-name" />
-              <button type="submit" className={button} disabled={busy || !name.trim()} data-testid="collection-create">
-                Add
-              </button>
-            </form>
-          </nav>
+          </Notice>
+        )}
+        {notice && (
+          <Notice tone="info" data-testid="knowledge-notice">
+            {notice}
+          </Notice>
+        )}
+      </div>
 
-          <main>
-            {!selected && <p className="text-sm text-[var(--text-muted)]">Create a collection, then add documents to it.</p>}
-            {selected && (
-              <>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="text-lg font-semibold" data-testid="collection-title">
-                    {selected.name}
-                  </h2>
-                  <button
-                    type="button"
-                    className={button}
-                    onClick={() => {
-                      const next = prompt('Collection name', selected.name)?.trim();
-                      if (next && next !== selected.name) void patchCollection({ name: next });
-                    }}
-                  >
-                    Rename
-                  </button>
-                  <label className="flex items-center gap-1 text-xs text-[var(--text-muted)]">
-                    Project
-                    <select
-                      className="rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-[var(--text)]"
-                      value={selected.projectId ?? ''}
-                      onChange={(e) => void patchCollection({ projectId: e.target.value || null })}
-                      title="Conversations of this project search this collection without it being selected. Other projects never see it unless you select it."
-                      data-testid="collection-project"
-                    >
-                      <option value="">(none)</option>
-                      {projects.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          {p.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <button type="button" className={`${button} text-red-500`} onClick={() => void deleteCollection()} data-testid="collection-delete">
-                    Delete collection
-                  </button>
-                </div>
-
-                <div
-                  className={`mt-3 rounded-lg border border-dashed p-3 text-sm ${dragging ? 'border-[var(--accent)] bg-[var(--bg-subtle)]' : 'border-[var(--border)]'}`}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    setDragging(true);
+      <div className="mt-4 grid gap-6 md:grid-cols-[14rem_minmax(0,1fr)]">
+        <nav aria-label={t('knowledge.collections')}>
+          <h2 className="text-fg-subtle px-2 pb-1 text-xs font-medium">{t('knowledge.collections')}</h2>
+          <ul className="flex flex-col gap-px" data-testid="collection-list">
+            {(collections ?? []).map((c) => (
+              <li key={c.id}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedId(c.id);
+                    open({ collection: c.id });
                   }}
-                  onDragLeave={() => setDragging(false)}
-                  onDrop={onDrop}
-                  data-testid="upload-area"
+                  className={cn('text-fg-muted hover:bg-surface-2 hover:text-fg flex h-8 w-full items-center justify-between gap-2 rounded-md px-2 text-left text-base', c.id === selectedId && 'bg-surface-2 text-fg font-medium')}
+                  aria-current={c.id === selectedId ? 'true' : undefined}
                 >
-                  <input
-                    ref={fileRef}
-                    type="file"
-                    multiple
-                    className="hidden"
-                    data-testid="upload-input"
-                    onChange={(e) => {
-                      void upload([...(e.target.files ?? [])]);
-                      e.target.value = '';
-                    }}
-                  />
-                  <input
-                    ref={replaceRef}
-                    type="file"
-                    className="hidden"
-                    data-testid="replace-input"
-                    onChange={(e) => {
-                      const file = e.target.files?.[0];
-                      if (file) void replace(file);
-                      e.target.value = '';
-                    }}
-                  />
-                  <button type="button" className="rounded-md bg-[var(--accent)] px-3 py-1 text-sm text-white" onClick={() => fileRef.current?.click()}>
-                    Add files
-                  </button>{' '}
-                  <span className="text-[var(--text-muted)]">or drop them here.{uploading > 0 ? ` Uploading ${uploading}…` : ''}</span>
-                  {formats && (
-                    <p className="mt-1 text-xs text-[var(--text-muted)]">
-                      Accepted: {formats.formats.map((f) => f.label).join(', ')}. Up to {formatSize(formats.maxFileBytes)} per file. A file is recognised by its content, not its name; programs and scripts are refused.
-                    </p>
+                  <span className="truncate">{c.name}</span>
+                  <span className="text-fg-subtle shrink-0 text-xs">{fmt.number(c.documentCount)}</span>
+                </button>
+              </li>
+            ))}
+            {collections !== null && collections.length === 0 && <li className="text-fg-muted px-2 py-1 text-sm">{t('knowledge.noCollections')}</li>}
+          </ul>
+          <form
+            className="mt-3 flex gap-1.5"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void createCollection();
+            }}
+          >
+            <Input className="h-control-sm min-w-0 flex-1 text-sm" value={name} onChange={(e) => setName(e.target.value)} placeholder={t('knowledge.newCollection')} aria-label={t('knowledge.newCollectionLabel')} maxLength={120} data-testid="collection-name" />
+            <IconButton type="submit" label={t('common.add')} variant="secondary" size="sm" disabled={busy || !name.trim()} data-testid="collection-create">
+              <Plus size={15} aria-hidden />
+            </IconButton>
+          </form>
+        </nav>
+
+        <div className="min-w-0">
+          {collections !== null && !selected && <EmptyState icon={<Library size={28} aria-hidden />} title={t('knowledge.emptyPick')} />}
+          {selected && (
+            <>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                <h2 className="text-fg min-w-0 text-lg font-semibold break-words" data-testid="collection-title">
+                  {selected.name}
+                </h2>
+                <label className="text-fg-muted flex items-center gap-1.5 text-sm" title={t('knowledge.projectHint')}>
+                  {t('knowledge.project')}
+                  <Select className="h-control-sm w-auto max-w-44 text-sm" value={selected.projectId ?? ''} onChange={(e) => void patchCollection({ projectId: e.target.value || null })} data-testid="collection-project">
+                    <option value="">{t('knowledge.projectNone')}</option>
+                    {projects.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                  </Select>
+                </label>
+                <div className="ml-auto flex gap-2">
+                  <Button size="sm" icon={<Pencil size={14} aria-hidden />} onClick={() => setRenaming(selected.name)}>
+                    {t('common.rename')}
+                  </Button>
+                  <Button size="sm" variant="danger-ghost" icon={<Trash2 size={14} aria-hidden />} onClick={() => setDeletingCollection(true)} data-testid="collection-delete">
+                    {t('knowledge.deleteCollection')}
+                  </Button>
+                </div>
+              </div>
+
+              <div
+                className={cn('mt-3 rounded-lg border border-dashed p-4 text-sm transition-colors', dragging ? 'border-accent bg-accent-soft' : 'border-line-strong')}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setDragging(true);
+                }}
+                onDragLeave={() => setDragging(false)}
+                onDrop={onDrop}
+                data-testid="upload-area"
+              >
+                <input
+                  ref={fileRef}
+                  type="file"
+                  multiple
+                  className="hidden"
+                  data-testid="upload-input"
+                  onChange={(e) => {
+                    void upload([...(e.target.files ?? [])]);
+                    e.target.value = '';
+                  }}
+                />
+                <input
+                  ref={replaceRef}
+                  type="file"
+                  className="hidden"
+                  data-testid="replace-input"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    if (file) void replace(file);
+                    e.target.value = '';
+                  }}
+                />
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button variant="primary" icon={<Upload size={15} aria-hidden />} onClick={() => fileRef.current?.click()}>
+                    {t('knowledge.addFiles')}
+                  </Button>
+                  <span className="text-fg-muted flex items-center gap-1.5">
+                    <FileUp size={15} aria-hidden />
+                    {t('knowledge.dropHere')}
+                  </span>
+                  {uploading > 0 && (
+                    <span className="text-fg-muted flex items-center gap-1.5" role="status">
+                      <Spinner size={13} />
+                      {t('knowledge.uploading', { count: uploading })}
+                    </span>
                   )}
                 </div>
+                {formats && <p className="text-fg-muted mt-2 text-xs">{t('knowledge.accepted', { formats: formats.formats.map((f) => f.label).join(', '), size: fmt.bytes(formats.maxFileBytes) })}</p>}
+              </div>
 
-                <details className="mt-3 text-sm" data-testid="folders">
-                  <summary className="cursor-pointer">Folders on this computer ({selected.folders.length})</summary>
-                  <p className="mt-1 text-xs text-[var(--text-muted)]">
-                    A folder you add here is read for supported files; nothing else on the computer is ever scanned. Password stores, key files, browser profiles and system folders are refused. &quot;Synchronise&quot; reads the folder again: new and changed files are added, files that are gone are removed
-                    from the collection.
+              <FolderPanel collection={selected} onChanged={refresh} />
+
+              <form
+                className="mt-4 flex flex-wrap gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void search();
+                }}
+              >
+                <div className="relative min-w-0 flex-1 basis-56">
+                  <Search size={15} className="text-fg-subtle pointer-events-none absolute top-1/2 left-3 -translate-y-1/2" aria-hidden />
+                  <Input className="pl-9" value={query} onChange={(e) => setQuery(e.target.value)} placeholder={t('knowledge.searchPlaceholder')} aria-label={t('knowledge.searchPlaceholder')} data-testid="knowledge-search" />
+                </div>
+                <Button type="submit" disabled={query.trim().length < 2}>
+                  {t('common.search')}
+                </Button>
+                {hits && (
+                  <Button variant="ghost" icon={<X size={14} aria-hidden />} onClick={() => setHits(undefined)}>
+                    {t('knowledge.clear')}
+                  </Button>
+                )}
+              </form>
+              {hits && (
+                <section className="mt-2" data-testid="search-results" aria-live="polite">
+                  <p className="text-fg-muted text-sm">
+                    {t('knowledge.hits', { count: hits.results.length })} {hits.results.length > 0 ? (hits.meaningSearch ? t('knowledge.hitsMeaning') : t('knowledge.hitsKeyword')) : ''}
                   </p>
-                  <ul className="mt-1 space-y-1">
-                    {selected.folders.map((f) => (
-                      <li key={f.id} className="flex flex-wrap items-center gap-2 text-xs" data-testid="folder-row">
-                        <span className="break-all font-mono">{f.rootPath}</span>
-                        <span className="text-[var(--text-muted)]">{f.lastError ? `last read failed: ${f.lastError}` : f.lastSyncedAt ? `read ${new Date(f.lastSyncedAt).toLocaleString()}` : 'not read yet'}</span>
-                        <button type="button" className={button} disabled={busy} onClick={() => void syncFolder(f)} data-testid="folder-sync">
-                          Synchronise
+                  <ul className="mt-2 flex flex-col gap-2">
+                    {hits.results.map((h) => (
+                      <li key={h.chunkId} className="border-line rounded-md border p-2.5 text-sm" data-testid="search-hit">
+                        <button type="button" className="text-accent-fg font-medium underline-offset-2 hover:underline" onClick={() => open({ collection: selected.id, doc: h.documentId, chunk: h.chunkId })}>
+                          {h.filename}
                         </button>
-                        <button type="button" className={button} onClick={() => void removeFolder(f)}>
-                          Remove
-                        </button>
+                        {h.where ? <span className="text-fg-muted"> — {h.where}</span> : null}
+                        <p className="text-fg-muted mt-1 break-words whitespace-pre-wrap">{h.text.length > 500 ? `${h.text.slice(0, 500)}…` : h.text}</p>
                       </li>
                     ))}
                   </ul>
-                  <form
-                    className="mt-2 flex gap-1"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void addFolder();
+                </section>
+              )}
+
+              {documents.length > 8 && (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Input className="h-control-sm min-w-0 flex-1 basis-48 text-sm" value={filterText} onChange={(e) => setFilterText(e.target.value)} placeholder={t('knowledge.filterPlaceholder')} aria-label={t('knowledge.filterLabel')} data-testid="document-filter" />
+                  <Select
+                    className="h-control-sm w-auto text-sm"
+                    value={stateFilter}
+                    aria-label={t('knowledge.stateFilterLabel')}
+                    onChange={(e) => {
+                      setStateFilter(e.target.value as Status | '');
+                      setShown(PAGE);
                     }}
                   >
-                    <input className={`${input} min-w-0 flex-1 font-mono text-xs`} value={folderPath} onChange={(e) => setFolderPath(e.target.value)} placeholder="Full path, e.g. C:\Users\you\Documents\Contracts" aria-label="Folder path" data-testid="folder-path" />
-                    <button type="submit" className={button} disabled={busy || !folderPath.trim()} data-testid="folder-add">
-                      Add folder
-                    </button>
-                  </form>
-                </details>
+                    <option value="">{t('knowledge.stateAll')}</option>
+                    {STATES.map((s) => (
+                      <option key={s} value={s}>
+                        {t(STATE_LABEL[s])}
+                      </option>
+                    ))}
+                  </Select>
+                </div>
+              )}
 
-                <form
-                  className="mt-3 flex gap-1"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    void search();
-                  }}
-                >
-                  <input className={`${input} min-w-0 flex-1`} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search in this collection" aria-label="Search in this collection" data-testid="knowledge-search" />
-                  <button type="submit" className={button} disabled={query.trim().length < 2}>
-                    Search
-                  </button>
-                  {hits && (
-                    <button type="button" className={button} onClick={() => setHits(undefined)}>
-                      Clear
-                    </button>
-                  )}
-                </form>
-                {hits && (
-                  <section className="mt-2" data-testid="search-results">
-                    <p className="text-xs text-[var(--text-muted)]">
-                      {hits.results.length} passage{hits.results.length === 1 ? '' : 's'} found by {hits.meaningSearch ? 'keyword and meaning search' : 'keyword search (no local embedding model is ready, so meaning search is off)'}.
-                    </p>
-                    <ul className="mt-1 space-y-2">
-                      {hits.results.map((h) => (
-                        <li key={h.chunkId} className="rounded border border-[var(--border)] p-2 text-xs" data-testid="search-hit">
-                          <button type="button" className="font-medium hover:underline" onClick={() => setPreview(h.documentId)}>
-                            {h.filename}
-                          </button>
-                          {h.where ? ` — ${h.where}` : ''}
-                          <p className="mt-1 whitespace-pre-wrap text-[var(--text-muted)]">{h.text.length > 500 ? `${h.text.slice(0, 500)}…` : h.text}</p>
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                )}
-
-                <table className="mt-4 w-full text-left text-sm" data-testid="document-table">
-                  <thead className="text-xs text-[var(--text-muted)]">
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full text-left text-base" data-testid="document-table">
+                  <thead className="text-fg-muted text-xs">
                     <tr>
-                      <th className="py-1 font-medium">Document</th>
-                      <th className="py-1 font-medium">Size</th>
-                      <th className="py-1 font-medium">State</th>
-                      <th className="py-1 font-medium">
-                        <span className="sr-only">Actions</span>
+                      <th scope="col" className="py-1.5 pr-3 font-medium">
+                        {t('documents.columnDocument')}
+                      </th>
+                      <th scope="col" className="hidden py-1.5 pr-3 font-medium sm:table-cell">
+                        {t('documents.columnSize')}
+                      </th>
+                      <th scope="col" className="py-1.5 pr-3 font-medium">
+                        {t('documents.columnState')}
+                      </th>
+                      <th scope="col" className="py-1.5 font-medium">
+                        <span className="sr-only">{t('documents.columnActions')}</span>
                       </th>
                     </tr>
                   </thead>
                   <tbody>
-                    {documents.map((d) => {
+                    {visible.slice(0, shown).map((d) => {
                       const inProgress = d.status === 'queued' || d.status === 'processing';
                       return (
-                        <tr key={d.id} className="border-t border-[var(--border)] align-top" data-testid="document-row" data-status={d.status}>
-                          <td className="py-1.5 pr-2">
-                            <button type="button" className="break-all text-left hover:underline" onClick={() => setPreview(d.id)} data-testid="document-open">
+                        <tr key={d.id} className={cn('border-line border-t align-top', paramDoc === d.id && 'bg-surface-2')} data-testid="document-row" data-status={d.status}>
+                          <td className="py-2 pr-3">
+                            <button type="button" className="text-fg text-left font-medium break-all underline-offset-2 hover:underline" onClick={() => open({ collection: selected.id, doc: d.id })} data-testid="document-open">
                               {d.filename}
                             </button>
-                            <span className="block text-xs text-[var(--text-muted)]">
+                            <span className="text-fg-muted block text-xs">
                               {d.kind}
-                              {d.version > 1 ? ` · version ${d.version}` : ''}
-                              {d.source === 'folder' ? ' · from a folder' : ''}
+                              {d.version > 1 ? ` · ${t('documents.version', { n: d.version })}` : ''}
+                              {d.source === 'folder' ? ` · ${t('documents.fromFolder')}` : ''}
+                              <span className="sm:hidden"> · {fmt.bytes(d.sizeBytes)}</span>
                             </span>
                           </td>
-                          <td className="py-1.5 pr-2 text-xs text-[var(--text-muted)]">{formatSize(d.sizeBytes)}</td>
-                          <td className={`py-1.5 pr-2 text-xs ${d.status === 'failed' ? 'text-red-500' : 'text-[var(--text-muted)]'}`} data-testid="document-status">
-                            {statusText(d)}
+                          <td className="text-fg-muted hidden py-2 pr-3 text-sm whitespace-nowrap sm:table-cell">{fmt.bytes(d.sizeBytes)}</td>
+                          <td className="py-2 pr-3" data-testid="document-status">
+                            <DocumentStatus doc={d} />
                           </td>
                           <td className="py-1.5 text-right">
-                            <span className="flex flex-wrap justify-end gap-1">
+                            <Menu
+                              align="end"
+                              trigger={
+                                <IconButton label={t('documents.actionsFor', { name: d.filename })} size="sm" data-testid="document-menu">
+                                  <MoreHorizontal size={16} aria-hidden />
+                                </IconButton>
+                              }
+                            >
                               {inProgress ? (
-                                <button type="button" className={button} onClick={() => void act(d, 'cancel')} data-testid="document-cancel">
-                                  Cancel
-                                </button>
+                                <MenuItem icon={<X size={14} aria-hidden />} onSelect={() => void act(d, 'cancel')} data-testid="document-cancel">
+                                  {t('documents.cancel')}
+                                </MenuItem>
                               ) : (
-                                <button type="button" className={button} onClick={() => void act(d, 'reprocess')} title="Read the stored file again from the start">
-                                  Read again
-                                </button>
+                                <MenuItem icon={<RefreshCw size={14} aria-hidden />} onSelect={() => void act(d, 'reprocess')}>
+                                  {t('documents.readAgain')}
+                                </MenuItem>
                               )}
-                              <button
-                                type="button"
-                                className={button}
-                                onClick={() => {
+                              <MenuItem
+                                icon={<Replace size={14} aria-hidden />}
+                                onSelect={() => {
                                   replaceTarget.current = d.id;
                                   replaceRef.current?.click();
                                 }}
-                                title="Upload a new version; the current one is kept as history"
                               >
-                                Replace
-                              </button>
-                              <button type="button" className={`${button} text-red-500`} onClick={() => void removeDocument(d)} data-testid="document-delete">
-                                Delete
-                              </button>
-                            </span>
+                                {t('documents.replace')}
+                              </MenuItem>
+                              <MenuSeparator />
+                              <MenuItem danger icon={<Trash2 size={14} aria-hidden />} onSelect={() => setDeletingDoc(d)} data-testid="document-delete">
+                                {t('documents.delete')}
+                              </MenuItem>
+                            </Menu>
                           </td>
                         </tr>
                       );
                     })}
-                    {documents.length === 0 && (
+                    {visible.length === 0 && (
                       <tr>
-                        <td colSpan={4} className="py-3 text-sm text-[var(--text-muted)]">
-                          No documents in this collection yet.
+                        <td colSpan={4} className="text-fg-muted py-4 text-sm">
+                          {documents.length === 0 ? t('knowledge.noDocuments') : t('knowledge.noMatch')}
                         </td>
                       </tr>
                     )}
                   </tbody>
                 </table>
+              </div>
+              {visible.length > shown && (
+                <Button size="sm" className="mt-2" onClick={() => setShown((n) => n + PAGE)}>
+                  {t('knowledge.showMoreDocs', { shown, total: visible.length })}
+                </Button>
+              )}
 
-                {preview && <DocumentPreview id={preview} onClose={() => setPreview(undefined)} onChanged={() => void loadDocuments(selected.id).catch(() => undefined)} />}
-              </>
-            )}
-          </main>
+              {paramDoc && <DocumentView key={`${paramDoc}:${paramChunk ?? ''}`} id={paramDoc} chunk={paramChunk} onClose={() => open({ collection: selected.id })} onDelete={setDeletingDoc} />}
+            </>
+          )}
         </div>
       </div>
-    </div>
-  );
-}
 
-function describeScan(result: Record<string, number | boolean>): string {
-  const n = (key: string) => Number(result[key] ?? 0);
-  const parts = [`${n('added')} added`, `${n('updated')} updated`, `${n('removed')} removed`, `${n('unchanged')} unchanged`];
-  if (n('refused')) parts.push(`${n('refused')} not a supported document`);
-  if (n('skippedSecret')) parts.push(`${n('skippedSecret')} skipped because they look like password or key files`);
-  if (result.truncated) parts.push('the folder holds more files than are read in one go');
-  return `Folder read: ${parts.join(', ')}.`;
+      <Dialog
+        open={renaming !== null}
+        onOpenChange={(o) => !o && setRenaming(null)}
+        title={t('knowledge.renameTitle')}
+        size="sm"
+        footer={
+          <>
+            <Button variant="ghost" onClick={() => setRenaming(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button
+              variant="primary"
+              disabled={!renaming?.trim()}
+              onClick={() => {
+                const next = renaming?.trim();
+                setRenaming(null);
+                if (next && next !== selected?.name) void patchCollection({ name: next });
+              }}
+            >
+              {t('common.save')}
+            </Button>
+          </>
+        }
+      >
+        <Field label={t('knowledge.nameLabel')}>{(ids) => <Input {...ids} autoFocus maxLength={120} value={renaming ?? ''} onChange={(e) => setRenaming(e.target.value)} />}</Field>
+      </Dialog>
+
+      <ConfirmDialog
+        open={deletingCollection}
+        onOpenChange={setDeletingCollection}
+        title={selected ? t('knowledge.deleteCollectionTitle', { name: selected.name }) : ''}
+        description={selected ? t('knowledge.deleteCollectionBody', { count: selected.documentCount }) : undefined}
+        confirmLabel={t('knowledge.deleteCollection')}
+        variant="danger"
+        onConfirm={() => void deleteCollection()}
+      />
+      <ConfirmDialog
+        open={deletingDoc !== null}
+        onOpenChange={(o) => !o && setDeletingDoc(null)}
+        title={deletingDoc ? t('documents.deleteTitle', { name: deletingDoc.filename }) : ''}
+        description={t('documents.deleteBody')}
+        confirmLabel={t('documents.delete')}
+        variant="danger"
+        onConfirm={() => deletingDoc && void removeDocument(deletingDoc)}
+      />
+    </Page>
+  );
 }

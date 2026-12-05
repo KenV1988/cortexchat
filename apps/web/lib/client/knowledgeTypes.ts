@@ -37,6 +37,24 @@ export interface FolderRow {
   lastSyncedAt?: number;
   lastResult?: Record<string, number>;
   lastError?: string;
+  /** Automatic updating of this folder; absent on servers without folder watching. */
+  watching?: FolderWatching;
+}
+
+export interface FolderWatching {
+  watch: boolean;
+  exclude: string[];
+  mode: 'events' | 'polling' | 'off';
+  changePending: boolean;
+  syncing: boolean;
+  lastChangeAt?: number;
+}
+
+export interface FolderWatchOverview {
+  paused: boolean;
+  backgroundPaused: boolean;
+  watchedCount: number;
+  limits: Record<string, number>;
 }
 
 export interface CollectionRow {

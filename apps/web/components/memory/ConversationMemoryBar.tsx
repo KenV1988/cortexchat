@@ -1,10 +1,13 @@
 'use client';
 
+import { Clock } from 'lucide-react';
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { api } from '../../lib/client/api';
 import type { MemorySettings, ProjectRow } from '../../lib/client/memoryTypes';
 import type { ConversationMemoryInfo } from '../../lib/client/types';
+import { useT } from '../../lib/i18n/client';
+import { Button } from '../ui';
 
 interface Props {
   /** Absent before the first message of a new conversation. */
@@ -17,7 +20,7 @@ interface Props {
   disabled?: boolean;
 }
 
-const select = 'rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-xs';
+const select = 'border-line bg-surface text-fg h-6 rounded-md border px-1.5 text-xs disabled:opacity-60';
 const RANK = { normal: 0, read_only: 1, disabled: 2 } as const;
 
 /**
@@ -26,6 +29,7 @@ const RANK = { normal: 0, read_only: 1, disabled: 2 } as const;
  * Each control writes to the server; the server decides what is allowed.
  */
 export function ConversationMemoryBar({ conversationId, value, onChange, onError, onEnd, disabled }: Props) {
+  const t = useT();
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [app, setApp] = useState<MemorySettings | undefined>();
 
@@ -53,8 +57,8 @@ export function ConversationMemoryBar({ conversationId, value, onChange, onError
     try {
       await api(`/api/conversations/${conversationId}`, { method: 'PATCH', body: patch });
       onChange(next);
-    } catch (e) {
-      onError(e instanceof Error ? e.message : 'That setting could not be changed.');
+    } catch {
+      onError(t('chat.bar.failed'));
     }
   }
 
@@ -65,73 +69,68 @@ export function ConversationMemoryBar({ conversationId, value, onChange, onError
 
   if (value.temporary) {
     return (
-      <div className="flex flex-wrap items-center gap-2 border-b border-[var(--border)] bg-[var(--bg-subtle)] px-4 py-1.5 text-xs" data-testid="memory-bar">
-        <span className="font-medium">Temporary chat</span>
-        <span className="text-[var(--text-muted)]">
-          Long-term memory is not read and nothing here is remembered. The conversation is deleted when you end it, when cortexchat restarts, or after a day without activity.
+      <div className="border-line bg-surface-2 flex flex-wrap items-center gap-2 border-b px-4 py-1.5 text-xs" data-testid="memory-bar">
+        <span className="text-fg flex items-center gap-1 font-medium">
+          <Clock size={13} aria-hidden />
+          {t('chat.bar.temporary')}
         </span>
+        <span className="text-fg-muted min-w-0 flex-1">{t('chat.bar.temporaryHint')}</span>
         {conversationId && onEnd && (
-          <button onClick={onEnd} className="rounded-md border border-[var(--border)] px-2 py-0.5 hover:text-red-500">
-            End and delete now
-          </button>
+          <Button size="sm" variant="secondary" onClick={onEnd} data-testid="end-temporary">
+            {t('chat.bar.end')}
+          </Button>
         )}
       </div>
     );
   }
 
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-b border-[var(--border)] px-4 py-1.5 text-xs" data-testid="memory-bar">
+    <div className="border-line text-fg-muted flex flex-wrap items-center gap-x-3 gap-y-1 border-b px-4 py-1.5 text-xs" data-testid="memory-bar">
       <label className="flex items-center gap-1">
-        Project
-        <select value={value.projectId ?? ''} disabled={disabled} onChange={(e) => void change({ projectId: e.target.value || null })} className={select} aria-label="Project of this conversation">
-          <option value="">None</option>
+        {t('chat.bar.project')}
+        <select value={value.projectId ?? ''} disabled={disabled} onChange={(e) => void change({ projectId: e.target.value || null })} className={select} aria-label={t('chat.bar.projectLabel')}>
+          <option value="">{t('common.none')}</option>
           {projects.map((p) => (
             <option key={p.id} value={p.id}>
               {p.name}
             </option>
           ))}
-          {value.projectId && !project && <option value={value.projectId}>(archived project)</option>}
+          {value.projectId && !project && <option value={value.projectId}>{t('chat.bar.archivedProject')}</option>}
         </select>
       </label>
       {value.projectId && (
-        <label className="flex items-center gap-1" title="Only this project's memory is used here; other projects and general memories are left out (except general memories you allowed).">
-          <input type="checkbox" checked={value.isolated} disabled={disabled} onChange={(e) => void change({ isolated: e.target.checked })} />
-          Only this project&apos;s memory
+        <label className="flex items-center gap-1" title={t('chat.bar.isolatedHint')}>
+          <input type="checkbox" className="accent-accent" checked={value.isolated} disabled={disabled} onChange={(e) => void change({ isolated: e.target.checked })} />
+          {t('chat.bar.isolated')}
         </label>
       )}
       {conversationId && (
         <>
           <label className="flex items-center gap-1">
-            Memory
-            <select
-              value={effective}
-              disabled={disabled}
-              onChange={(e) => void change({ memoryMode: e.target.value === appMode ? null : (e.target.value as ConversationMemoryInfo['memoryMode']) })}
-              className={select}
-              aria-label="Memory in this conversation"
-            >
-              {RANK.normal >= RANK[appMode] && <option value="normal">On</option>}
-              {RANK.read_only >= RANK[appMode] && <option value="read_only">Read-only</option>}
-              <option value="disabled">Off</option>
+            {t('chat.bar.memory')}
+            <select value={effective} disabled={disabled} onChange={(e) => void change({ memoryMode: e.target.value === appMode ? null : (e.target.value as ConversationMemoryInfo['memoryMode']) })} className={select} aria-label={t('chat.bar.memoryLabel')}>
+              {RANK.normal >= RANK[appMode] && <option value="normal">{t('common.on')}</option>}
+              {RANK.read_only >= RANK[appMode] && <option value="read_only">{t('chat.bar.readOnly')}</option>}
+              <option value="disabled">{t('common.off')}</option>
             </select>
           </label>
           {effective === 'normal' && (
-            <label className="flex items-center gap-1" title="Nothing said here is learned automatically. Explicit “remember that…” still works.">
-              <input type="checkbox" checked={value.noMemory} disabled={disabled} onChange={(e) => void change({ noMemory: e.target.checked })} />
-              Don&apos;t learn from this conversation
+            <label className="flex items-center gap-1" title={t('chat.bar.noLearnHint')}>
+              <input type="checkbox" className="accent-accent" checked={value.noMemory} disabled={disabled} onChange={(e) => void change({ noMemory: e.target.checked })} />
+              {t('chat.bar.noLearn')}
             </label>
           )}
         </>
       )}
       {!conversationId && (
-        <label className="flex items-center gap-1" title="Memory is not read and nothing is remembered; the conversation is deleted afterwards.">
-          <input type="checkbox" checked={false} disabled={disabled} onChange={() => void change({ temporary: true, projectId: null, isolated: false })} />
-          Temporary chat
+        <label className="flex items-center gap-1" title={t('chat.bar.temporaryToggleHint')}>
+          <input type="checkbox" className="accent-accent" checked={false} disabled={disabled} onChange={() => void change({ temporary: true, projectId: null, isolated: false })} />
+          {t('chat.bar.temporary')}
         </label>
       )}
-      {appMode !== 'normal' && <span className="text-[var(--text-muted)]">App-wide memory is {appMode === 'disabled' ? 'off' : 'read-only'}.</span>}
-      <Link href="/memory" className="ml-auto text-[var(--text-muted)] underline">
-        Memory
+      {appMode !== 'normal' && <span>{appMode === 'disabled' ? t('chat.bar.appOff') : t('chat.bar.appReadOnly')}</span>}
+      <Link href="/memory" className="hover:text-fg ml-auto underline">
+        {t('chat.bar.memoryLink')}
       </Link>
     </div>
   );

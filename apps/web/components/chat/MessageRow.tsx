@@ -35,6 +35,8 @@ interface Props {
 
 /** Counted by the performance test: how often a row's body runs. */
 export const renderCounter = { rows: 0 };
+// Development only: lets a browser check count row renders (memoization measurement).
+if (process.env.NODE_ENV !== 'production' && typeof window !== 'undefined') (window as unknown as { __ccRowRenders?: typeof renderCounter }).__ccRowRenders = renderCounter;
 
 function CopyButton({ text }: { text: string }) {
   const t = useT();

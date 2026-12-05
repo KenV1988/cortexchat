@@ -3,6 +3,9 @@
 import { useState } from 'react';
 import { api } from '../../lib/client/api';
 import type { ArtifactRow } from '../../lib/client/knowledgeTypes';
+import type { MessageKey } from '../../lib/i18n';
+import { useI18n } from '../../lib/i18n/client';
+import { Button, Card, ErrorNotice, Notice, Select, Input } from '../ui';
 
 interface TableInfo {
   name: string;
@@ -22,63 +25,9 @@ interface Result {
 
 const FUNCTIONS = ['sum', 'avg', 'count', 'min', 'max', 'median'] as const;
 
-/** Every user-facing string of the money calculator, in one place (to be moved into the translation resources). */
-const FINANCE_TEXT = {
-  title: 'Money calculations',
-  intro: 'Exact arithmetic done by cortexchat. Enter the figures; no model is involved.',
-  operation: 'Calculation',
-  places: 'Decimal places',
-  calculate: 'Calculate',
-  working: 'Calculating…',
-  undefinedValue: 'not defined for these figures',
-  failed: 'The calculation failed.',
-  operations: {
-    add_vat: 'Add VAT to a net price',
-    remove_vat: 'Net price and VAT inside a gross price',
-    margin: 'Profit, margin and markup',
-    percentage_change: 'Percentage change',
-    share: 'Share of a total',
-    compound_growth: 'Value after compound growth',
-    growth_rate: 'Growth rate per period',
-    loan_payment: 'Loan payment (annuity)',
-  },
-  fields: {
-    net: 'Net price',
-    gross: 'Gross price',
-    ratePercent: 'Rate, %',
-    cost: 'Cost',
-    price: 'Price',
-    from: 'From',
-    to: 'To',
-    part: 'Part',
-    total: 'Total',
-    start: 'Start value',
-    end: 'End value',
-    periods: 'Periods',
-    principal: 'Loan amount',
-    annualRatePercent: 'Yearly interest, %',
-    payments: 'Number of payments',
-    paymentsPerYear: 'Payments per year',
-  },
-  results: {
-    net: 'Net',
-    vat: 'VAT',
-    gross: 'Gross',
-    profit: 'Profit',
-    marginPercent: 'Margin, %',
-    markupPercent: 'Markup, %',
-    changePercent: 'Change, %',
-    sharePercent: 'Share, %',
-    endValue: 'End value',
-    ratePercent: 'Rate per period, %',
-    payment: 'Payment',
-    totalPaid: 'Total paid',
-    totalInterest: 'Total interest',
-  },
-} as const;
-
-type FinanceOperation = keyof typeof FINANCE_TEXT.operations;
-type FinanceField = keyof typeof FINANCE_TEXT.fields;
+const FINANCE_OPERATIONS = ['add_vat', 'remove_vat', 'margin', 'percentage_change', 'share', 'compound_growth', 'growth_rate', 'loan_payment'] as const;
+type FinanceOperation = (typeof FINANCE_OPERATIONS)[number];
+type FinanceField = 'net' | 'gross' | 'ratePercent' | 'cost' | 'price' | 'from' | 'to' | 'part' | 'total' | 'start' | 'end' | 'periods' | 'principal' | 'annualRatePercent' | 'payments' | 'paymentsPerYear';
 const WHOLE: ReadonlySet<FinanceField> = new Set<FinanceField>(['periods', 'payments', 'paymentsPerYear']);
 const FINANCE_FIELDS: Record<FinanceOperation, FinanceField[]> = {
   add_vat: ['net', 'ratePercent'],
@@ -90,6 +39,7 @@ const FINANCE_FIELDS: Record<FinanceOperation, FinanceField[]> = {
   growth_rate: ['start', 'end', 'periods'],
   loan_payment: ['principal', 'annualRatePercent', 'payments', 'paymentsPerYear'],
 };
+const RESULT_NAMES = new Set(['net', 'vat', 'gross', 'profit', 'marginPercent', 'markupPercent', 'changePercent', 'sharePercent', 'endValue', 'ratePercent', 'payment', 'totalPaid', 'totalInterest']);
 
 interface FinanceResult {
   values: Record<string, string | null>;
@@ -101,17 +51,17 @@ interface FinanceResult {
  * VAT, margin, growth and loan arithmetic. The numbers come from
  * `POST /api/analysis/finance` (exact decimals, computed by the
  * application). A result is a calculation, not financial advice — the note
- * returned with it is always shown.
+ * returned with it is always shown, in the interface language.
  */
-export function FinanceCalculator({ language = 'en' }: { language?: 'en' | 'et' }) {
+export function FinanceCalculator() {
+  const { t, lang } = useI18n();
   const [operation, setOperation] = useState<FinanceOperation>('add_vat');
   const [values, setValues] = useState<Partial<Record<FinanceField, string>>>({ paymentsPerYear: '12' });
   const [places, setPlaces] = useState('2');
   const [result, setResult] = useState<FinanceResult | undefined>();
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<unknown>();
   const [busy, setBusy] = useState(false);
   const fields = FINANCE_FIELDS[operation];
-  const input = 'w-28 rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1';
 
   async function calculate(e: React.FormEvent) {
     e.preventDefault();
@@ -126,21 +76,21 @@ export function FinanceCalculator({ language = 'en' }: { language?: 'en' | 'et' 
     try {
       setResult(await api<FinanceResult>('/api/analysis/finance', { method: 'POST', body: { request } }));
     } catch (err) {
-      setError(err instanceof Error ? err.message : FINANCE_TEXT.failed);
+      setError(err);
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <section className="mt-3 rounded-md border border-[var(--border)] p-2" data-testid="finance-calculator">
-      <h3 className="text-sm font-semibold">{FINANCE_TEXT.title}</h3>
-      <p className="text-xs text-[var(--text-muted)]">{FINANCE_TEXT.intro}</p>
-      <form onSubmit={calculate} className="mt-2 flex flex-wrap items-end gap-2 text-xs">
-        <label className="flex flex-col gap-0.5">
-          {FINANCE_TEXT.operation}
-          <select
-            className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1"
+    <Card as="section" className="mt-3" data-testid="finance-calculator">
+      <h3 className="text-fg text-base font-semibold">{t('analysis.finance.title')}</h3>
+      <p className="text-fg-muted text-sm">{t('analysis.finance.intro')}</p>
+      <form onSubmit={calculate} className="mt-3 flex flex-wrap items-end gap-3 text-sm">
+        <label className="flex min-w-0 flex-col gap-1">
+          <span className="font-medium">{t('analysis.finance.operation')}</span>
+          <Select
+            className="w-auto max-w-full"
             value={operation}
             onChange={(e) => {
               setOperation(e.target.value as FinanceOperation);
@@ -149,52 +99,52 @@ export function FinanceCalculator({ language = 'en' }: { language?: 'en' | 'et' 
             }}
             data-testid="finance-operation"
           >
-            {(Object.keys(FINANCE_TEXT.operations) as FinanceOperation[]).map((op) => (
+            {FINANCE_OPERATIONS.map((op) => (
               <option key={op} value={op}>
-                {FINANCE_TEXT.operations[op]}
+                {t(`analysis.finance.operations.${op}` as MessageKey)}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
         {fields.map((f) => (
-          <label key={f} className="flex flex-col gap-0.5">
-            {FINANCE_TEXT.fields[f]}
-            <input className={input} inputMode="decimal" required value={values[f] ?? ''} onChange={(e) => setValues((v) => ({ ...v, [f]: e.target.value }))} data-testid={`finance-${f}`} />
+          <label key={f} className="flex flex-col gap-1">
+            <span className="font-medium">{t(`analysis.finance.fields.${f}` as MessageKey)}</span>
+            <Input className="w-32" inputMode="decimal" required value={values[f] ?? ''} onChange={(e) => setValues((v) => ({ ...v, [f]: e.target.value }))} data-testid={`finance-${f}`} />
           </label>
         ))}
-        <label className="flex flex-col gap-0.5">
-          {FINANCE_TEXT.places}
-          <select className="rounded border border-[var(--border)] bg-[var(--bg)] px-1.5 py-1" value={places} onChange={(e) => setPlaces(e.target.value)}>
+        <label className="flex flex-col gap-1">
+          <span className="font-medium">{t('analysis.finance.places')}</span>
+          <Select className="w-20" value={places} onChange={(e) => setPlaces(e.target.value)}>
             {['0', '1', '2', '3', '4'].map((p) => (
               <option key={p}>{p}</option>
             ))}
-          </select>
+          </Select>
         </label>
-        <button type="submit" disabled={busy} className="rounded border border-[var(--border)] px-2 py-1 font-medium disabled:opacity-50" data-testid="finance-run">
-          {busy ? FINANCE_TEXT.working : FINANCE_TEXT.calculate}
-        </button>
+        <Button type="submit" variant="primary" busy={busy} data-testid="finance-run">
+          {busy ? t('analysis.finance.working') : t('analysis.finance.calculate')}
+        </Button>
       </form>
-      {error && (
-        <p role="alert" className="mt-2 text-xs text-red-500" data-testid="finance-error">
-          {error}
-        </p>
+      {error !== undefined && (
+        <div className="mt-3" data-testid="finance-error">
+          <ErrorNotice error={error} />
+        </div>
       )}
       {result && (
-        <div className="mt-2 text-xs" aria-live="polite" data-testid="finance-result">
-          <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5">
+        <div className="mt-3 text-sm" aria-live="polite" data-testid="finance-result">
+          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
             {Object.entries(result.values).map(([name, value]) => (
               <div key={name} className="contents">
-                <dt className="text-[var(--text-muted)]">{(FINANCE_TEXT.results as Record<string, string>)[name] ?? name}</dt>
-                <dd className="font-mono">{value ?? FINANCE_TEXT.undefinedValue}</dd>
+                <dt className="text-fg-muted">{RESULT_NAMES.has(name) ? t(`analysis.finance.results.${name}` as MessageKey) : name}</dt>
+                <dd className="font-mono">{value ?? t('analysis.finance.undefinedValue')}</dd>
               </div>
             ))}
           </dl>
-          <p className="mt-1 text-[var(--text-muted)]" data-testid="finance-note">
-            {result.note[language]}
+          <p className="text-fg-muted mt-2 text-xs" data-testid="finance-note">
+            {result.note[lang]}
           </p>
         </div>
       )}
-    </section>
+    </Card>
   );
 }
 
@@ -204,26 +154,29 @@ export function FinanceCalculator({ language = 'en' }: { language?: 'en' | 'et' 
  * estimates anything and no generated code is run.
  */
 export function DataAnalysis({ documentId, tables }: { documentId: string; tables: TableInfo[] }) {
+  const { t } = useI18n();
   const [tableName, setTableName] = useState(tables[0]?.name ?? '');
   const [groupBy, setGroupBy] = useState('');
   const [fn, setFn] = useState<(typeof FUNCTIONS)[number]>('sum');
   const [column, setColumn] = useState('');
   const [result, setResult] = useState<Result | undefined>();
-  const [error, setError] = useState<string | undefined>();
+  const [error, setError] = useState<unknown>();
+  const [hint, setHint] = useState<string | undefined>();
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState<ArtifactRow | undefined>();
-  const table = tables.find((t) => t.name === tableName) ?? tables[0];
+  const table = tables.find((x) => x.name === tableName) ?? tables[0];
   if (!table) return null;
 
   async function run(request: Record<string, unknown>) {
     setBusy(true);
     setError(undefined);
+    setHint(undefined);
     setSaved(undefined);
     try {
       setResult(await api<Result>('/api/analysis', { method: 'POST', body: { documentId, table: table!.name, request } }));
     } catch (e) {
       setResult(undefined);
-      setError(e instanceof Error ? e.message : 'The calculation failed.');
+      setError(e);
     } finally {
       setBusy(false);
     }
@@ -231,7 +184,7 @@ export function DataAnalysis({ documentId, tables }: { documentId: string; table
 
   function runQuery() {
     if (fn !== 'count' && !column) {
-      setError('Choose the column to calculate.');
+      setHint(t('analysis.chooseColumnError'));
       return;
     }
     void run({
@@ -262,142 +215,140 @@ export function DataAnalysis({ documentId, tables }: { documentId: string; table
       const { artifact } = await api<{ artifact: ArtifactRow }>('/api/artifacts', { method: 'POST', body: { filename: `${result.table} analysis.${format}`, format, spec } });
       setSaved(artifact);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'The file could not be created.');
+      setError(e);
     } finally {
       setBusy(false);
     }
   }
 
-  const select = 'rounded-md border border-[var(--border)] bg-[var(--bg)] px-1.5 py-0.5 text-xs';
-  const button = 'rounded-md border border-[var(--border)] px-2 py-0.5 text-xs hover:bg-[var(--bg-subtle)] disabled:opacity-50';
-
   return (
     <>
-    <section className="mt-3 rounded-md border border-[var(--border)] p-2" data-testid="data-analysis">
-      <h3 className="text-sm font-semibold">Calculate</h3>
-      <p className="text-xs text-[var(--text-muted)]">The numbers below are computed by cortexchat from the rows it stored — not estimated by a model.</p>
-      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-        {tables.length > 1 && (
-          <label className="flex items-center gap-1">
-            Table
-            <select className={select} value={table.name} onChange={(e) => setTableName(e.target.value)} data-testid="analysis-table">
-              {tables.map((t) => (
-                <option key={t.name} value={t.name}>
-                  {t.name} ({t.rows} rows)
-                </option>
-              ))}
-            </select>
-          </label>
+      <Card as="section" className="mt-3" data-testid="data-analysis">
+        <h3 className="text-fg text-base font-semibold">{t('analysis.title')}</h3>
+        <p className="text-fg-muted text-sm">{t('analysis.note')}</p>
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
+          {tables.length > 1 && (
+            <label className="flex items-center gap-1.5">
+              {t('analysis.table')}
+              <Select className="h-control-sm w-auto text-sm" value={table.name} onChange={(e) => setTableName(e.target.value)} data-testid="analysis-table">
+                {tables.map((x) => (
+                  <option key={x.name} value={x.name}>
+                    {t('analysis.tableOption', { name: x.name, rows: x.rows })}
+                  </option>
+                ))}
+              </Select>
+            </label>
+          )}
+          <Button size="sm" disabled={busy} onClick={() => void run({ operation: 'profile' })} data-testid="analysis-profile">
+            {t('analysis.profile')}
+          </Button>
+          <Button size="sm" disabled={busy} onClick={() => void run({ operation: 'describe' })} data-testid="analysis-describe">
+            {t('analysis.describe')}
+          </Button>
+          <Button size="sm" disabled={busy} onClick={() => void run({ operation: 'quality' })}>
+            {t('analysis.quality')}
+          </Button>
+          <Button size="sm" disabled={busy} onClick={() => void run({ operation: 'duplicates' })}>
+            {t('analysis.duplicates')}
+          </Button>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+          <Select className="h-control-sm w-auto text-sm" value={fn} onChange={(e) => setFn(e.target.value as (typeof FUNCTIONS)[number])} aria-label={t('analysis.fnLabel')} data-testid="analysis-fn">
+            {FUNCTIONS.map((f) => (
+              <option key={f} value={f}>
+                {t(`analysis.fn.${f}` as MessageKey)}
+              </option>
+            ))}
+          </Select>
+          <span>{t('analysis.of')}</span>
+          <Select className="h-control-sm w-auto max-w-48 text-sm" value={column} onChange={(e) => setColumn(e.target.value)} aria-label={t('analysis.columnLabel')} data-testid="analysis-column">
+            <option value="">{fn === 'count' ? t('analysis.rowsOption') : t('analysis.chooseColumn')}</option>
+            {table.columns.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </Select>
+          <span>{t('analysis.forEach')}</span>
+          <Select className="h-control-sm w-auto max-w-48 text-sm" value={groupBy} onChange={(e) => setGroupBy(e.target.value)} aria-label={t('analysis.groupLabel')} data-testid="analysis-group">
+            <option value="">{t('analysis.wholeTable')}</option>
+            {table.columns.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </Select>
+          <Button size="sm" variant="primary" disabled={busy} onClick={runQuery} data-testid="analysis-run">
+            {t('analysis.calculate')}
+          </Button>
+        </div>
+        {table.truncated && (
+          <Notice tone="warning" className="mt-2">
+            {t('analysis.truncated')}
+          </Notice>
         )}
-        <button type="button" className={button} disabled={busy} onClick={() => void run({ operation: 'profile' })} data-testid="analysis-profile">
-          Columns and types
-        </button>
-        <button type="button" className={button} disabled={busy} onClick={() => void run({ operation: 'describe' })} data-testid="analysis-describe">
-          Statistics
-        </button>
-        <button type="button" className={button} disabled={busy} onClick={() => void run({ operation: 'quality' })}>
-          Data quality
-        </button>
-        <button type="button" className={button} disabled={busy} onClick={() => void run({ operation: 'duplicates' })}>
-          Duplicate rows
-        </button>
-      </div>
-      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-        <select className={select} value={fn} onChange={(e) => setFn(e.target.value as (typeof FUNCTIONS)[number])} aria-label="Calculation" data-testid="analysis-fn">
-          {FUNCTIONS.map((f) => (
-            <option key={f} value={f}>
-              {f === 'avg' ? 'average' : f}
-            </option>
-          ))}
-        </select>
-        of
-        <select className={select} value={column} onChange={(e) => setColumn(e.target.value)} aria-label="Column" data-testid="analysis-column">
-          <option value="">{fn === 'count' ? '(rows)' : 'choose a column…'}</option>
-          {table.columns.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        for each
-        <select className={select} value={groupBy} onChange={(e) => setGroupBy(e.target.value)} aria-label="Group by" data-testid="analysis-group">
-          <option value="">(whole table)</option>
-          {table.columns.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        <button type="button" className="rounded-md bg-[var(--accent)] px-2 py-0.5 text-xs text-white disabled:opacity-50" disabled={busy} onClick={runQuery} data-testid="analysis-run">
-          Calculate
-        </button>
-      </div>
-      {table.truncated && <p className="mt-1 text-xs text-amber-600">The file has more rows than were kept; calculations cover the stored rows only.</p>}
-      {error && (
-        <p className="mt-2 text-xs text-red-500" role="alert">
-          {error}
-        </p>
-      )}
-      {result && (
-        <div className="mt-2" data-testid="analysis-result">
-          <ul className="text-xs text-[var(--text-muted)]">
-            {result.computed.map((line, i) => (
-              <li key={i}>{line}</li>
-            ))}
-            {result.warnings.map((line, i) => (
-              <li key={`w${i}`} className="text-amber-600">
-                {line}
-              </li>
-            ))}
-          </ul>
-          <div className="mt-1 max-h-72 overflow-auto rounded-md border border-[var(--border)]">
-            <table className="w-full text-left text-xs">
-              <thead className="sticky top-0 bg-[var(--bg-subtle)]">
-                <tr>
-                  {result.columns.map((c, i) => (
-                    <th key={i} className="px-2 py-1 font-medium">
-                      {c}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {result.rows.slice(0, 200).map((row, r) => (
-                  <tr key={r} className="border-t border-[var(--border)]">
-                    {row.map((cell, i) => (
-                      <td key={i} className={`px-2 py-1 ${typeof cell === 'number' ? 'text-right font-mono' : ''}`}>
-                        {cell === null ? '' : String(cell)}
-                      </td>
+        {hint && (
+          <p className="text-danger mt-2 text-sm" role="alert">
+            {hint}
+          </p>
+        )}
+        {error !== undefined && <ErrorNotice error={error} className="mt-2" />}
+        {result && (
+          <div className="mt-3" data-testid="analysis-result">
+            <ul className="text-fg-muted text-xs">
+              {result.computed.map((line, i) => (
+                <li key={i}>{line}</li>
+              ))}
+              {result.warnings.map((line, i) => (
+                <li key={`w${i}`} className="text-warning">
+                  {line}
+                </li>
+              ))}
+            </ul>
+            <div className="border-line mt-1 max-h-72 overflow-auto rounded-md border">
+              <table className="w-full text-left text-sm">
+                <thead className="bg-surface-2 sticky top-0">
+                  <tr>
+                    {result.columns.map((c, i) => (
+                      <th key={i} scope="col" className="px-2 py-1 font-medium">
+                        {c}
+                      </th>
                     ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          <p className="mt-1 text-xs text-[var(--text-muted)]">
-            {result.totalRows} row{result.totalRows === 1 ? '' : 's'}
-            {result.totalRows > 200 ? ' (the first 200 are shown)' : ''}.{' '}
-            <button type="button" className="underline" disabled={busy} onClick={() => void save('xlsx')} data-testid="analysis-save-xlsx">
-              Save as Excel
-            </button>{' '}
-            ·{' '}
-            <button type="button" className="underline" disabled={busy} onClick={() => void save('csv')}>
-              Save as CSV
-            </button>
-            {saved && saved.status === 'ready' && (
-              <>
-                {' '}
-                —{' '}
-                <a className="text-[var(--accent)] underline" href={`/api/artifacts/${encodeURIComponent(saved.id)}/file`} data-testid="analysis-download">
-                  Download {saved.filename}
+                </thead>
+                <tbody>
+                  {result.rows.slice(0, 200).map((row, r) => (
+                    <tr key={r} className="border-line border-t">
+                      {row.map((cell, i) => (
+                        <td key={i} className={`px-2 py-1 ${typeof cell === 'number' ? 'text-right font-mono' : ''}`}>
+                          {/* Exact figures are shown as computed, not reformatted. */ cell === null ? '' : String(cell)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            <div className="text-fg-muted mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm">
+              <span>
+                {t('analysis.resultRows', { count: result.totalRows })} {result.totalRows > 200 ? t('analysis.first200') : ''}
+              </span>
+              <Button size="sm" disabled={busy} onClick={() => void save('xlsx')} data-testid="analysis-save-xlsx">
+                {t('analysis.saveXlsx')}
+              </Button>
+              <Button size="sm" disabled={busy} onClick={() => void save('csv')}>
+                {t('analysis.saveCsv')}
+              </Button>
+              {saved && saved.status === 'ready' && (
+                <a className="text-accent-fg font-medium underline underline-offset-2" href={`/api/artifacts/${encodeURIComponent(saved.id)}/file`} data-testid="analysis-download">
+                  {t('analysis.downloadFile', { name: saved.filename })}
                 </a>
-              </>
-            )}
-          </p>
-        </div>
-      )}
-    </section>
-    <FinanceCalculator />
+              )}
+            </div>
+          </div>
+        )}
+      </Card>
+      <FinanceCalculator />
     </>
   );
 }

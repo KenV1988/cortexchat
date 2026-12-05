@@ -530,3 +530,13 @@ mark.cc-hit {
   padding: 0 1px;
   outline: 1px solid var(--c-warning);
 }
+
+/* Matches of "find in this conversation" (CSS Custom Highlight API; no DOM change). */
+::highlight(cc-find) {
+  background-color: var(--c-warning-soft);
+  color: inherit;
+}
+::highlight(cc-find-current) {
+  background-color: var(--c-warning);
+  color: var(--c-surface);
+}
