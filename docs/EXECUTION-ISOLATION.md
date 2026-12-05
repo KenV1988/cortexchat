@@ -159,8 +159,15 @@ refusal says which capability is missing and why, for example:
 There is no silent downgrade. *Approval only* is the explicit way to run
 such programs not isolated; it is the user's choice and the status shows
 it. Built-in tools (reading, writing and searching files in the
-workspace, Git, calculations, generated files) never start a program and
-keep working in every case.
+workspace, calculations, generated files) never start a program and keep
+working in every case. The Git tools are the exception: they start the
+installed `git` program (argument arrays, hooks, pagers, external diff,
+credential helpers and SSH switched off). Because a repository's own
+configuration can name further programs (filters, diff converters, merge
+drivers, remote pack programs, signing programs), every Git call first
+reads the repository's configuration and refuses the repository if any
+such setting is present, and the whole `.git` folder (and a `.git` file)
+is protected from writes by the agent.
 
 A changed default: until Phase 6 a task that had read outside content
 ran its programs as ordinary processes where no network namespace was

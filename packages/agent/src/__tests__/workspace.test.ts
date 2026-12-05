@@ -172,3 +172,19 @@ describe('choosing a workspace root', () => {
     expect(await validateWorkspaceRoot(path.join(root, 'alias'))).toEqual({ ok: true, rootPath: path.join(root, 'real') });
   });
 });
+
+describe('git configuration files are protected', () => {
+  it('treats every path through a .git segment as protected', async () => {
+    const { isProtectedPath } = await import('../workspace.js');
+    for (const p of ['.git/config', '.git/commondir', '.git/objects/info/alternates', 'sub/.git', 'sub/.git/config', '.GIT\\info\\attributes']) expect(isProtectedPath(p)).toBe(true);
+    for (const p of ['.gitignore', '.gitattributes', 'src/git.ts', 'docs/.github/x.md']) expect(isProtectedPath(p)).toBe(false);
+  });
+});
+
+describe('dangerous repository git configuration', () => {
+  it('names keys that start programs and ignores ordinary settings', async () => {
+    const { dangerousConfigKeys } = await import('../tools/git.js');
+    const listing = ['core.bare\nfalse', 'filter.x.clean\ntouch y', 'diff.pdf.textconv\nfoo', 'remote.origin.url\nhttps://e.example/r.git', 'remote.origin.receivepack\nsh -c x', 'gpg.ssh.program\nx', 'user.name\nA'].join('\0') + '\0';
+    expect(dangerousConfigKeys(listing).sort()).toEqual(['diff.pdf.textconv', 'filter.x.clean', 'gpg.ssh.program', 'remote.origin.receivepack']);
+  });
+});

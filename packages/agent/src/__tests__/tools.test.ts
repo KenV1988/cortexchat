@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { z } from 'zod';
@@ -297,6 +297,26 @@ describe('command classification', () => {
 });
 
 describe('git tools', () => {
+  // Regression: a filter driver in repository configuration ran a command during a "read" git call.
+  it('refuses git when the repository configuration names a program, and never runs it', async () => {
+    const w = ws({ 'a.txt': 'one\n' }, true);
+    const marker = path.join(w.rootPath, '..', `executed-${Date.now()}`);
+    appendFileSync(path.join(w.rootPath, '.git', 'config'), `[filter "x"]\n\tclean = touch ${JSON.stringify(marker)}; cat\n`);
+    writeFileSync(path.join(w.rootPath, '.gitattributes'), '*.txt filter=x\n');
+    writeFileSync(path.join(w.rootPath, 'a.txt'), 'changed\n');
+    for (const tool of ['git_status', 'git_diff', 'git_log']) {
+      expect(await run(tool, {}, w)).toMatchObject({ ok: false });
+    }
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it('refuses writes that would plant git configuration (commondir, .git file, alternates)', async () => {
+    const w = ws({ 'a.txt': 'one\n' }, true);
+    for (const p of ['.git/commondir', '.git/objects/info/alternates', '.git/info/attributes', 'sub/.git', '.GIT/config']) {
+      expect(await run('fs_write', { path: p, content: 'x' }, w)).toMatchObject({ ok: false });
+    }
+  });
+
   it('reads status, history, diff and branches', async () => {
     const w = ws({ 'a.txt': 'one\n', 'b.txt': 'two\n' }, true);
     writeFileSync(path.join(w.rootPath, 'a.txt'), 'ONE\n');

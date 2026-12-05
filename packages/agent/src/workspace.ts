@@ -53,7 +53,13 @@ const PROTECTED_NAMES: RegExp[] = [
 ];
 const PROTECTED_DIRS: RegExp[] = [/^\.ssh$/i, /^\.aws$/i, /^\.azure$/i, /^\.gnupg$/i, /^\.kube$/i, /^\.docker$/i, /^\.config$/i];
 /** Inside `.git`, only these are off limits: they decide what code git runs and where it sends data. */
-const PROTECTED_GIT = /^\.git[\\/](config|hooks([\\/].*)?|credentials)$/i;
+/**
+ * Everything git reads as configuration is protected: the whole `.git`
+ * folder (config, hooks, commondir, alternates, info/attributes …) and a
+ * `.git` file (`gitdir: …`). Planting any of them would let a repository
+ * decide which program git starts.
+ */
+const PROTECTED_GIT_SEGMENT = /^\.git$/i;
 
 function segments(relative: string): string[] {
   return relative.split(/[\\/]+/).filter(Boolean);
@@ -62,7 +68,7 @@ function segments(relative: string): string[] {
 /** Whether a path inside a workspace names a credential or execution-control file. */
 export function isProtectedPath(relative: string): boolean {
   const parts = segments(relative);
-  if (PROTECTED_GIT.test(parts.join('/'))) return true;
+  if (parts.some((p) => PROTECTED_GIT_SEGMENT.test(p))) return true;
   const last = parts[parts.length - 1] ?? '';
   if (PROTECTED_NAMES.some((re) => re.test(last))) return true;
   return parts.slice(0, -1).some((p) => PROTECTED_DIRS.some((re) => re.test(p))) || PROTECTED_DIRS.some((re) => re.test(last));

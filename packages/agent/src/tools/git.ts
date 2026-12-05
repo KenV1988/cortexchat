@@ -25,8 +25,48 @@ const refName = z
   .regex(/^[A-Za-z0-9][A-Za-z0-9._/-]*$/, 'letters, digits, ".", "_", "-" and "/" only, not starting with "-"')
   .refine((n) => !n.includes('..') && !n.endsWith('/') && !n.endsWith('.lock') && !n.includes('//'), 'not a valid branch name');
 
+/**
+ * Repository configuration that names a program git would start: clean/smudge
+ * filters, diff text converters and commands, merge drivers, SSH and proxy
+ * commands, pack programs of a remote, signing programs. The command-line
+ * hardening above cannot switch these off generically, so a repository whose
+ * own configuration sets any of them is refused (global user config is the
+ * user's own and is not inspected here).
+ */
+export const DANGEROUS_GIT_CONFIG = /^(filter\..+|diff\..+\.(command|textconv)|merge\..+\.driver|core\.(sshcommand|gitproxy|alternaterefscommand|askpass)|remote\..+\.(receivepack|uploadpack|proxy|vcs)|gpg\..*program|.*\.program|uploadpack\.packobjectshook|sequence\.editor|interactive\.difffilter|http\..*proxy|url\..+\.insteadof)$/i;
+
+/** Keys in the repository's own configuration that would make git start a program. */
+export function dangerousConfigKeys(listing: string): string[] {
+  const keys = new Set<string>();
+  for (const entry of listing.split('\0')) {
+    // `--list -z`: key NEWLINE value NUL
+    const key = entry.split('\n')[0]?.trim();
+    if (key && DANGEROUS_GIT_CONFIG.test(key)) keys.add(key.toLowerCase());
+  }
+  return [...keys];
+}
+
+async function checkRepositoryConfig(ctx: ToolContext): Promise<void> {
+  const scopes = [['--local'], ['--worktree']];
+  for (const scope of scopes) {
+    let r: RunResult;
+    try {
+      r = await runProcess('git', [...HARDENING, 'config', ...scope, '--includes', '--list', '-z'], { cwd: ctx.workspace!.rootPath, signal: ctx.signal, timeoutMs: 15_000, env: ENV, maxOutputBytes: 400_000 });
+    } catch (error) {
+      if (error instanceof ToolError && error.code === 'program_not_found') throw new ToolError('git is not installed, or not on the PATH', 'git_missing');
+      throw error;
+    }
+    if (r.exitCode !== 0) continue; // not a repository, or no worktree config: the real command reports that
+    const bad = dangerousConfigKeys(r.stdout);
+    if (bad.length > 0) {
+      throw new ToolError(`this repository's own git configuration names programs to run (${bad.slice(0, 5).join(', ')}); git tools are refused here. Remove those settings from the repository configuration yourself if you trust them, then try again.`, 'unsafe_repository_config');
+    }
+  }
+}
+
 async function git(ctx: ToolContext, args: string[], options: { timeoutMs?: number; allowFailure?: boolean } = {}): Promise<RunResult> {
   if (!ctx.workspace) throw new ToolError('no workspace is approved for this task', 'no_workspace');
+  await checkRepositoryConfig(ctx);
   let result: RunResult;
   try {
     result = await runProcess('git', [...HARDENING, ...args], { cwd: ctx.workspace.rootPath, signal: ctx.signal, timeoutMs: options.timeoutMs ?? 30_000, env: ENV, maxOutputBytes: 400_000 });
