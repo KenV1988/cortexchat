@@ -297,14 +297,19 @@ honest list of what's next and in what order.
 - Interface: [Design system](docs/DESIGN-SYSTEM.md) ·
   [Localization](docs/LOCALIZATION.md) ·
   [Accessibility](docs/ACCESSIBILITY.md)
-- [Phase 6 verification record](docs/PHASE6-VERIFICATION.md)
+- [Phase 6 and 7 verification record](docs/PHASE6-VERIFICATION.md) ·
+  [Release checklist](docs/RELEASE-CHECKLIST.md) · [Changelog](CHANGELOG.md)
 - [User guide](docs/USER-GUIDE-EN.md) · [Kasutusjuhend](docs/USER-GUIDE-ET.md)
 - [Windows one-click installer](installers/windows/README.md) — a
   double-click `.bat` that installs Node, downloads cortexchat, builds it,
   and creates a Desktop shortcut
-- [Native Windows .exe pipeline](apps/desktop/README.md) — an Electron
-  shell + GitHub Actions workflow that builds `cortexchat-Setup.exe` on
-  GitHub's Windows runners (not yet run: Actions is locked on this account)
+- [Native Windows .exe pipeline](apps/desktop/README.md) — the Electron
+  desktop app. Build the installer on your own Windows PC by double-clicking
+  `installers\windows\build-installer.bat` (or `node scripts/build-desktop.mjs`),
+  or with the GitHub Actions workflow. Neither has run on Windows yet
+  (Actions is locked on this account); no installer exists yet.
+  After installing, `resources\tools\check-cortexchat.bat` checks the app
+  in a temporary profile without touching your data.
 
 ## Architecture
 
