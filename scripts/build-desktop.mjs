@@ -17,8 +17,9 @@
  *   node scripts/build-desktop.mjs --skip-install  reuse installed dependencies
  *
  * It needs no administrator rights, changes no system setting, and writes
- * only inside this repository (dist-deploy/, apps/desktop/dist*). It never
- * touches an installed CortexChat or its data in %APPDATA%.
+ * only inside this repository (dist-deploy/, apps/desktop/dist*) and
+ * electron-builder's own download cache (%LOCALAPPDATA%\electron-builder).
+ * It never touches an installed CortexChat or its data in %APPDATA%.
  *
  * Native modules: every native module in the bundle uses Node-API, so one
  * binary loads in Node and in Electron. better-sqlite3 (13+) ships those
@@ -33,6 +34,8 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { choosePnpm } from './lib/pnpm.mjs';
+import { WIN_CODE_SIGN, appBuilderExpects, electronBuilderCacheDir, prepareWinCodeSign, sevenZipArgs } from './lib/win-code-sign.mjs';
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const DESKTOP = path.join(REPO, 'apps', 'desktop');
@@ -95,15 +98,11 @@ if (major < 22) fail(`Node.js ${process.versions.node} is too old; install Node.
 console.log(`Node.js ${process.versions.node}`);
 
 const wantedPnpm = JSON.parse(fs.readFileSync(path.join(REPO, 'package.json'), 'utf8')).packageManager?.replace(/^pnpm@/, '') ?? '9.12.0';
-// pnpm through corepack (bundled with Node) needs no global install and no administrator rights.
-let PNPM = ['pnpm'];
-const direct = capture('pnpm', ['--version']);
-if (!direct || !direct.startsWith(wantedPnpm.split('.')[0] + '.')) {
-  const viaCorepack = capture('corepack', [`pnpm@${wantedPnpm}`, '--version'], { env: { ...process.env, COREPACK_ENABLE_DOWNLOAD_PROMPT: '0' } });
-  if (!viaCorepack) fail(`pnpm ${wantedPnpm} is not available. Run: corepack enable  (or: npm install -g pnpm@${wantedPnpm})`);
-  PNPM = ['corepack', `pnpm@${wantedPnpm}`];
-  console.log(`pnpm ${viaCorepack} (through corepack)`);
-} else console.log(`pnpm ${direct}`);
+// pnpm from PATH, corepack or npx: no global install and no administrator rights (scripts/lib/pnpm.mjs).
+const found = choosePnpm(capture, wantedPnpm);
+if (!found) fail(`pnpm ${wantedPnpm} is not available (not on PATH, and neither corepack nor npx could start it). Run: npm install -g pnpm@${wantedPnpm}`);
+const PNPM = found.command;
+console.log(`pnpm ${found.version}${found.via === 'PATH' ? '' : ` (through ${found.via})`}`);
 const pnpm = (args, opts) => run(PNPM[0], [...PNPM.slice(1), ...args], { ...opts, env: { COREPACK_ENABLE_DOWNLOAD_PROMPT: '0', ...(opts?.env ?? {}) } });
 
 if (!capture('npm', ['--version'])) fail('npm was not found (it comes with Node.js).');
@@ -218,6 +217,7 @@ if (!DIR_ONLY && TARGET !== 'win32') fail('an installer is built for Windows onl
 const builderTarget = DIR_ONLY ? ['--dir', ...(CROSS_WIN ? ['--win', '--x64'] : [])] : ['--win', 'nsis', '--x64'];
 step(DIR_ONLY ? 'Packaging the unpacked application' : `Building the Windows installer (unsigned${CROSS_WIN ? ', cross-built on ' + process.platform : ''})`);
 for (const d of ['dist', 'dist-old']) fs.rmSync(path.join(DESKTOP, d), { recursive: true, force: true });
+if (WIN) await prepareWindowsTools();
 run('npx', ['--no-install', 'electron-builder', ...builderTarget, '--publish', 'never'], { cwd: DESKTOP, env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' } });
 if (ALSO_VERSION && !DIR_ONLY) {
   step(`Building a second installer with version ${ALSO_VERSION} (upgrade test)`);
@@ -244,6 +244,31 @@ console.log(`SHA-256:   ${hash}`);
 console.log(`Checksum file: ${path.join(DESKTOP, 'dist', 'SHA256SUMS.txt')}`);
 console.log('\nThis is an UNSIGNED development build. Windows SmartScreen will warn before it runs.');
 if (CROSS_WIN) console.log(`It was built on ${process.platform}. It has not run on Windows until someone installs and checks it there.`);
+
+/**
+ * Unpacks electron-builder's winCodeSign tools without their macOS symbolic links,
+ * which Windows cannot create without administrator rights or Developer Mode
+ * (scripts/lib/win-code-sign.mjs). Same archive, same SHA-512 check as electron-builder.
+ */
+async function prepareWindowsTools() {
+  const appBuilder = path.join(DESKTOP, 'node_modules', 'app-builder-bin', 'win', 'x64', 'app-builder.exe');
+  if (!appBuilderExpects(appBuilder)) {
+    console.log(`electron-builder no longer expects ${WIN_CODE_SIGN.name} with the pinned checksum; leaving its download to electron-builder.`);
+    return;
+  }
+  const sevenZip = path.join(DESKTOP, 'node_modules', '7zip-bin', 'win', 'x64', '7za.exe');
+  if (!fs.existsSync(sevenZip)) fail(`7-Zip from electron-builder was not found (${sevenZip})`);
+  try {
+    const r = await prepareWinCodeSign({
+      cacheDir: electronBuilderCacheDir(),
+      extract: (archive, out) => spawnSync(sevenZip, sevenZipArgs(archive, out), { stdio: ['ignore', 'ignore', 'inherit'] }).status === 0,
+      log: (m) => console.log(m),
+    });
+    if (r.status === 'present') console.log(`${WIN_CODE_SIGN.name}: already in electron-builder's cache`);
+  } catch (error) {
+    fail(`${error.message}. Check the internet connection to github.com and run this file again.`);
+  }
+}
 
 /**
  * For a cross-build: puts the target's variant of each platform-specific

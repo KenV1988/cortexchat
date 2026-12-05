@@ -22,7 +22,9 @@ Classifications:
 | PERSONAL BETA | Release candidate + real Ollama checks (`check-cortexchat.bat`) pass on the owner's Windows 11 PC; a week of daily use without data loss | Not reached |
 | LOCAL PRODUCTION RELEASE | Beta + signed installer, release notes, known limitations accepted | Not reached |
 
-There is **no installer file** and no download link at this time.
+An **unsigned installer built on the owner's PC** exists locally
+(`CortexChat-Setup-0.6.0.exe`, SHA-256 in `PHASE6-VERIFICATION.md`); it is
+not published and there is no download link. It has not been installed yet.
 
 ## Capabilities
 
@@ -53,7 +55,7 @@ There is **no installer file** and no download link at this time.
 | Start-up / shutdown lifecycle, single instance, port conflicts, Ollama ownership | Verified (desktop unit tests, Linux Electron self-test) | Windows unverified |
 | Resource monitoring in Settings | Implemented; shown from `GET /api/system` | Pre-flight checks, not OS caps; figures not checked against Windows Task Manager |
 | Data preservation (additive migrations, uninstall keeps data) | Verified (migrations, tests) / Unverified (uninstaller) | |
-| Local Windows build launcher | Verified on Linux (`--dir`, Electron 45.6.1) | Not run on Windows; checks Node 22 x64, pnpm, disk, Git, download hosts; no compiler needed |
+| Local Windows build launcher | Run on Windows 11 (owner's PC, Node 26), 2026-12-05 | Four Windows defects fixed (pnpm without corepack, better-sqlite3 compile, winCodeSign symbolic links, NSIS Estonian warning); steps 1–7 ran in the launcher, step 8 was repeated alone; one end-to-end launcher run with all fixes still to do (`PHASE6-VERIFICATION.md`) |
 | Supported Electron (45.6.1) with better-sqlite3 13.2.0 (Node-API) | Verified on Linux (tests, packaged self-test) | Windows unverified |
 | Windows cross-build from Linux | Blocked | Needs a working Wine; Wine aborts at start in the cloud container |
 | Real-model performance diagnostics (`verify-runtime.mjs`) | Written | Not run against a real model |

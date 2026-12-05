@@ -36,6 +36,9 @@
     "vitest": "^2.1.4"
   },
   "pnpm": {
+    "neverBuiltDependencies": [
+      "better-sqlite3"
+    ],
     "overrides": {
       "sharp": "^0.35.6",
       "postcss": "^8.5.23",

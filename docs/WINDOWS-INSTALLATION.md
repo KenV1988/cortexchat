@@ -21,8 +21,9 @@ same build script (`scripts/build-desktop.mjs`).
 What you need once (no administrator rights for CortexChat itself):
 
 - [Node.js 22 LTS](https://nodejs.org), the **x64** installer from
-  nodejs.org (22 is the minimum). pnpm is taken from Node's own `corepack`,
-  nothing to install.
+  nodejs.org (22 is the minimum). pnpm is taken from PATH, from Node's own
+  `corepack` (Node 22–24), or through `npx pnpm@<pinned version>` (Node 25
+  and newer, which no longer ship corepack); nothing to install.
 - About 6 GB of free disk space and an internet connection for the first
   build (it downloads packages from registry.npmjs.org and Electron from
   github.com; the launcher checks both can be reached).

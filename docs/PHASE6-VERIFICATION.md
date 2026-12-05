@@ -258,3 +258,64 @@ that explanation. GitHub Actions remains blocked by the billing lock.
 - `check-cortexchat.ps1`: rewritten with per-check statuses, a restart in
   the same temporary profile and a grouped summary. Not parsed or run by
   PowerShell (not available here).
+
+## First Windows build on the owner's PC, 2026-12-05
+
+Windows 11 Pro (build 26300), x64, Node.js 26.13.0, branch
+`ccr-677f3a7e-5snbhh` from commit `0ebc167`, launcher
+`installers\windows\build-installer.bat`.
+
+### Defects found and fixed
+
+| Step | What happened | Fix | Regression test |
+| --- | --- | --- | --- |
+| 1 Prerequisites | Node 25+ ships no corepack; "pnpm 9.12.0 is not available" | `scripts/lib/pnpm.mjs`: PATH, then corepack, then `npx --yes pnpm@<pinned>` | `buildconfig.test.js` (pnpm) |
+| 2 Install | pnpm ran `node-gyp rebuild` for better-sqlite3 (it has a `binding.gyp`, despite `"gypfile": false` and its shipped `prebuilds/`); MSVC lacked the ClangCL toolset Node 26 headers ask for | `pnpm.neverBuiltDependencies: ["better-sqlite3"]`; lockfile unchanged | `buildconfig.test.js` (fails without the fix) |
+| 8 Package | electron-builder could not unpack winCodeSign: two macOS symbolic links need administrator rights or Developer Mode | `scripts/lib/win-code-sign.mjs`: same URL, same SHA-512 as app-builder, unpacked without `darwin/` into electron-builder's cache | `buildconfig.test.js` (6 tests) |
+| 8 Package | makensis `-WX`: Estonian.nsh has no MultiUser strings | `nsis.warningsAsErrors: false` | `buildconfig.test.js` (NSIS) |
+
+No Windows setting, Developer Mode, administrator right or security policy
+was changed.
+
+### How the installer that exists was produced
+
+- Steps 1–7 ran in the launcher (run 3/4); step 8 was then repeated alone
+  (`npx --no-install electron-builder --win nsis --x64 --publish never`,
+  as the script runs it) after the NSIS fix, and `SHA256SUMS.txt` was
+  written as the script writes it. The full launcher has not yet run end to
+  end with all four fixes in one pass.
+- winCodeSign for this installer came from a cache entry unpacked **by
+  hand** (7-Zip, `-xr!darwin`) from an archive electron-builder had
+  downloaded and verified. The automated preparation was tested
+  separately: a real download into an empty temporary cache, SHA-512
+  matched, unpacked without error, second run downloaded nothing; it was
+  not the path this installer was built with.
+- The npx pnpm fallback was tested with global pnpm and corepack both
+  absent from PATH: it found pnpm 9.12.0.
+
+### Result
+
+- `apps\desktop\dist\CortexChat-Setup-0.6.0.exe`, 310,843,721 bytes
+  (296.4 MB), SHA-256
+  `e7750ae43cff328f847d0efbeef3b83e2e7d9bc05f788a5d7295f92a87eeac62`
+  (Node and `certutil` agree; matches `SHA256SUMS.txt`). Unsigned.
+- Installer stub is x86 (normal for NSIS); `CortexChat.exe` is x64
+  (PE machine 0x8664).
+- Contents read from the installer itself (7-Zip): 30,966 files, 1.46 GB
+  unpacked; `resources\app.asar`, the web bundle with `.next`, Next.js and
+  the nine `@cortexchat` packages, better-sqlite3 `prebuilds\win32-x64.node`
+  and **no** compiled `build\Release` copy, sharp `win32-x64`, and
+  `resources\tools\` with `check-cortexchat.bat`, `check-cortexchat.ps1`,
+  `cortexchat-diagnostics.ps1`, `verify-runtime.mjs`.
+- The build step loaded the bundle's better-sqlite3 in Electron 45.6.1 and
+  the workspace copy in Node 26.
+- NSIS warnings, from recompiling the recorded script with the same
+  defines and a dummy payload (makensis output is not kept on success):
+  exactly 5 in each pass, all `MULTIUSER_*` strings missing for Estonian
+  (English text used on the "Choose Users" page). No other warning.
+- Cosmetic: the bundle contains an empty `web\dist-deploy\web\node_modules`
+  folder tree (no files) left by an earlier failed install.
+- Desktop tests: 50 of 50 pass (`node --test apps/desktop/test/*.test.js`).
+
+Not yet done at this point: installation, first start, the installation
+check, real-model checks.

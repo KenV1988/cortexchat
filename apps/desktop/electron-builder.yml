@@ -53,6 +53,12 @@ nsis:
   runAfterFinish: true
   license: ../../LICENSE
   installerLanguages: [en_US, et_EE]
+  # NSIS 3.0.4.1's Estonian.nsh has no MultiUser strings ("Choose Users" page,
+  # compiled into every per-user assisted installer). NSIS then uses the English
+  # text and prints a !warning, which electron-builder's default -WX turns into
+  # a build error. Warnings are still printed in the build log; dropping Estonian
+  # instead would break the EN/ET parity rule. Found on the first Windows build.
+  warningsAsErrors: false
   multiLanguageInstaller: true
   displayLanguageSelector: true
   installerIcon: build/icon.ico

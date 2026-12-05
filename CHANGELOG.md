@@ -87,6 +87,18 @@ published as a release.
   folder and lock.
 - The installer/uninstaller test scripts refuse to run outside a throw-away
   GitHub-hosted runner.
+- Fixed on the first real Windows 11 build (Node 26): pnpm compiled
+  better-sqlite3 from source despite its shipped Node-API binary and failed
+  without a matching C++ toolset (now `pnpm.neverBuiltDependencies`);
+  Node 25+ no longer ships corepack, so pnpm is also started through
+  `npx pnpm@<pinned>`; electron-builder's winCodeSign archive holds two macOS
+  symbolic links Windows cannot create without administrator rights or
+  Developer Mode, so the build now unpacks it itself, after the same SHA-512
+  check, without them (`scripts/lib/win-code-sign.mjs`); NSIS's Estonian
+  language file lacks the "Choose Users" page strings, which electron-builder's
+  warnings-as-errors made fatal (`nsis.warningsAsErrors: false`; the English
+  text is used on that page, the warning still printed). Regression tests in
+  `apps/desktop/test/buildconfig.test.js`.
 
 ### Not verified
 - Nothing in this section has run on Windows; GitHub Actions is blocked by
