@@ -56,9 +56,17 @@ Summary of what it requires:
   earlier version; numbers in an analysis are computed by the application,
   never by a model; a stand-in web or model result is never evidence about
   the real internet or a real model.
-- Follow `DEVELOPMENT-ROADMAP.md` (nine phases; Phase 5 is built, Phase 6 —
-  the professional Windows desktop application with a modernised,
-  localised interface — is next) and stay inside the current phase. The real-hardware
-  verification backlog does not block later phases.
+- Desktop builds (`docs/DESKTOP.md`, `docs/WINDOWS-INSTALLATION.md`):
+  `scripts/build-desktop.mjs` is the one build path (CI and
+  `installers/windows/build-installer.bat`); the Electron build of
+  better-sqlite3 goes into the bundle only, and the workspace copy must keep
+  loading in Node. Never tell a user to run `scripts/verify-windows/*.ps1`
+  on their own PC; `installers/windows/check-cortexchat.bat` is the
+  non-destructive check.
+- Follow `DEVELOPMENT-ROADMAP.md` (nine phases; Phase 6 — the Windows
+  desktop application and interface — is implemented, Phase 7 — release
+  preparation — is current; `docs/RELEASE-CHECKLIST.md` holds the release
+  gates) and stay inside the current phase. The real-hardware verification
+  backlog does not block later phases.
 - Make the smallest correct change, do not weaken tests, and report only
   verification that was actually run.

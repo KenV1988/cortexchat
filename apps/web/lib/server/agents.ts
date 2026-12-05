@@ -405,7 +405,8 @@ export async function connectMcpServer(server: McpServerRecord): Promise<McpServ
     const offline = isLocalOnly();
     const exec = getExecutionRouter();
     await exec.probe();
-    if (offline && !exec.networkIsolationAvailable) {
+    // An MCP server has no workspace, so only the network-namespace backend can isolate it (not bubblewrap or a container).
+    if (offline && !exec.standaloneNetworkIsolationAvailable) {
       await getMcpManager().disconnect(server.id);
       return store.updateMcpServer(server.id, { lastError: `not started: offline mode is on and this computer cannot start a program without network access (${exec.unavailableReason})` }) ?? server;
     }

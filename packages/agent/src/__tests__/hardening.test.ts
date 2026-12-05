@@ -68,7 +68,8 @@ describe('execution backends', () => {
   it('offline: a program runs only inside real network isolation, and cannot open a connection there', async () => {
     const router = new ExecutionRouter();
     await router.probe();
-    if (!router.networkIsolationAvailable) {
+    // No workspace is named, so only the network-namespace backend qualifies (bubblewrap and containers need a workspace).
+    if (!router.standaloneNetworkIsolationAvailable) {
       // Machines without the mechanism must refuse instead of running unconfined.
       await expect(router.run(process.execPath, ['-e', '1'], { cwd: process.cwd(), timeoutMs: 5_000 }, { offline: true, tainted: false, needsNetwork: false })).rejects.toMatchObject({ code: 'offline_no_isolation' });
       return;
@@ -103,8 +104,19 @@ describe('execution backends', () => {
     await router.probe();
     const chosen = router.choose({ offline: false, tainted: true, needsNetwork: false });
     // Phase 6: without isolation the program is refused, no longer run as an ordinary process.
-    if (router.networkIsolationAvailable) expect('backend' in chosen && chosen.backend.id).toBe('isolated_process');
+    if (router.standaloneNetworkIsolationAvailable) expect('backend' in chosen && chosen.backend.id).toBe('isolated_process');
     else expect(chosen).toMatchObject({ code: 'isolation_unavailable' });
+  });
+
+  it('regression: with only a full backend (bubblewrap) working, a program without a workspace is not reported as isolatable', async () => {
+    // A machine where bubblewrap works but a plain network namespace does not (seen in a container).
+    const bwrapOnly = { id: 'bwrap', label: 'bubblewrap', controls: {}, boundary: 'namespace', probe: async () => ({ ok: true as const }), run: async () => { throw new Error('not used'); } } as unknown as ConstructorParameters<typeof ExecutionRouter>[2] extends { full?: (infer B)[] } ? B : never;
+    const router = new ExecutionRouter(new LocalProcessBackend(), new LinuxNetworkIsolatedBackend('win32'), { full: [bwrapOnly] });
+    await router.probe();
+    expect(router.networkIsolationAvailable).toBe(true); // an agent task, which always has a workspace, can be isolated
+    expect(router.standaloneNetworkIsolationAvailable).toBe(false); // an MCP server cannot: it would be refused on start
+    expect(router.choose({ offline: true, tainted: false, needsNetwork: false })).toMatchObject({ code: 'offline_no_isolation' });
+    expect('backend' in router.choose({ offline: true, tainted: false, needsNetwork: false, workspaceRoot: '/tmp/ws' })).toBe(true);
   });
 });
 

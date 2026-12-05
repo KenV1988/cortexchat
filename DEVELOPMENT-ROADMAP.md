@@ -170,11 +170,16 @@ All have a regression test that fails without the fix.
 | --- | --- | --- |
 | **Nothing was run on Windows.** The Windows workflow (`.github/workflows/windows-desktop.yml`) was refused by GitHub: account locked for billing | Installer, upgrade, uninstall, DPAPI credential storage, tray, start with Windows, Ollama management and the diagnostics script are unverified on Windows | Clear the GitHub billing lock and run the workflow, or follow `docs/WINDOWS-INSTALLATION.md` on the PC |
 | The installer is unsigned | Windows SmartScreen warns on first run | Code-signing certificate before a public release (Phase 7) |
-| Memory, Projects, Agents and Research pages keep their Phase 5 layout | Translated in parts only, older look | Phase 6 follow-up |
-| Revising a generated file by asking in the chat is not built | A new version is made from the Files page only | Phase 6 follow-up |
-| No math rendering; long conversations are not windowed (2,000 messages ≈ 89k page elements) | Formulas shown as text; very long chats are slow | Phase 7 |
 | Speech input/output and local image generation are not implemented | — | Phase 7 backlog |
 | Many server errors carry no error code yet | The UI falls back to a status-based sentence | Phase 6 follow-up |
+
+| Defect / limit (Phase 7 so far) | Impact | Planned |
+| --- | --- | --- |
+| Electron 42 is one line older than the three majors Electron supports | Fewer upstream security fixes than 43–45 | Move up when better-sqlite3 publishes a Windows build for Electron 43+ (no compiler needed then) |
+| Agent plan steps keep the status "pending" after the task finishes | The plan shows "0 of 3 done" on a completed task; the timeline and outcome are correct | Runner should record step completion (`packages/agent`) |
+| A project's compiled summary has English headings ("Decisions:", "Open tasks:") | Shown untranslated on the Estonian project page | Localise `compileProjectSummary` |
+| Conversations over 40 messages render only nearby messages | Screen-reader browse mode and Ctrl+F see only those; Ctrl+Shift+F searches all | Inherent to windowing; documented |
+| A generated file is revised by regenerating it from its stored description | Not native editing; numbers the model typed are marked as not calculated by the application | By design |
 
 | Defect / limit (Phase 5) | Impact | Planned |
 | --- | --- | --- |
@@ -184,9 +189,9 @@ All have a regression test that fails without the fix.
 | The parser's memory limit is not applied when Node is started with a global heap option (`NODE_OPTIONS=--max-old-space-size`) | Only the time and size limits bound a parse then; reported in Settings and diagnostics | Phase 6: parse in a child process |
 | Image generation is not implemented | Only the provider interface exists; the app says so | When a verified local provider exists |
 | Instruction-like text in pages and documents is flagged by bounded patterns (34 of 36 in the benchmark) | A flag can be missed; the protection is structural (such text can never start a tool or grant a permission), not the flag | Inherent |
-| Document keyword search misses some Estonian forms: consonant gradation ("kauba" / "kaupa") and verbal nouns among many similar documents (1 of 3 in the benchmark) | Lower recall for those questions without an embedding model | Phase 7 |
+| Document keyword search connects only word forms, not synonyms or translations ("eelmisele versioonile" vs "previous release") | One benchmark question stays missed; gradation, verbal nouns and particle verbs are now matched (recall@5 0.984 at 2,000 distractors) | Meaning search with a real embedding model |
 | The document relevance bar still lets 8 of 40 unanswerable questions through when every subject word occurs somewhere | Loosely related passages can be supplied; the "no evidence" rule is then left to the model | Phase 7, with meaning search |
-| Irregular Estonian forms in memory still reach recall 0.75 (6 of 8); precision in that category fell to 0.67 after 16 personal memories were added to the benchmark | Unchanged recall for those words | Phase 7 |
+| Irregular Estonian forms in memory reach recall 0.875 (7 of 8), precision 0.70; different words for the same thing ("amet" / "arhitekt") are not connected | One benchmark question stays missed | Meaning search with a real embedding model |
 | Vector search over documents is not benchmarked | Needs a real embedding model; with the stand-in its order is arbitrary | §7 |
 | PDF headings are recognised from font size and PDF tables are kept as lines of text | Structure of complex PDFs is approximate; stated as a warning on each PDF | Phase 7 |
 | Handwriting, photographed or skewed scans are not measured | OCR figures apply to clean printed text only | — |

@@ -138,6 +138,15 @@ backups, `secrets.json`, `desktop-settings.json`, `window-state.json`,
 `services.json`, `logs`, and an optional `.env` for settings. Updating or
 uninstalling does not touch it.
 
+## Building and versions
+
+The shell runs on **Electron 42.11.18** with **better-sqlite3 12.11.1**.
+`scripts/build-desktop.mjs` builds it (CI and the local Windows launcher);
+`apps/desktop/README.md` lists the steps and why Electron is on the 42
+line. `--cortexchat-profile=<existing absolute folder>` starts the app with
+a separate data folder and its own single-instance lock; the installation
+check uses it so it never touches the user's data.
+
 ## Tests
 
 ```bash

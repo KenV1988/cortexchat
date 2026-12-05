@@ -211,9 +211,19 @@ export class ExecutionRouter {
     this.windows = await detectWindowsMechanisms();
   }
 
-  /** Whether a process can be started without network access on this machine. False until probed. */
+  /** Whether an agent task's program (always run in its workspace) can be started without network access. False until probed. */
   get networkIsolationAvailable(): boolean {
     return this.isolatedOk === true || this.full !== undefined;
+  }
+
+  /**
+   * Whether a program that has no workspace (an MCP server) can be started
+   * without network access: only the network-namespace backend can do that;
+   * the full backends need a workspace folder to confine the program to.
+   * False until probed.
+   */
+  get standaloneNetworkIsolationAvailable(): boolean {
+    return this.isolatedOk === true;
   }
 
   /** Whether a process can be confined to the workspace on this machine. False until probed. */

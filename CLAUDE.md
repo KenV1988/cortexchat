@@ -13,8 +13,10 @@ and calculations, `docs/PHASE5-BENCHMARKS.md` what was measured for them,
 `docs/DESKTOP.md`, `docs/WINDOWS-INSTALLATION.md`, `docs/BACKUP-RESTORE.md`
 and `docs/EXECUTION-ISOLATION.md` describe the desktop app,
 `docs/DESIGN-SYSTEM.md`, `docs/LOCALIZATION.md` and `docs/ACCESSIBILITY.md`
-the interface, `docs/PHASE6-VERIFICATION.md` what was run for Phase 6,
-and `docs/SECURITY.md` is the threat model.
+the interface, `docs/PHASE6-VERIFICATION.md` what was run for Phases 6
+and 7, `docs/RELEASE-CHECKLIST.md` the release gates and what is
+verified, `CHANGELOG.md` what changed, and `docs/SECURITY.md` is the
+threat model.
 
 ## Permanent product requirements
 
@@ -62,7 +64,7 @@ packages/artifacts   Generated files (docx, xlsx, pptx, pdf, text formats, chart
 packages/eval        Evaluation tasks, graders and runner (`pnpm eval`); developer tool, not used by the app
 config/models.yaml   Model catalog — descriptions and the hosted ladder; installed models are read live
 installers/windows   One-click .bat installer, start/stop/autostart scripts, diagnostics script
-scripts              verify-runtime.mjs (real-runtime check), dev/mock-ollama.mjs (stand-in model runtime), dev/mock-web.mjs (stand-in for the web), e2e/phase5.mjs + phase5-ui.cjs (end-to-end run on the built app), verify-windows/*.ps1 (installer and real-Ollama checks for the Windows runner; they uninstall CortexChat, never run them on a PC in use)
+scripts              verify-runtime.mjs (real-runtime check), dev/mock-ollama.mjs (stand-in model runtime), dev/mock-web.mjs (stand-in for the web), e2e/phase5.mjs + phase5-ui.cjs (end-to-end run on the built app), build-desktop.mjs (the one desktop build path: CI and installers/windows/build-installer.bat), verify-windows/*.ps1 (installer and real-Ollama checks for the Windows runner; they uninstall CortexChat and refuse to run outside a GitHub-hosted runner — on a PC in use, run installers/windows/check-cortexchat.bat instead)
 ```
 
 ## Commands
@@ -85,6 +87,7 @@ pnpm verify:runtime --app <url> --agent   # adds one small real agent task in a 
 pnpm bench:documents [--all]           # extraction, OCR, hostile files, keyword retrieval, citations (no model); criteria in packages/documents/src/benchmark
 pnpm bench:research                    # URL policy, fetch limits, page safety, providers (local fixtures, no internet, no model); criteria in packages/research/src/benchmark
 pnpm bench:artifacts                   # generated files reopened by independent readers, exact analysis; criteria in packages/artifacts/src/benchmark
+node scripts/build-desktop.mjs --dir     # desktop app, unpacked (any OS); without --dir on Windows: the installer + SHA256SUMS.txt
 node scripts/e2e/phase5.mjs --ui       # end to end on the BUILT app (pnpm build + web build first); stand-in model runtime and web; --ui needs Playwright
 ```
 
@@ -218,6 +221,13 @@ The web server is started through `apps/web/scripts/start.mjs` (`pnpm dev`,
   new variable is introduced.
 - **Don't add `apps/desktop` to `pnpm-workspace.yaml`;** it is excluded on
   purpose to keep Electron out of normal installs.
+- **The desktop bundle gets its own native modules.** `build-desktop.mjs`
+  deploys the web app with real copies in a flat layout and places the
+  Electron build of better-sqlite3 in the bundle only; the workspace copy
+  must keep loading in Node (the script checks both). Do not run
+  `@electron/rebuild` against the bundle: it walks up into the workspace.
+  Electron stays on a line for which better-sqlite3 publishes a Windows
+  build, so building needs no C++ compiler.
 - Windows is a supported target (`installers/windows`, the desktop build).
   Check that script or path changes still work there.
 - **Network access is off by default.** The app answers only on

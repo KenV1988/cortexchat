@@ -128,6 +128,11 @@ for (const pkg of ['@cortexchat/documents', '@cortexchat/research', '@cortexchat
   // Packages with an "exports" map do not export package.json, so look for the installed folder itself.
   if (!fs.existsSync(path.join(DEPLOY, 'node_modules', ...pkg.split('/'), 'package.json'))) fail(`the bundle is missing ${pkg}`);
 }
+// Text recognition language data is bundled, never downloaded at run time.
+for (const lang of ['eng', 'est']) {
+  const dir = path.join(DEPLOY, 'node_modules', '@tesseract.js-data', lang, '4.0.0_best_int');
+  if (!fs.existsSync(path.join(dir, `${lang}.traineddata.gz`))) fail(`the bundle is missing the text recognition data for ${lang}`);
+}
 console.log('Bundle complete.');
 
 // ---------- desktop shell ----------
