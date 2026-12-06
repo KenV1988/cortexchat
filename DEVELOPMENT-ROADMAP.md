@@ -7,9 +7,9 @@ are in [`CLAUDE.md`](CLAUDE.md) ("Permanent product requirements").
 Status words used here: **done** = implemented and verified as described;
 **partly** = works, with the stated limit; **not started**.
 
-Last updated: 2026-12-04 (end of Phase 5 development; real-model, real
-internet and Windows verification outstanding — see §7 "Verification
-backlog").
+Last updated: 2026-12-06 (personal beta 0.6.4 accepted on Windows with the
+real local model; Phase 8 planned in docs/PHASE8-PLAN.md, not started).
+Older rows below keep their wording from when they were written.
 
 ## 1. Current implementation status
 
@@ -21,7 +21,7 @@ backlog").
 | 4 | Advanced reasoning, autonomous agents and tool execution | **partly** — implemented, covered by automated tests, a control benchmark with a scripted model and an end-to-end run of the built app against the stand-in; **no real model has driven an agent task**, nothing was run on Windows, and programs are not sandboxed (§3, §7) |
 | 5 | Document intelligence, knowledge collections, vision, internet research and artifact generation | **partly** — implemented, covered by automated tests, five benchmarks with criteria fixed beforehand and an end-to-end run of the built app (with a browser) against stand-ins for the model runtime and the web; **no real model has answered from a document, seen a picture or written a research report, no real website or search service was contacted**, nothing was run on Windows, folder sync is on request only and image generation is not implemented (§3, §7) |
 | 6 | Professional Windows desktop application, complete UI/UX modernization and localization | **partly** — implemented: design system and every page including Memory, Projects, Agents and Research rebuilt on it, English and Estonian throughout, desktop app (Electron, now 45.6.1) with installer configuration, credential storage, backup and restore, folder watching, parse and execution isolation; passes all automated checks, the browser end-to-end run (94/94) and a Linux Electron self-test, all against stand-ins; **nothing was run on Windows** (GitHub Actions blocked by a billing lock; the local build launcher has not been run on Windows). See `docs/PHASE6-VERIFICATION.md` |
-| 7 | Optimization and local production release | **in progress** — release preparation done on Linux: chat math, titles, windowed long conversations, copy; file revision in words; Estonian retrieval; security audit fixes; local Windows build launcher and non-destructive installation check; Electron 45.6.1 with better-sqlite3 13 (no compiler); real-model performance diagnostics and a two-phase memory evaluation (written, not run on a real model); plan-step, project-summary and timeline language fixes; release checklist (`docs/RELEASE-CHECKLIST.md`), `CHANGELOG.md`. Gate reached: **development build**. No installer exists yet |
+| 7 | Optimization and local production release | **done for the personal beta** — desktop 0.6.4 built, installed and checked on the owner's Windows 11 PC with the real local model (`docs/PHASE6-VERIFICATION.md`, tag `v0.6.4-personal-beta`): exact-value recall, Estonian and English reply language decided by the application, extraction fixes, Windows agent and document fixes, test profiles that cannot open real data. Remaining limits are those of the 4B model (Estonian quality, facts, occasional missed extraction) and are listed, not hidden. Not code-signed; not a public release |
 | 8 | Remote access and cloud infrastructure | not started |
 | 9 | Commercial SaaS platform | not started |
 

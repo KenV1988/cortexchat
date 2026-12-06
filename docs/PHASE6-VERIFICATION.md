@@ -820,3 +820,40 @@ Replies were in Estonian but often ungrammatical ("Terde! Kuidas ma saan
 sind tänema?"), and facts can be wrong ("Eesti pealinn on Tartu", "Eesti
 pealinna on Helsinki" for Finland's capital). These are limits of the 4B
 model.
+
+## Desktop 0.6.4 installed on the owner's PC, 2026-12-06 — personal beta
+
+### Installer (`node scripts/build-desktop.mjs --fast-compression`, commit `2a55d76`)
+
+`apps/desktop/dist/CortexChat-Setup-0.6.4.exe`, 386,355,213 bytes, SHA-256
+`c091cc98da102f924cedd45dffbd333de818f7c44e53186c6fb969ef1264fc7d`; `7za t`
+OK, 18,885 files; x64; `prebuilds/win32-x64.node` present, no
+`build/Release`; `replyLanguage.js` and the profile guard present in the
+bundle. Build 539 s.
+
+### Upgrade (owner's standing approval)
+
+Backup to `%USERPROFILE%\CortexChat-backups\before-0.6.4-20261206-091401`
+(integrity ok). Silent install 378.5 s; 0.6.4.0. Real data identical to the
+backup after the install and again after all checks.
+
+### Installed checks (fresh test profile, real model)
+
+| Check | Result |
+| --- | --- |
+| `--cortexchat-profile` naming a missing folder | refused, exit 2, nothing started, real profile untouched |
+| Test profile window title | "CortexChat - TEST PROFILE (accept064-profile)" |
+| Start-up (fresh profile) | health, model and embeddings at 52 s; restart 10 s |
+| Reply language, 23 short ET/EN messages | 23 / 23, no rewrite needed, median 3.4 s |
+| Exact values, deletion, isolation, routing | 18 / 18 (application answers 18–53 ms, no model) |
+| Automatic extraction EN, ET | stored, both; ET in the second script stored as an English paraphrase labelled `inferred` (known limit, see 0.6.2) |
+| Identifier (host, port) | kept exactly |
+| Memory commands EN, ET | each stored once |
+| Ordinary chat while 5 extraction jobs queued | 1.5 s and 1.9 s (idle 1.7 s) |
+| Shutdown and restart | clean (0.6 s, backend exit 0); 17 / 17 memories and the setting kept |
+| Ollama | listening on 127.0.0.1:11434 only |
+
+Personal beta accepted on this record. Model limitations that remain are
+listed in `CHANGELOG.md` (0.6.3, 0.6.4) and above: the quality of the 4B
+model's Estonian, wrong facts, an occasional missed extraction, and Estonian
+statements sometimes stored as English paraphrases (`inferred`).
