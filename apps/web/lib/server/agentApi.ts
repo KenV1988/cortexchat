@@ -6,6 +6,7 @@ import { eq } from 'drizzle-orm';
 import { z } from 'zod';
 import { agentRecovery, getAgentStore, getMcpManager, getToolRegistry, isTaskActive, pumpAgents } from './agents';
 import { getDb } from './db';
+import { mayCrossProjects, mayReadInto } from './access';
 import { PublicError } from './http';
 import { getProjectStore } from './memory';
 import { getDocumentStore } from './knowledge';
@@ -79,6 +80,10 @@ export function createTask(input: CreateTaskInput): AgentTask {
     if (!row) throw new PublicError('conversation not found', 404);
     // A task started from a temporary conversation is temporary too, whatever the request says.
     if (row.temporary) temporary = true;
+    // A task belongs to its conversation's project; it cannot carry a confidential project's data out, or other data in.
+    if (!mayCrossProjects(getDb(), row.projectId, projectId ?? row.projectId)) {
+      throw new PublicError('This task would cross the boundary of a confidential project. Start it from a conversation inside that project.', 409);
+    }
     projectId ??= row.projectId ?? undefined;
   }
   if (projectId && !getProjectStore().get(projectId)) throw new PublicError('project not found', 404);
@@ -103,7 +108,13 @@ export function createTask(input: CreateTaskInput): AgentTask {
     throw new PublicError('No search service is configured. Set CORTEXCHAT_SEARXNG_URL (your own SearXNG) or BRAVE_SEARCH_API_KEY in .env, then restart.', 409);
   }
   const collectionIds = [...new Set(input.collectionIds ?? [])];
-  for (const id of collectionIds) if (!getDocumentStore().getCollection(id)) throw new PublicError('collection not found', 404);
+  for (const id of collectionIds) {
+    const collection = getDocumentStore().getCollection(id);
+    if (!collection) throw new PublicError('collection not found', 404);
+    if (!mayReadInto(getDb(), { kind: 'document', dataProjectId: collection.projectId, viaProjectId: projectId })) {
+      throw new PublicError('A collection of a confidential project can be used only by tasks inside that project.', 409);
+    }
+  }
   // A project's own collections are the task's by default, as in chat.
   if (projectId) for (const c of getDocumentStore().listCollections({ projectId })) if (!collectionIds.includes(c.id)) collectionIds.push(c.id);
   const researchProfile = research ? getProfile('research') : profile;

@@ -22,7 +22,7 @@ Older rows below keep their wording from when they were written.
 | 5 | Document intelligence, knowledge collections, vision, internet research and artifact generation | **partly** — implemented, covered by automated tests, five benchmarks with criteria fixed beforehand and an end-to-end run of the built app (with a browser) against stand-ins for the model runtime and the web; **no real model has answered from a document, seen a picture or written a research report, no real website or search service was contacted**, nothing was run on Windows, folder sync is on request only and image generation is not implemented (§3, §7) |
 | 6 | Professional Windows desktop application, complete UI/UX modernization and localization | **partly** — implemented: design system and every page including Memory, Projects, Agents and Research rebuilt on it, English and Estonian throughout, desktop app (Electron, now 45.6.1) with installer configuration, credential storage, backup and restore, folder watching, parse and execution isolation; passes all automated checks, the browser end-to-end run (94/94) and a Linux Electron self-test, all against stand-ins; **nothing was run on Windows** (GitHub Actions blocked by a billing lock; the local build launcher has not been run on Windows). See `docs/PHASE6-VERIFICATION.md` |
 | 7 | Optimization and local production release | **done for the personal beta** — desktop 0.6.4 built, installed and checked on the owner's Windows 11 PC with the real local model (`docs/PHASE6-VERIFICATION.md`, tag `v0.6.4-personal-beta`): exact-value recall, Estonian and English reply language decided by the application, extraction fixes, Windows agent and document fixes, test profiles that cannot open real data. Remaining limits are those of the 4B model (Estonian quality, facts, occasional missed extraction) and are listed, not hidden. Not code-signed; not a public release |
-| 8 | Remote access and cloud infrastructure | not started |
+| 8 | Remote access and cloud infrastructure | 8A-0 (project confidentiality, device model; local only) built on branch `phase8/8a-0-confidentiality`, not merged; 8A–8E designed, not started |
 | 9 | Commercial SaaS platform | not started |
 
 The nine phases and their order are fixed by the product owner. The
@@ -428,6 +428,11 @@ projects. Ollama and the CortexChat backend are never exposed to the
 internet directly.
 
 Architecture and order of work: [`docs/PHASE8-PLAN.md`](docs/PHASE8-PLAN.md) (plan only).
+8A-0 as built: [`docs/PHASE8A0.md`](docs/PHASE8A0.md). Designs (not built):
+[`docs/PHASE8-PROTOCOL.md`](docs/PHASE8-PROTOCOL.md) (connection options,
+end-to-end protocol, malicious relay, pairing, remote agent) and
+[`docs/PHASE8-HOSTING.md`](docs/PHASE8-HOSTING.md) (Zone.ee feasibility,
+costs, PWA/Android/iPhone plans).
 
 Prepared by the owner, not used by the application: the subdomain
 `cortexchat.ainiki.ee` (Zone.ee; document root `cortexchat`, HTTP/2, a

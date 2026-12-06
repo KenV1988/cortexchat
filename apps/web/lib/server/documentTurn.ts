@@ -3,6 +3,7 @@ import type { EvidenceSource, SourceLocator } from '@cortexchat/core';
 import { conversations, messageSources, type Db } from '@cortexchat/db';
 import { buildEvidence, type DocumentRetriever, type DocumentScope, type DocumentStore, type RetrievedChunk, type StoredDocument } from '@cortexchat/documents';
 import { asc, eq } from 'drizzle-orm';
+import { mayReadInto } from './access';
 
 /**
  * Document evidence for one chat turn: which documents this conversation
@@ -103,7 +104,11 @@ export class TurnDocumentSource {
   scope(conversationId: string, collectionIds: string[] = [], hosted = false): { scope: DocumentScope; attachments: StoredDocument[]; withheldCollections: number } {
     const conversation = this.deps.db.select().from(conversations).where(eq(conversations.id, conversationId)).get();
     const attachments = this.deps.store.listDocuments({ conversationId });
-    const picked = collectionIds.filter((id) => this.deps.store.getCollection(id));
+    // Picked or not, a confidential project's collection is read only by conversations inside that project.
+    const picked = collectionIds.filter((id) => {
+      const collection = this.deps.store.getCollection(id);
+      return Boolean(collection) && mayReadInto(this.deps.db, { kind: 'document', dataProjectId: collection?.projectId, viaProjectId: conversation?.projectId });
+    });
     const ofProject = conversation?.projectId ? this.deps.store.listCollections({ projectId: conversation.projectId }).map((c) => c.id) : [];
     const automatic = ofProject.filter((id) => !picked.includes(id));
     const collections = hosted ? picked : [...picked, ...automatic];

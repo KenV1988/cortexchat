@@ -20,6 +20,12 @@ export interface Project {
   summaryUpdatedAt?: number;
   /** False while a project that was created automatically waits for the user to accept it. */
   confirmed: boolean;
+  /**
+   * A confidential project's conversations, memories, summaries, documents and
+   * artifacts reach only conversations and tasks inside the project
+   * (`decideAccess` in core). Off for every existing project (docs/PHASE8A0.md).
+   */
+  confidential: boolean;
   createdAt: number;
   updatedAt: number;
 }
@@ -33,6 +39,7 @@ export interface ProjectInput {
   repository?: string | null;
   urls?: string[];
   confirmed?: boolean;
+  confidential?: boolean;
 }
 
 export interface ProjectMention {
@@ -66,6 +73,7 @@ function toProject(row: Row): Project {
     summary: row.summary,
     ...(row.summaryUpdatedAt ? { summaryUpdatedAt: row.summaryUpdatedAt } : {}),
     confirmed: row.confirmed,
+    confidential: row.confidential,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
   };
@@ -153,6 +161,7 @@ export class ProjectStore {
         repository: input.repository ?? null,
         urls: JSON.stringify(input.urls ?? []),
         confirmed: input.confirmed ?? true,
+        confidential: input.confidential ?? false,
         createdAt: now,
         updatedAt: now,
       })
@@ -175,6 +184,7 @@ export class ProjectStore {
     if (patch.repository !== undefined) set.repository = patch.repository;
     if (patch.urls !== undefined) set.urls = JSON.stringify(patch.urls);
     if (patch.confirmed !== undefined) set.confirmed = patch.confirmed;
+    if (patch.confidential !== undefined) set.confidential = patch.confidential;
     this.db.update(projects).set(set).where(and(eq(projects.id, id), eq(projects.ownerId, this.ownerId))).run();
     return this.get(id);
   }

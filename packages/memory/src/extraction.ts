@@ -353,11 +353,13 @@ export async function extractConversationMemories(deps: ExtractionDeps, conversa
 
     const labelled = chunk.map((m, index) => ({ label: `m${index + 1}`, row: m }));
     const project = conversation.projectId ? deps.projects.get(conversation.projectId) : undefined;
+    // What a confidential project stores is not shown to the extraction model working on another conversation.
+    const hiddenProjects = new Set(deps.projects.list({ includeArchived: true }).filter((p) => p.confidential && p.id !== project?.id).map((p) => p.id));
     const knownSlots = [
       ...new Set(
         deps.store
           .select({ ...(project ? { projectId: project.id } : {}), limit: 200 })
-          .filter((r) => r.subject && r.attribute)
+          .filter((r) => r.subject && r.attribute && !(r.projectId && hiddenProjects.has(r.projectId)))
           .map((r) => `${r.subject} | ${r.attribute}`),
       ),
     ].slice(0, 30);
@@ -388,12 +390,15 @@ export async function extractConversationMemories(deps: ExtractionDeps, conversa
     // ---- Project: only one the user actually named ----
     let projectId = conversation.projectId ?? undefined;
     if (!projectId) {
-      const named = deps.projects.mentionedIn(userText.join('\n')).filter((m) => m.via !== 'typo');
+      // A confidential project is never joined automatically: a conversation enters it only when the user moves it there.
+      const mentions = deps.projects.mentionedIn(userText.join('\n'));
+      const named = mentions.filter((m) => m.via !== 'typo' && !m.project.confidential);
+      const namesConfidential = mentions.some((m) => m.project.confidential);
       if (named.length === 1) {
         projectId = named[0]!.project.id;
         deps.db.update(conversations).set({ projectId }).where(eq(conversations.id, conversationId)).run();
         deps.store.logEvent('conversation_project_assigned', undefined, projectId, { conversationId, by: 'extraction' });
-      } else if (reply.project && named.length === 0 && normalizeQuote(userText.join(' ')).includes(normalizeQuote(reply.project)) && reply.project.length >= 3) {
+      } else if (reply.project && named.length === 0 && !namesConfidential && !deps.projects.findByName(reply.project)?.confidential && normalizeQuote(userText.join(' ')).includes(normalizeQuote(reply.project)) && reply.project.length >= 3) {
         // A project the user talked about that is not known yet: proposed, not confirmed.
         const created = deps.projects.findByName(reply.project) ?? deps.projects.create({ name: reply.project, confirmed: false });
         projectId = created.id;

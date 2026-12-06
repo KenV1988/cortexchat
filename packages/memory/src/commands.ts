@@ -134,6 +134,9 @@ export function executeMemoryCommand(
           });
         }
       }
+      // A conversation reaches only what it may read: a confidential project's memories are not deleted
+      // (or counted) from outside that project. Forget them inside the project or in the Memory Center.
+      targets = targets.filter((record) => !record.projectId || record.projectId === context.projectId || !projects.get(record.projectId)?.confidential);
       for (const record of targets) store.delete(record.id, { by: 'command' });
       // Keeps the same information from being learned again from conversations that are still stored.
       if (suppressText && suppressText.length <= 2000) store.addSuppression(suppressText, context.conversationId);
@@ -183,9 +186,19 @@ export function executeMemoryCommand(
       if (!name) {
         return { action: 'refused', memoryIds: [], count: 0, note: 'The user asked to remember this as a project but gave no name and the conversation has no title yet. Ask what the project should be called; nothing was saved.' };
       }
+      const found = existing ? undefined : projects.findByName(name);
+      if (found?.confidential) {
+        // Joining a confidential project gives this conversation its data; that is done on purpose in the interface, not by a chat command.
+        return {
+          action: 'refused',
+          memoryIds: [],
+          count: 0,
+          note: 'A project with that name exists and is confidential. A conversation is moved into a confidential project only from the interface (the conversation menu), not by a chat command; nothing was changed. Tell the user this briefly, without describing the project.',
+        };
+      }
       const project = existing
         ? (projects.update(existing.id, { confirmed: true, ...(command.name ? { name: command.name } : {}) }) ?? existing)
-        : (projects.findByName(name) ?? projects.create({ name, confirmed: true }));
+        : (found ?? projects.create({ name, confirmed: true }));
       if (!project.confirmed) projects.update(project.id, { confirmed: true });
       db.update(conversations).set({ projectId: project.id }).where(eq(conversations.id, context.conversationId)).run();
       store.logEvent('conversation_project_assigned', undefined, project.id, { conversationId: context.conversationId, by: 'command' });

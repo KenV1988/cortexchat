@@ -43,6 +43,13 @@ export const projects = sqliteTable(
     summaryUpdatedAt: integer('summary_updated_at'),
     /** False for a project created automatically from a conversation until the user accepts it. */
     confirmed: integer('confirmed', { mode: 'boolean' }).notNull().default(true),
+    /**
+     * Confidential (Phase 8A-0): the project's memories, summaries, documents,
+     * messages and instructions reach only conversations and tasks inside it,
+     * and a device only with a grant for it. Existing projects start not
+     * confidential — the owner switches it on (docs/PHASE8A0.md, migration policy).
+     */
+    confidential: integer('confidential', { mode: 'boolean' }).notNull().default(false),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },
@@ -908,4 +915,77 @@ export const researchSources = sqliteTable(
     query: text('query'),
   },
   (t) => ({ byTask: uniqueIndex('research_sources_task_n_idx').on(t.taskId, t.n) }),
+);
+
+/**
+ * A device paired for remote access (Phase 8A). Nothing creates one yet:
+ * remote access is not implemented and stays off. The table exists so the
+ * access decision (core `decideAccess`) and its tests work on the real
+ * schema. A device row never holds a secret: only its public keys.
+ */
+export const devices = sqliteTable(
+  'devices',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull().default(LOCAL_OWNER),
+    name: text('name').notNull(),
+    /** Public signing key (Ed25519, base64). The private key never leaves the device. */
+    signingKey: text('signing_key'),
+    /** Public key-agreement key (X25519, base64). */
+    agreementKey: text('agreement_key'),
+    /** WebAuthn credential id (base64url) of the device's passkey. */
+    credentialId: text('credential_id'),
+    createdAt: integer('created_at').notNull(),
+    lastSeenAt: integer('last_seen_at'),
+    /** Authorization ends here; the device must be confirmed again at the PC. */
+    expiresAt: integer('expires_at'),
+    revokedAt: integer('revoked_at'),
+    revokedReason: text('revoked_reason'),
+    /** JSON DeviceAgentPermissions; all false by default. */
+    agent: text('agent').notNull().default('{}'),
+  },
+  (t) => ({ byOwner: index('devices_owner_idx').on(t.ownerId) }),
+);
+
+/** What one device may do with one project's data (project_id null: data that belongs to no project). Default deny: no row, no access. */
+export const deviceGrants = sqliteTable(
+  'device_grants',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull().default(LOCAL_OWNER),
+    deviceId: text('device_id')
+      .notNull()
+      .references(() => devices.id, { onDelete: 'cascade' }),
+    projectId: text('project_id').references(() => projects.id, { onDelete: 'cascade' }),
+    canRead: integer('can_read', { mode: 'boolean' }).notNull().default(false),
+    canWrite: integer('can_write', { mode: 'boolean' }).notNull().default(false),
+    memory: integer('memory', { mode: 'boolean' }).notNull().default(false),
+    documents: integer('documents', { mode: 'boolean' }).notNull().default(false),
+    uploads: integer('uploads', { mode: 'boolean' }).notNull().default(false),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => ({ byDevice: index('device_grants_device_idx').on(t.deviceId) }),
+);
+
+/**
+ * Local record of access-control events: confidentiality switched, devices
+ * added, changed or revoked, and every device decision. Never content: ids,
+ * kinds and reasons only. Kept on this computer.
+ */
+export const accessAudit = sqliteTable(
+  'access_audit',
+  {
+    id: text('id').primaryKey(),
+    ownerId: text('owner_id').notNull().default(LOCAL_OWNER),
+    at: integer('at').notNull(),
+    /** 'local' or 'device:<id>'. */
+    actor: text('actor').notNull(),
+    event: text('event').notNull(),
+    projectId: text('project_id'),
+    allowed: integer('allowed', { mode: 'boolean' }),
+    reason: text('reason'),
+    /** JSON object of ids and kinds; no text the user wrote. */
+    detail: text('detail').notNull().default('{}'),
+  },
+  (t) => ({ byTime: index('access_audit_time_idx').on(t.ownerId, t.at) }),
 );

@@ -46,3 +46,5 @@ export type {
   SqliteHandle,
   VerifyResult,
 } from './backup.js';
+export { DeviceStore } from './deviceStore.js';
+export type { StoredDevice, StoredDeviceGrant, StoredAgentPermissions, AuditEvent } from './deviceStore.js';

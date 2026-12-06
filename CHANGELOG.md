@@ -4,6 +4,24 @@ What changed, by phase. "Verified" names what was actually run; see
 `docs/PHASE6-VERIFICATION.md` for the record. No version has been
 published as a release.
 
+## Unreleased — Phase 8A-0 (branch `phase8/8a-0-confidentiality`)
+
+- **Confidential projects.** A project can be marked confidential (Project →
+  Settings; EN/ET). Its memories, summaries, instructions, old messages,
+  documents and files reach only conversations and tasks inside it — not
+  general chats, not other projects even when named — enforced on the server
+  by one decision (`decideAccess`, core) in recall, exact values, vectors,
+  graph, implied projects, message recall, extraction (no automatic
+  assignment; the extraction prompt omits it), memory commands, document
+  scope and agent task creation. A confidential project cannot be deleted
+  until the flag is turned off. Switching the flag is audited (ids only).
+- **Device model (no remote access).** Tables `devices`, `device_grants`,
+  `access_audit`; `DeviceStore`; default-deny device decisions and a
+  per-step agent decision, all tested; remote access stays off.
+- **Migration 0007**, additive: existing projects start not confidential.
+- Designs: `docs/PHASE8-PROTOCOL.md`, `docs/PHASE8-HOSTING.md`.
+- Verified: see `docs/PHASE8A0.md` (tests on temporary databases only).
+
 ## Unreleased — Phase 7 release preparation (desktop 0.6.0)
 
 ### Interface

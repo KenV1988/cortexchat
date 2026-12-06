@@ -1,5 +1,5 @@
 import { and, desc, eq, isNull } from 'drizzle-orm';
-import { conversations } from '@cortexchat/db';
+import { conversations, DeviceStore } from '@cortexchat/db';
 import { compileProjectSummary, projectSummarySections } from '@cortexchat/memory';
 import { z } from 'zod';
 import { getDb } from '../../../../lib/server/db';
@@ -53,6 +53,8 @@ const patchSchema = z
     urls: projectFields.urls.optional(),
     /** Accept a project that was suggested automatically. */
     confirmed: z.boolean().optional(),
+    /** Confidential: its data reaches only conversations and tasks inside the project (docs/PHASE8A0.md). */
+    confidential: z.boolean().optional(),
   })
   .strict();
 
@@ -64,8 +66,13 @@ export const PATCH = route('api/projects/[id]', async (req: Request, context: Ro
     const clash = store.findByName(body.name);
     if (clash && clash.id !== id) throw new PublicError('A project with that name already exists.', 409);
   }
+  const before = store.get(id);
   const project = store.update(id, Object.fromEntries(Object.entries(body).filter(([, v]) => v !== undefined)));
   if (!project) throw new PublicError('project not found', 404);
+  if (before && body.confidential !== undefined && before.confidential !== body.confidential) {
+    // Ids only: no project name or other text the user wrote goes into the audit record.
+    new DeviceStore(getDb()).audit({ actor: 'local', event: body.confidential ? 'project_confidential_on' : 'project_confidential_off', projectId: id });
+  }
   return Response.json({ project });
 });
 
@@ -75,6 +82,11 @@ export const PATCH = route('api/projects/[id]', async (req: Request, context: Ro
  */
 export const DELETE = route('api/projects/[id]', async (_req: Request, context: RouteContext): Promise<Response> => {
   const { id } = await context.params;
+  // Removing a project unassigns its conversations and memories. For a confidential project that would turn
+  // its data into general data, so it is refused until the user switches confidentiality off on purpose.
+  if (getProjectStore().get(id)?.confidential) {
+    throw new PublicError('This project is confidential. Turn confidentiality off first if its conversations and memories may become general.', 409);
+  }
   if (!getProjectStore().delete(id)) throw new PublicError('project not found', 404);
   return Response.json({ ok: true });
 });

@@ -15,6 +15,7 @@ import {
   Field,
   Input,
   Select,
+  Switch,
   Textarea,
   useToast,
 } from '../ui';
@@ -60,6 +61,7 @@ export function ProjectSettings({
           repository: form.repository.trim() || null,
           status: form.status,
           confirmed: true,
+          confidential: form.confidential,
         },
       });
       toast({ tone: 'success', message: t('projects.settings.saved') });
@@ -180,6 +182,14 @@ export function ProjectSettings({
               />
             )}
           </Field>
+          <Switch
+            className="md:col-span-2"
+            checked={form.confidential}
+            onChange={(confidential) => setForm({ ...form, confidential })}
+            label={t('projects.settings.confidential')}
+            description={t('projects.settings.confidentialHint')}
+            data-testid="project-confidential"
+          />
           {error !== undefined && (
             <div className="md:col-span-2">
               <ErrorNotice error={error} />
@@ -201,12 +211,15 @@ export function ProjectSettings({
 
       <Card as="section" className="border-danger/40">
         <h2 className="text-fg text-md font-semibold">{t('projects.settings.danger')}</h2>
-        <p className="text-fg-muted mt-1 text-sm">{t('projects.settings.deleteHint')}</p>
+        <p className="text-fg-muted mt-1 text-sm">
+          {t(p.confidential ? 'projects.settings.deleteConfidentialHint' : 'projects.settings.deleteHint')}
+        </p>
         <Button
           variant="danger-ghost"
           className="mt-3"
           icon={<Trash2 size={15} aria-hidden />}
           onClick={() => setDeleting(true)}
+          disabled={p.confidential === true}
           data-testid="project-delete"
         >
           {t('projects.settings.danger')}
@@ -236,5 +249,6 @@ function toForm(p: ProjectRow) {
     urls: p.urls.join('\n'),
     repository: p.repository ?? '',
     status: p.status,
+    confidential: p.confidential === true,
   };
 }

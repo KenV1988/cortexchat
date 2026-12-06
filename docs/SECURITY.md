@@ -218,6 +218,20 @@ The renderer sandbox (`sandbox: true`, context isolation) protects the
 window from page content. It does **not** isolate programs an agent task
 starts; those are described in `EXECUTION-ISOLATION.md`.
 
+## Confidential projects and devices (Phase 8A-0)
+
+A project marked confidential is supplied only to conversations and tasks
+inside it; the decision is `decideAccess` (`packages/core/src/access.ts`),
+applied server side to recall, exact values, vectors, graph, summaries,
+message recall, extraction, memory commands, document collections and agent
+task creation (`docs/PHASE8A0.md`). It controls what reaches a model on
+behalf of a conversation; it is not encryption at rest and does not hide data
+from the person using the PC. Paired devices exist only as a schema and a
+tested decision: no remote access is implemented and `remoteAccessEnabled()`
+is false, so every device request is denied. Remote access design and its
+threat model (including a malicious relay serving PWA code, which end-to-end
+encryption does not defeat): `docs/PHASE8-PROTOCOL.md`.
+
 ## What this does not cover
 
 - **It is not hardened for the public internet.** One shared password, no

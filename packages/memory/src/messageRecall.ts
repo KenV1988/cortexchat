@@ -23,6 +23,8 @@ export interface MessageRecallRequest {
   acrossConversations: boolean;
   /** When set, only conversations of this project are searched (project isolation). */
   onlyProjectId?: string;
+  /** Conversations of these projects are never searched from another conversation (confidential projects, `decideAccess`). */
+  excludeProjectIds?: readonly string[];
   timeRange?: TimeRange;
   limit?: number;
 }
@@ -57,6 +59,11 @@ export function recallMessages(db: Db, request: MessageRecallRequest): RecalledM
     if (request.onlyProjectId) {
       where.push('(msg.conversation_id = ? OR c.project_id = ?)');
       params.push(request.conversationId, request.onlyProjectId);
+    }
+    const excludedProjects = [...new Set(request.excludeProjectIds ?? [])];
+    if (excludedProjects.length > 0) {
+      where.push(`(msg.conversation_id = ? OR c.project_id IS NULL OR c.project_id NOT IN (${excludedProjects.map(() => '?').join(', ')}))`);
+      params.push(request.conversationId, ...excludedProjects);
     }
   } else {
     where.push('msg.conversation_id = ?');

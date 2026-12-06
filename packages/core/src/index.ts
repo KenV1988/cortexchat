@@ -25,3 +25,20 @@ export * from './documentModel.js';
 export * from './imageGeneration.js';
 export * from './thinking.js';
 export * from './exactRecall.js';
+export { decideAccess, deniedProjectIds, canReadUnscoped, decideAgentOperation, LOCAL_OWNER_PRINCIPAL, NO_AGENT_PERMISSIONS } from './access.js';
+export type {
+  AccessAction,
+  AccessDecision,
+  AccessRequest,
+  AccessVia,
+  AgentDecision,
+  AgentOperation,
+  DataKind,
+  DenyReason,
+  DeviceAgentPermissions,
+  DeviceGrant,
+  DevicePrincipal,
+  LocalOwnerPrincipal,
+  Principal,
+  ProjectAccessInfo,
+} from './access.js';

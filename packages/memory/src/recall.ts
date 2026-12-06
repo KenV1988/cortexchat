@@ -1,5 +1,8 @@
 import {
   analyzeQueryTerms,
+  canReadUnscoped,
+  deniedProjectIds,
+  LOCAL_OWNER_PRINCIPAL,
   detectLanguage,
   editDistance,
   estimateTokens,
@@ -12,6 +15,7 @@ import {
   tokenizeWords,
   typoTolerance,
   type MemoryRecord,
+  type Principal,
   type QueryTerm,
   type RecallIntent,
 } from '@cortexchat/core';
@@ -77,6 +81,18 @@ export interface RecallRequest {
   /** Memories from these conversations are not used (for example temporary conversations). */
   excludeConversationIds?: string[];
   limit?: number;
+  /**
+   * Who the recall is for. Absent: the person at this PC. A paired device
+   * (Phase 8A) reads only what its grants allow, and only while remote access
+   * is on; `decideAccess` in core decides.
+   */
+  access?: { principal: Principal; remoteAccessEnabled: boolean };
+}
+
+/** Projects whose memories, summaries and instructions a recall must not supply, and whether data in no project may be read. */
+export interface AccessScope {
+  denied: ReadonlySet<string>;
+  unscoped: boolean;
 }
 
 export interface RecalledMemory {
@@ -190,6 +206,7 @@ export class MemoryRetriever {
       request.tokenBudget,
       request.limit,
       request.excludeConversationIds,
+      request.access ? [request.access.principal.kind === 'device' ? request.access.principal.deviceId : 'local', request.access.remoteAccessEnabled] : 'local',
       request.embedding ? [request.embedding.modelKey, request.embedding.vector.length, request.embedding.vector[0], request.embedding.vector[1]] : null,
       Math.floor(request.now / (60 * 60 * 1000)),
     ]);
@@ -212,9 +229,12 @@ export class MemoryRetriever {
     conversationProject: Project | undefined,
     mentionedIds: ReadonlySet<string>,
     stats: { withheldSensitive: number; withheldOtherProject: number },
+    access: AccessScope,
   ): (record: MemoryRecord) => boolean {
     const excluded = new Set(request.excludeConversationIds ?? []);
     const inScope = (record: MemoryRecord): boolean => {
+      // Confidential projects and, for a device, everything it holds no grant for: never, whatever else applies.
+      if (record.projectId ? access.denied.has(record.projectId) : !access.unscoped) return false;
       if (request.isolated && conversationProject) {
         return record.projectId === conversationProject.id || (!record.projectId && record.allowInIsolated);
       }
@@ -240,17 +260,36 @@ export class MemoryRetriever {
   }
 
   /**
+   * The single access decision (`decideAccess`, core) applied to every
+   * project at once, on behalf of a conversation in `conversationProjectId`.
+   */
+  accessScope(request: Pick<RecallRequest, 'access'>, conversationProjectId: string | undefined, now: number): AccessScope {
+    const context = {
+      principal: request.access?.principal ?? LOCAL_OWNER_PRINCIPAL,
+      remoteAccessEnabled: request.access?.remoteAccessEnabled ?? false,
+      via: { projectId: conversationProjectId ?? null },
+      kind: 'memory' as const,
+      now,
+    };
+    const all = this.projects.list({ includeArchived: true }).map((p) => ({ id: p.id, confidential: p.confidential }));
+    return { denied: deniedProjectIds(all, context), unscoped: canReadUnscoped(context) };
+  }
+
+  /**
    * Current memories that may answer a request for one exact value, under
    * exactly the same scope rules as recall: the conversation's project's
    * memories and the most recent others. Language-independent, so an
    * Estonian question can reach an English memory holding the value; the
    * caller decides which, if any, answers (`decideExactAnswer` in core).
    */
-  exactCandidates(request: Pick<RecallRequest, 'text' | 'projectId' | 'isolated' | 'hosted' | 'excludeConversationIds'>, limit = 400): RecalledMemory[] {
+  exactCandidates(request: Pick<RecallRequest, 'text' | 'projectId' | 'isolated' | 'hosted' | 'excludeConversationIds' | 'access'>, limit = 400, now = Date.now()): RecalledMemory[] {
     const stats = { withheldSensitive: 0, withheldOtherProject: 0 };
-    const conversationProject = request.projectId ? this.projects.get(request.projectId) : undefined;
-    const mentioned = request.isolated ? [] : this.projects.mentionedIn(request.text).map((m) => m.project);
-    const usable = this.scopeRule(request, conversationProject, new Set(mentioned.map((p) => p.id)), stats);
+    const access = this.accessScope(request, request.projectId, now);
+    const ownProject = request.projectId ? this.projects.get(request.projectId) : undefined;
+    const conversationProject = ownProject && !access.denied.has(ownProject.id) ? ownProject : undefined;
+    // Naming a project the conversation may not read does not bring it in.
+    const mentioned = request.isolated ? [] : this.projects.mentionedIn(request.text).map((m) => m.project).filter((p) => !access.denied.has(p.id));
+    const usable = this.scopeRule(request, conversationProject, new Set(mentioned.map((p) => p.id)), stats, access);
     const projectNames = new Map(this.projects.list({ includeArchived: true }).map((p) => [p.id, p.name]));
     const seen = new Set<string>();
     const out: RecalledMemory[] = [];
@@ -275,15 +314,18 @@ export class MemoryRetriever {
     const projectNames = new Map(this.projects.list({ includeArchived: true }).map((p) => [p.id, p.name]));
 
     // ---- Which project is this about? ----
-    const conversationProject = request.projectId ? this.projects.get(request.projectId) : undefined;
-    const mentioned = this.projects.mentionedIn(text).map((m) => m.project);
+    const access = this.accessScope(request, request.projectId, now);
+    const ownProject = request.projectId ? this.projects.get(request.projectId) : undefined;
+    const conversationProject = ownProject && !access.denied.has(ownProject.id) ? ownProject : undefined;
+    // A project this conversation may not read is never the target, never "mentioned", never listed as a candidate.
+    const mentioned = this.projects.mentionedIn(text).map((m) => m.project).filter((p) => !access.denied.has(p.id));
     let target: Project | undefined = conversationProject;
     let ambiguous: Project[] | undefined;
     if (!request.isolated && mentioned.length > 0) {
       // A project named in the message wins over the conversation's own.
       target = mentioned.find((p) => p.id !== conversationProject?.id) ?? mentioned[0];
     } else if (!target && intent.impliesProject) {
-      const resolved = this.resolveImplied(intent);
+      const resolved = this.resolveImplied(intent, access);
       target = resolved.project;
       ambiguous = resolved.ambiguous;
       if (resolved.project && resolved.assumed) {
@@ -294,7 +336,7 @@ export class MemoryRetriever {
       }
     }
     const mentionedIds = new Set(mentioned.map((p) => p.id));
-    const usable = this.scopeRule(request, conversationProject, mentionedIds, stats);
+    const usable = this.scopeRule(request, conversationProject, mentionedIds, stats, access);
 
     const wrap = (record: MemoryRecord, score: number, reasons: RecallReason[]): RecalledMemory => ({
       record,
@@ -573,8 +615,8 @@ export class MemoryRetriever {
   }
 
   /** Works out which project "my website" / "the previous project" means, or reports that several fit. */
-  private resolveImplied(intent: RecallIntent): { project?: Project; ambiguous?: Project[]; assumed?: boolean } {
-    const active = this.projects.list().filter((p) => p.status === 'active' || p.status === 'paused');
+  private resolveImplied(intent: RecallIntent, access: AccessScope): { project?: Project; ambiguous?: Project[]; assumed?: boolean } {
+    const active = this.projects.list().filter((p) => (p.status === 'active' || p.status === 'paused') && !access.denied.has(p.id));
     if (active.length === 0) return {};
     if (active.length === 1) return { project: active[0]! };
 

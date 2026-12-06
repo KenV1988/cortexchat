@@ -161,5 +161,10 @@ export const projects = {
     deleteBody:
       'Its conversations and memories are kept and become unassigned. Delete those separately if you want them gone.',
     deleted: 'Project deleted.',
+    confidential: 'Confidential project',
+    confidentialHint:
+      'Its conversations, memories, summaries, documents and files are used only in conversations and tasks inside this project — never in general chats or other projects, even when the project is named. The server enforces this.',
+    deleteConfidentialHint:
+      'A confidential project cannot be deleted: its conversations and memories would become general. Turn confidentiality off and save first if that is what you want.',
   },
 };

@@ -229,20 +229,21 @@ project.
   isolated conversations.
 - The project summary is compiled from the project's current memories at
   the moment it is shown or used. No model writes it.
-- Deleting a project keeps its conversations and memories, unassigned.
+- Deleting a project keeps its conversations and memories, unassigned. A
+  confidential project cannot be deleted until confidentiality is switched
+  off (its data would otherwise become general).
 
 **Isolation is not confidentiality.** "Only this project's memory" limits
-what a conversation *inside* the project reads. It does not hide the
-project's memories from anything else: a conversation that belongs to no
-project reads every project's memories, by design, and a conversation in
-another project reads them when it names the project. There is no setting
-that keeps a project's memories away from other conversations, and none
-that limits who can read a project — the app has one user. Checked for
-0.6.2 on the installed 0.6.1 and in tests: an isolated conversation in
-project B received nothing from project A; a conversation with no project
-received project A's memory. Enforceable project confidentiality and a
-check of which user may read which project are required before any remote
-access (Phase 8, `DEVELOPMENT-ROADMAP.md`).
+what a conversation *inside* the project reads. **Confidential** (Project →
+Settings, Phase 8A-0) limits who reads the project: its memories,
+summaries, instructions, old messages, documents and files are supplied only
+to conversations and tasks inside it — never to a general conversation and
+never to another project, even when the message names it; extraction and
+chat commands do not move data across the boundary. Without the flag the
+earlier behaviour holds: a conversation in no project reads every
+non-confidential project's memories, and another project's conversation
+reads them when it names the project. Existing projects start not
+confidential. Details, migration and tests: `docs/PHASE8A0.md`.
 
 This is the basic set of controls. The visual redesign is Phase 6.
 

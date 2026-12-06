@@ -165,5 +165,10 @@ export const projects: Shape<typeof en> = {
     deleteBody:
       'Selle vestlused ja mälestused jäävad alles ega kuulu enam ühtegi projekti. Kui soovid need eemaldada, kustuta need eraldi.',
     deleted: 'Projekt kustutati.',
+    confidential: 'Konfidentsiaalne projekt',
+    confidentialHint:
+      'Selle vestlusi, mälestusi, kokkuvõtteid, dokumente ja faile kasutatakse ainult selle projekti vestlustes ja ülesannetes — mitte kunagi üldvestlustes ega teistes projektides, ka siis mitte, kui projekti nimetatakse. Seda jõustab server.',
+    deleteConfidentialHint:
+      'Konfidentsiaalset projekti ei saa kustutada: selle vestlused ja mälestused muutuksid üldiseks. Kui see on soovitud, lülita konfidentsiaalsus enne välja ja salvesta.',
   },
 };

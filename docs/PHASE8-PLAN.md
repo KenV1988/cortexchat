@@ -1,4 +1,11 @@
-# Phase 8 — implementation plan (not started)
+# Phase 8 — implementation plan
+
+**Status 2026-12-06:** 8A-0 is built locally (`docs/PHASE8A0.md`, branch
+`phase8/8a-0-confidentiality`). The protocol, pairing and remote-agent
+design is in `docs/PHASE8-PROTOCOL.md`, which supersedes the "Recommended
+connection technology" section below where they differ (handshake: Noise IK;
+PWA is a lower-assurance client). Hosting checks and costs:
+`docs/PHASE8-HOSTING.md`. Nothing is deployed.
 
 Prepared 2026-12-05, after the 0.6.2 personal beta. **Nothing here is
 implemented or deployed.** The rules of `CLAUDE.md` and `docs/SECURITY.md`

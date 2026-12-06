@@ -237,6 +237,8 @@ export class TurnMemory {
           ...(input.windowStartsAt !== undefined ? { windowStartsAt: input.windowStartsAt } : {}),
           acrossConversations: true,
           ...(state.isolated && state.projectId ? { onlyProjectId: state.projectId } : {}),
+          // Conversations of confidential projects are never quoted into another conversation.
+          excludeProjectIds: [...this.deps.retriever.accessScope({}, state.projectId, now).denied],
           ...(intent.timeRange ? { timeRange: intent.timeRange } : {}),
           limit: 4,
         });
@@ -323,7 +325,9 @@ export class TurnMemory {
       ...(m.record.conflictWith ? { conflictWith: m.record.conflictWith } : {}),
     });
     // Under isolation another project cannot be named into scope; otherwise a named project is what the question is about.
-    const named = state.isolated ? [] : this.deps.projects.mentionedIn(text).map((m) => m.project.id);
+    // A confidential project this conversation may not read is never "named" into scope.
+    const denied = this.deps.retriever.accessScope({}, state.projectId, this.now()).denied;
+    const named = state.isolated ? [] : this.deps.projects.mentionedIn(text).map((m) => m.project.id).filter((id) => !denied.has(id));
     const decision = decideExactAnswer(request, [...pool.values()].map(candidate), { ...(state.projectId ? { projectId: state.projectId } : {}), ...(named.length ? { namedProjectIds: named } : {}) });
     const answered = decision.kind === 'answer' ? [decision.memory] : decision.kind === 'conflict' ? decision.memories.map((m) => m.memory) : [];
     const used: UsedMemory[] = answered.map((c) => {

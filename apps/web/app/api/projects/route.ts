@@ -15,6 +15,7 @@ const createSchema = z
     status: projectFields.status.optional(),
     repository: projectFields.repository.optional(),
     urls: projectFields.urls.optional(),
+    confidential: z.boolean().optional(),
   })
   .strict();
 
@@ -36,6 +37,7 @@ export const POST = route('api/projects', async (req: Request): Promise<Response
     ...(body.status ? { status: body.status } : {}),
     ...(body.repository !== undefined ? { repository: body.repository } : {}),
     ...(body.urls ? { urls: body.urls } : {}),
+    ...(body.confidential !== undefined ? { confidential: body.confidential } : {}),
   });
   return Response.json({ project }, { status: 201 });
 });

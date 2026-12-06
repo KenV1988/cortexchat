@@ -155,6 +155,8 @@ export interface ProjectRow {
   summarySections?: Array<{ key: 'decisions' | 'openTasks' | 'facts'; items: string[] }>;
   summaryUpdatedAt?: number;
   confirmed: boolean;
+  /** Its data reaches only conversations and tasks inside the project; enforced by the server. */
+  confidential?: boolean;
   createdAt: number;
   updatedAt: number;
   stats?: { conversations: number; memories: number; openTasks: number };
