@@ -121,6 +121,7 @@ export interface SettingsInfo {
     limits: { [K in keyof Limits]: number | null };
     backgroundPaused: boolean;
     setupCompleted: boolean;
+    replyLanguage: 'auto' | 'et' | 'en';
     modelOverrides: Record<string, { contextWindow?: number; disabled?: boolean; allowCloud?: boolean }>;
     memory: { mode: 'normal' | 'read_only' | 'disabled'; autoExtract: boolean; tokenBudget: number; sensitive: 'ask' | 'never' | 'store'; archiveUnusedAfterDays: number; recallMessages: boolean };
     agents: { isolationPolicy: 'auto' | 'always' | 'approval_only' };

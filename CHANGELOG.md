@@ -179,6 +179,29 @@ published as a release.
     model proposes nothing (model limitation, recorded in
     `docs/PHASE6-VERIFICATION.md`).
 
+- Desktop 0.6.4 (personal beta), reply language:
+  - "tere" was answered in Dutch: the language detector already knew the
+    message was Estonian, but the model was only told "reply in the
+    language the user writes in". The application now decides the reply
+    language (`resolveReplyLanguage`, `packages/core`, no model call) and
+    gives the model an explicit rule. Order: an explicit request ("answer in
+    English", "vasta eesti keeles"), an earlier request in the
+    conversation, the new **Reply language** setting (Automatic / Estonian
+    / English, independent of the interface language), the latest message
+    when it is clear (greetings and short words in both languages are
+    recognised), the conversation's established language (so "ok",
+    "thanks", commands and code do not switch it), then the interface
+    language. Translation requests keep the reply in the request's
+    language with the translation in the target language.
+  - An obvious wrong-language reply (12+ words of prose with no Estonian at
+    all, or almost no English) is written again once by the same model and
+    marked; never more than once. Short replies, code, quotations and
+    translations are not judged.
+  - Desktop: `--cortexchat-profile` naming a folder that does not exist
+    now stops the app instead of opening the user's own data folder (a
+    test run had opened the real profile), and a test profile's window
+    title says "TEST PROFILE (…)".
+
 ### Not verified
 - Nothing in this section has run on Windows; GitHub Actions is blocked by
   an account billing lock, the local launcher has run on Linux only, and a

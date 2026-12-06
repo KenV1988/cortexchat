@@ -1,6 +1,20 @@
 import 'server-only';
 import { streamAssistantReply, type ChatStreamEvent, type ReplyOptions } from './chatOrchestrator';
 import { publicErrorMessage } from './http';
+import { isLang, LANG_COOKIE, pickLang, type Lang } from '../i18n/core';
+
+/** The interface language of the request (saved choice, else the browser's). Only a last fallback for the reply language. */
+export function interfaceLanguage(req: Request): Lang {
+  const cookie = req.headers.get('cookie') ?? '';
+  for (const part of cookie.split(';')) {
+    const [name, ...value] = part.trim().split('=');
+    if (name === LANG_COOKIE) {
+      const saved = decodeURIComponent(value.join('='));
+      if (isLang(saved)) return saved;
+    }
+  }
+  return pickLang(req.headers.get('accept-language'));
+}
 
 function encodeEvent(event: ChatStreamEvent): Uint8Array {
   return new TextEncoder().encode(JSON.stringify(event) + '\n');
@@ -32,7 +46,8 @@ export function replyStreamResponse(req: Request, conversationId: string, option
         }
       };
       try {
-        for await (const event of streamAssistantReply(conversationId, abort.signal, options)) send(event);
+        const turnOptions: ReplyOptions = { fallbackLanguage: interfaceLanguage(req), ...options };
+        for await (const event of streamAssistantReply(conversationId, abort.signal, turnOptions)) send(event);
       } catch (err) {
         send({ type: 'error', message: publicErrorMessage(err, 'api/chat stream') });
       } finally {

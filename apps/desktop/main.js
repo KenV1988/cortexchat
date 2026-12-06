@@ -29,6 +29,12 @@ const SELFTEST = selftest.parseArgs(process.argv);
 app.setName('CortexChat');
 /** A separate data folder for the installation check; see lib/selftest.js parseProfile. */
 const PROFILE = selftest.parseProfile(process.argv);
+if (selftest.profileRequested(process.argv) && !PROFILE) {
+  // A separate profile was asked for but its folder is unusable: stop rather than open the user's own data.
+  process.stderr.write('CortexChat: --cortexchat-profile must name an existing absolute folder; not starting.\n');
+  app.exit(2);
+  return;
+}
 if (PROFILE) app.setPath('userData', PROFILE);
 if (process.platform === 'win32') app.setAppUserModelId('com.kenv1988.cortexchat');
 
@@ -262,7 +268,7 @@ function createWindow() {
     height: state.height,
     minWidth: MIN.width,
     minHeight: MIN.height,
-    title: 'CortexChat',
+    title: selftest.profileTitle('CortexChat', PROFILE),
     icon: iconPath(),
     show: false,
     backgroundColor: '#111315',
@@ -278,6 +284,13 @@ function createWindow() {
   if (state.maximized) mainWindow.maximize();
   if (state.fullScreen) mainWindow.setFullScreen(true);
   mainWindow.once('ready-to-show', () => mainWindow.show());
+  if (PROFILE) {
+    // A test profile's window says so in its title, whatever the page calls itself.
+    mainWindow.on('page-title-updated', (event, title) => {
+      event.preventDefault();
+      mainWindow.setTitle(selftest.profileTitle(title, PROFILE));
+    });
+  }
 
   const origin = services.origin;
   const sameOrigin = (url) => {

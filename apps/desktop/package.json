@@ -1,6 +1,6 @@
 {
   "name": "cortexchat-desktop",
-  "version": "0.6.3",
+  "version": "0.6.4",
   "private": true,
   "description": "Electron shell that runs the CortexChat server as a native desktop application",
   "main": "main.js",

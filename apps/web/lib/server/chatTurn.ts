@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import {
   NoCapableModelError,
   checkCitations,
+  checkReplyLanguage,
   classify,
   decideThinking,
   describeLocator,
@@ -9,7 +10,13 @@ import {
   estimateTokens,
   providerErrorKind,
   renderExactAnswer,
+  replyLanguageCorrection,
+  replyLanguageInstruction,
+  resolveReplyLanguage,
   type Category,
+  type ReplyLanguage,
+  type ReplyLanguageCode,
+  type ReplyLanguagePreference,
   type EvidenceSource,
   type ChatParams,
   type IntelligenceMode,
@@ -64,6 +71,8 @@ export type ChatStreamEvent =
         reasoning: string[];
         mode?: IntelligenceMode;
         language?: 'et' | 'en' | 'unknown';
+        /** The language the reply was asked for, decided by the application (core `resolveReplyLanguage`), and why. */
+        replyLanguage?: { language: ReplyLanguageCode; reason: ReplyLanguage['reason']; translateTo?: ReplyLanguageCode };
         /** True when the user picked the model by hand. */
         explicit?: boolean;
         /** Something the user should know about this choice (e.g. their model could not be used). */
@@ -186,7 +195,20 @@ export interface ChatTurnParams {
   localOnly?: boolean;
   /** Knowledge collections the user switched on for this turn. */
   collectionIds?: string[];
+  /** The user's reply-language setting. Absent: automatic. */
+  replyLanguage?: ReplyLanguagePreference;
+  /** Used for the reply only when nothing in the conversation shows a language (automatic mode). Absent: English. */
+  fallbackLanguage?: ReplyLanguageCode;
 }
+
+/** Shown while a reply in the wrong language is written again (the client translates it). */
+const REWRITE_STATUS: Record<ReplyLanguageCode, string> = {
+  et: 'Rewriting the reply in Estonian…',
+  en: 'Rewriting the reply in English…',
+};
+/** Notes for a reply that was not in the language asked for (the client translates them). */
+export const LANGUAGE_REWRITTEN_NOTE = 'The first reply was in another language and was written again once.';
+export const LANGUAGE_UNFIXED_NOTE = 'This reply may not be in the language asked for; one automatic rewrite did not fix it.';
 
 /** Room planned for one picture in the model's window. Real cost depends on the model; this is a deliberate over-estimate for small pictures. */
 const IMAGE_TOKENS = 800;
@@ -307,6 +329,14 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
     yield { type: 'error', message: 'There is no message to reply to.' };
     return;
   }
+
+  // ---- Reply language: decided by the application from the user's messages and setting, then told to the model ----
+  const replyLanguage: ReplyLanguage = resolveReplyLanguage({
+    latest: latest.content,
+    earlier: history.slice(0, -1).flatMap((m) => (m.role === 'user' ? [m.content] : [])),
+    preference: params.replyLanguage ?? 'auto',
+    ...(params.fallbackLanguage ? { fallback: params.fallbackLanguage } : {}),
+  });
 
   // ---- A request to change a file generated in this conversation: a new version from a revised specification ----
   if (deps.artifactRevision) {
@@ -494,7 +524,7 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
       return;
     }
 
-    const baseSystemPrompt = [deps.systemPrompt, ...(localMemory?.systemAdditions ?? []), ...(commandNote ? [commandNote] : [])].join('\n\n');
+    const baseSystemPrompt = [deps.systemPrompt, ...(localMemory?.systemAdditions ?? []), ...(commandNote ? [commandNote] : []), replyLanguageInstruction(replyLanguage)].join('\n\n');
     /** The system text for one attempt: the base plus what is true about the evidence and pictures this model gets. */
     const systemFor = (documents: TurnDocuments | undefined, seesImages: boolean): string => {
       const parts = [baseSystemPrompt];
@@ -565,6 +595,7 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
           reasoning: pinned ? [...routing.reasoning.filter((r) => !r.startsWith('the user selected')), 'retrying the same model with less memory'] : routing.reasoning,
           ...(routing.mode ? { mode: routing.mode } : {}),
           ...(routing.language ? { language: routing.language } : {}),
+          replyLanguage: { language: replyLanguage.language, reason: replyLanguage.reason, ...(replyLanguage.translateTo ? { translateTo: replyLanguage.translateTo } : {}) },
           ...(routing.explicit && !pinned ? { explicit: true } : {}),
           ...(routing.notice ? { notice: routing.notice } : {}),
         },
@@ -876,6 +907,42 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
 
       const truncated = draft.finishReason === 'length';
 
+      // ---- Reply language: one bounded rewrite when the reply is obviously in another language ----
+      // Only a clear case counts (checkReplyLanguage); code, quotations and short replies are never judged.
+      let languageNote: string | undefined;
+      if (!truncated && !replyLanguage.translateTo && checkReplyLanguage(fullText, replyLanguage.language) === 'mismatch') {
+        const correction = replyLanguageCorrection(replyLanguage.language);
+        const room = Math.floor(prepared.contextWindow / scale) - (report.totalTokens + estimateTokens(fullText) + estimateTokens(correction) + 32);
+        if (room < MIN_REPLY_TOKENS) {
+          languageNote = LANGUAGE_UNFIXED_NOTE;
+        } else {
+          yield { type: 'status', message: REWRITE_STATUS[replyLanguage.language] };
+          let started = false;
+          const rewritten: StreamOutcome = yield* streamOnce(
+            model,
+            [...promptMessages, { role: 'assistant', content: fullText }, { role: 'user', content: correction }],
+            { ...callOptions, think: false, ...(model.local ? { maxTokens: Math.floor(room * scale) } : {}) },
+            (text) => {
+              if (started) return [{ type: 'delta', text }];
+              started = true;
+              return [{ type: 'revision' }, { type: 'delta', text }];
+            },
+          );
+          const finished = rewritten.sawTerminalChunk && !rewritten.failure && !rewritten.abortReason && rewritten.finishReason !== 'length' && rewritten.text.trim().length > 0;
+          if (finished && checkReplyLanguage(rewritten.text, replyLanguage.language) !== 'mismatch') {
+            fullText = rewritten.text;
+            languageNote = LANGUAGE_REWRITTEN_NOTE;
+          } else {
+            // Bounded: one rewrite only. The first reply stands, marked.
+            languageNote = LANGUAGE_UNFIXED_NOTE;
+            if (started) {
+              yield { type: 'revision' };
+              yield { type: 'delta', text: fullText };
+            }
+          }
+        }
+      }
+
       // ---- Deep Think: one bounded review of the draft by the same model ----
       let review: 'unchanged' | 'revised' | 'skipped' | 'failed' | undefined;
       let reviewNote: string | undefined;
@@ -931,7 +998,7 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
       const messageId = persist(truncated ? 'partial' : null);
       handOffSummarization();
       handOffExtraction();
-      const note = truncated ? 'The reply reached the length limit for this model. Ask it to continue if you need the rest.' : (reviewNote ?? reasoningNote);
+      const note = truncated ? 'The reply reached the length limit for this model. Ask it to continue if you need the rest.' : (reviewNote ?? languageNote ?? reasoningNote);
       yield {
         type: 'done',
         messageId,

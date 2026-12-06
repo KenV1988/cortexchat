@@ -79,6 +79,13 @@ export const settingsSchema = z
     limits: limitsSchema.prefault({}),
     backgroundPaused: z.boolean().default(false),
     setupCompleted: z.boolean().default(false),
+    /**
+     * Language of the assistant's replies, independent of the interface language.
+     * auto: the user's language (an established conversation keeps its language
+     * over short or unclear messages). et/en: always that language unless the
+     * user asks for another one in the conversation.
+     */
+    replyLanguage: z.enum(['auto', 'et', 'en']).default('auto'),
     modelOverrides: z.record(z.string().min(1).max(200), overrideSchema).default({}),
     memory: memorySchema.prefault({}),
     agents: agentsSchema.prefault({}),
@@ -96,6 +103,7 @@ export const settingsPatchSchema = z
     limits: limitsSchema.partial().optional(),
     backgroundPaused: z.boolean().optional(),
     setupCompleted: z.boolean().optional(),
+    replyLanguage: z.enum(['auto', 'et', 'en']).optional(),
     modelOverrides: z.record(z.string().min(1).max(200), overrideSchema.nullable()).optional(),
     memory: memorySchema.partial().optional(),
     agents: agentsSchema.partial().optional(),

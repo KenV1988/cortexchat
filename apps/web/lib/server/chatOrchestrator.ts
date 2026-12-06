@@ -152,6 +152,8 @@ export interface ReplyOptions {
   model?: string;
   /** Knowledge collections switched on for this turn. */
   collectionIds?: string[];
+  /** The interface language; the reply's language only when nothing else decides it. */
+  fallbackLanguage?: 'et' | 'en';
 }
 
 /**
@@ -187,6 +189,8 @@ export async function* streamAssistantReply(
     mode,
     ...(explicitModel ? { explicitModel } : {}),
     ...(options.collectionIds?.length ? { collectionIds: options.collectionIds } : {}),
+    replyLanguage: settings.replyLanguage,
+    ...(options.fallbackLanguage ? { fallbackLanguage: options.fallbackLanguage } : {}),
     // The environment switch and Private Offline mode both forbid hosted models; no mode can lift that.
     ...(isLocalOnly() || mode === 'private' ? { localOnly: true } : {}),
   });

@@ -51,3 +51,21 @@ test('parseProfile accepts only an existing absolute folder', () => {
   assert.equal(parseProfile(['--cortexchat-profile=']), null);
   assert.equal(parseProfile([]), null);
 });
+
+test('a requested but unusable profile is detected, so the app stops instead of opening the real data folder', () => {
+  const { parseProfile, profileRequested } = require('../lib/selftest');
+  const missing = path.join(os.tmpdir(), 'cc-profile-missing-' + process.pid);
+  const argv = ['x', `--cortexchat-profile=${missing}`];
+  assert.equal(parseProfile(argv), null);
+  assert.equal(profileRequested(argv), true);
+  assert.equal(profileRequested(['--cortexchat-profile=']), true);
+  assert.equal(profileRequested(['x', '--other']), false);
+});
+
+test('a test profile window is marked in its title', () => {
+  const { profileTitle } = require('../lib/selftest');
+  assert.equal(profileTitle('CortexChat', null), 'CortexChat');
+  const marked = profileTitle('CortexChat', path.join(os.tmpdir(), 'accept-profile'));
+  assert.match(marked, /TEST PROFILE \(accept-profile\)/);
+  assert.equal(profileTitle(marked, path.join(os.tmpdir(), 'accept-profile')), marked);
+});

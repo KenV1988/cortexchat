@@ -5,8 +5,8 @@ import { useEffect, useState } from 'react';
 import { desktop, type DesktopShellSettings } from '../../lib/client/desktop';
 import { useI18n } from '../../lib/i18n/client';
 import { ContrastSwitch, LanguagePicker, ThemePicker } from '../shell/Preferences';
-import { Button, Card, Rows, Switch } from '../ui';
-import { SettingRow } from './shared';
+import { Button, Card, Rows, Select, Switch } from '../ui';
+import { SettingRow, useSettings } from './shared';
 
 export function GeneralSection() {
   const { t } = useI18n();
@@ -17,6 +17,7 @@ export function GeneralSection() {
           <SettingRow label={t('settings.general.language')} hint={t('settings.general.languageHint')}>
             <LanguagePicker />
           </SettingRow>
+          <ReplyLanguageRow />
           <SettingRow label={t('settings.general.theme')} hint={t('settings.general.themeHint')}>
             <ThemePicker />
           </SettingRow>
@@ -28,6 +29,30 @@ export function GeneralSection() {
       </Card>
       <DesktopSettings />
     </>
+  );
+}
+
+/** The language of the assistant's replies, stored on the server beside the other settings; independent of the interface language. */
+function ReplyLanguageRow() {
+  const { t } = useI18n();
+  const cfg = useSettings();
+  const value = cfg.data?.settings.replyLanguage ?? 'auto';
+  return (
+    <SettingRow label={t('settings.general.replyLanguage')} hint={t('settings.general.replyLanguageHint')} htmlFor="set-reply-language">
+      <Select
+        id="set-reply-language"
+        aria-describedby="set-reply-language-hint"
+        className="w-56 sm:w-72"
+        value={value}
+        disabled={!cfg.data || cfg.saving}
+        onChange={(event) => void cfg.save({ replyLanguage: event.target.value as typeof value })}
+        data-testid="settings-reply-language"
+      >
+        <option value="auto">{t('settings.general.replyLanguageAuto')}</option>
+        <option value="et">{t('settings.general.replyLanguageEt')}</option>
+        <option value="en">{t('settings.general.replyLanguageEn')}</option>
+      </Select>
+    </SettingRow>
   );
 }
 

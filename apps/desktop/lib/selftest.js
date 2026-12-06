@@ -25,7 +25,8 @@ function parseArgs(argv) {
 /**
  * `--cortexchat-profile=<folder>`: run with a separate data folder (used by
  * the non-destructive installation check, installers/windows/check-cortexchat.ps1).
- * The folder must be an absolute path that already exists; anything else is ignored.
+ * The folder must be an absolute path that already exists; anything else is
+ * refused (see profileRequested: the application then does not start).
  * A separate profile also has its own single-instance lock, so a check can run
  * while the user's own CortexChat is open, without touching its data.
  */
@@ -36,6 +37,22 @@ function parseProfile(argv, { exists = (p) => { try { return fs.statSync(p).isDi
     if (dir && path.isAbsolute(dir) && exists(dir)) return path.resolve(dir);
   }
   return null;
+}
+
+/**
+ * True when a separate profile was asked for at all. With parseProfile null,
+ * the folder was unusable: the application must then stop, never fall back
+ * to the user's own data folder (a test would otherwise run on real data).
+ */
+function profileRequested(argv) {
+  return argv.some((arg) => typeof arg === 'string' && arg.startsWith('--cortexchat-profile'));
+}
+
+/** Window title for a separate profile, so its window is never mistaken for the user's own. */
+function profileTitle(title, profile) {
+  if (!profile) return title;
+  const marker = `TEST PROFILE (${path.basename(profile)})`;
+  return String(title).includes(marker) ? title : `${title} — ${marker}`;
 }
 
 const CANARY = 'cc-selftest-canary-7f3a9e1b5d2c';
@@ -107,4 +124,4 @@ function scanForCanary(dirs) {
   return hits;
 }
 
-module.exports = { parseArgs, parseProfile, checkSecrets, scanForCanary, CANARY };
+module.exports = { parseArgs, parseProfile, profileRequested, profileTitle, checkSecrets, scanForCanary, CANARY };

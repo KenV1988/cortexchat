@@ -17,9 +17,48 @@ fallback for the other.
   date groups.
 - Server: `getServerLang()` reads the `cortexchat-lang` cookie, then the
   browser's `Accept-Language`. Client: `I18nProvider`, `useI18n()`, `useT()`.
-- The language is chosen in Settings → Appearance or in the first-run screen.
+- The interface language is chosen in Settings → General or in the first-run screen.
   The desktop app passes the same choice to its menus, tray and dialogs
   (`apps/desktop/lib/i18n.js`) and to the installer (English or Estonian).
+
+## Reply language (what the assistant answers in)
+
+Separate from the interface language. Decided by the application, not left
+to the model: `resolveReplyLanguage` (`packages/core/src/replyLanguage.ts`,
+pure, no model call) runs for every chat turn in `chatTurn.ts`, and the
+result is given to the model as an explicit rule ("Reply language:
+Estonian …") in the system text. Order:
+
+1. an explicit request in the latest message ("answer in English",
+   "vasta eesti keeles", "palun eesti keeles");
+2. an earlier explicit request in the same conversation (it holds until
+   another one);
+3. Settings → General → **Reply language** when it is Estonian or English
+   (stored with the other settings; default **Automatic**);
+4. Automatic: the latest message's language when it is clear — a greeting
+   ("tere", "hommikust", "hi") or at least three recognised words;
+5. otherwise the language the conversation already has, so "ok", "jah",
+   "thanks", a command or a code block does not switch it;
+6. otherwise the interface language.
+
+Code, inline code, web addresses, paths, identifiers and quotations are
+ignored when the language is detected. A translation request ("tõlgi
+inglise keelde: …", "translate into Estonian: …") keeps the reply in the
+request's language and tells the model to write the translation itself in
+the target language.
+
+After the reply, `checkReplyLanguage` looks for an obvious wrong-language
+reply — at least 12 words of prose with no Estonian word or letter when
+Estonian was asked for, or almost no English words when English was — and
+the same model is asked once to write it again (streamed as a revision).
+One rewrite at most; if it does not help, the first reply is kept with a
+note. Short replies, code, quotations and translations are never judged.
+The detector knows Estonian and English only: it does not identify other
+languages, it only sees that a reply has no Estonian (or no English) in it.
+
+Detection is word-list based and bounded; it is not a general language
+identifier. What a small local model writes in Estonian can still contain
+grammar mistakes — the application controls the language, not the quality.
 
 ## Checks
 

@@ -736,3 +736,87 @@ validation, persistence or the check's detection (nothing was proposed).
 
 Full test run on Windows after the fix: 1,666 passed, 6 skipped, 0 failed;
 typecheck, lint and the package build pass.
+
+## Desktop 0.6.3 installed on the owner's PC, 2026-12-06
+
+### Installer (`node scripts/build-desktop.mjs --fast-compression`, commit `369068f`)
+
+`apps/desktop/dist/CortexChat-Setup-0.6.3.exe`, 385,119,409 bytes, SHA-256
+`04818473a48ab01328d7c2b9c47411b6a228327ed266206664c4e67622edf648`; `7za t`
+OK, 18,866 files (1.43 GB unpacked); PE32+ x64; `better-sqlite3`
+`prebuilds/win32-x64.node` present, no `build/Release` copy; the
+memory-command fix present in the bundled `@cortexchat/memory`. Build 547 s.
+
+### Upgrade (owner's approval)
+
+Backup of `%APPDATA%\CortexChat` (SQLite backup API, integrity ok, counts
+equal) to `%USERPROFILE%\CortexChat-backups\before-0.6.3-20261206-075324`.
+CortexChat was not running. Silent install 294.1 s; 0.6.3.0; 18,868 files.
+Real data compared with the backup: memories, projects, conversations,
+messages, settings, migrations identical. Upgrade test profile (0.6.2-era
+data): identical before and after; start-up to health 42 s, model found
+47 s, embeddings 66 s (one health probe timed out at 62 s, during embedding
+detection); clean shutdown in 0.8 s.
+
+**Test-procedure error (mine), with a consequence for the app:** a start
+with `--cortexchat-profile=<folder that did not exist yet>` opened the real
+profile, as documented ("anything else is ignored"). Nothing was sent to it
+by a script; the owner typed "tere" in the window that opened (that is the
+real profile's one conversation, kept). Fixed in 0.6.4: such a start now
+stops, and a test profile's window title says "TEST PROFILE (…)". The
+synthetic projects the owner saw (Northstar CRM, Kask, Muide) were in test
+profile windows; the real profile holds no project, no memory and no
+synthetic conversation (checked).
+
+### Focused acceptance on the installed 0.6.3 (test profile, real model)
+
+- Exact values, deletion, isolation, routing: 18 of 18 (URL, commit, command,
+  path, ET identifier, ET setting, ET decision, superseded value, ET question
+  naming another project, conflict shown, missing value not invented,
+  deleted memory not repeated, two isolation checks, general knowledge,
+  ordinary Estonian, explanation request).
+- Extraction, commands, identifiers, responsiveness: 5 of 6. Estonian
+  sentence stored in Estonian; host `staging-35723.kenshop.ee` and port 8443
+  kept exactly; English and Estonian commands stored once each; ordinary
+  chat answered in 1.3 s and 1.4 s while five extraction jobs were queued.
+  **English sentence not stored** (job ran, no error). Replayed 3 of 3 times
+  through the same pipeline and settings with the same conversation: stored
+  each time. Not reproduced; recorded as a model/runtime limitation (most
+  likely output variance while Ollama served other requests at the same
+  time — not proven, extraction runs do not keep their drop reasons).
+
+### "tere" answered in Dutch (owner's report) — defect, fixed in 0.6.4
+
+The detector already classified "tere" as Estonian; the model was only told
+"reply in the language the user writes in". Fixed by an application-decided
+reply language (`docs/LOCALIZATION.md` → Reply language). Regression tests:
+`packages/core/src/__tests__/replyLanguage.test.ts` (every short message
+below, continuity, technical text, explicit requests, translation,
+preference, reply check) and `apps/web/lib/server/__tests__/chatTurnLanguage.test.ts`
+(3 of 8 fail without the instruction). Full suite 1,723 + 58 desktop tests
+pass; typecheck, lint, memory benchmark (thresholds unchanged) pass.
+
+Real model (`qwen3.5:4b`, source build on a temporary database, 2026-12-06):
+
+| Group | Correct language |
+| --- | --- |
+| Short Estonian (tere, hei, tsau, hommikust, tere hommikust, tere õhtust, aitäh, palun, jah, ei, kuidas läheb?, mis sa arvad?, aita mind, jätkame) | 14 / 14 |
+| Short English (hi, hello, hey, good morning, thank you, yes, no, help me, continue) | 9 / 9 |
+| Longer Estonian conversation incl. "ok" and "thanks" | 4 / 4 |
+| Estonian with English technical terms, a bare git command | 3 / 3 |
+| English technical, then "jah" | 2 / 2 |
+| Explicit switches (ET → EN, stays EN, back to ET) | 4 / 4 |
+| Translation ET→EN and EN→ET | 2 / 2 |
+| Preference "Estonian" stored, survives restart, applied; explicit request wins | 3 / 3 |
+
+41 of 41; the automatic rewrite was never needed. Latency: short messages
+median 4.0 s for the whole reply (2.6–16.7 s; the first includes loading the
+model); long technical answers 1–2.7 min, set by reply length at about
+10 tokens/s. No A/B against the old prompt was run; the added rule is about
+100 tokens of system text.
+
+Not fixed by this, and not claimed: the quality of the model's Estonian.
+Replies were in Estonian but often ungrammatical ("Terde! Kuidas ma saan
+sind tänema?"), and facts can be wrong ("Eesti pealinn on Tartu", "Eesti
+pealinna on Helsinki" for Finland's capital). These are limits of the 4B
+model.

@@ -55,6 +55,7 @@ function serverStatus(message: string, t: Translate): string {
   if (/^Waiting for another request/i.test(message)) return t('chat.state.queued');
   if (/cannot be loaded right now|could not answer/i.test(message)) return t('chat.state.switchingModel');
   if (/^Checking the draft/i.test(message)) return t('chat.state.reviewing');
+  if (/^Rewriting the reply in/i.test(message)) return t('chat.state.rewritingLanguage');
   if (/smaller context|less memory|shorter/i.test(message)) return t('chat.state.retrySmaller');
   if (/^The reasoning used its share/i.test(message)) return t('chat.state.reasoningCut');
   return message;
@@ -64,6 +65,8 @@ function serverStatus(message: string, t: Translate): string {
 function serverNote(note: string | undefined, t: Translate): string | undefined {
   if (note && /^The model reasoned until its budget ran out/i.test(note)) return t('chat.reasoningCutNote');
   if (note && /^Answered by the application from your saved memory/i.test(note)) return t('chat.exactAnswerNote');
+  if (note && /^The first reply was in another language/i.test(note)) return t('chat.languageRewrittenNote');
+  if (note && /^This reply may not be in the language asked for/i.test(note)) return t('chat.languageUnfixedNote');
   return note;
 }
 
