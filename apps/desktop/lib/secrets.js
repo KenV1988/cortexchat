@@ -10,6 +10,7 @@
 // copy of the file taken to another computer. What it does not: a program
 // running as the same Windows user can ask the operating system to decrypt
 // it, exactly as this application does.
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
@@ -25,6 +26,15 @@ const SECRET_NAMES = Object.freeze([
 /** Applied to the running backend at once; the others are read at start. */
 const LIVE_NAMES = Object.freeze(['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY', 'BRAVE_SEARCH_API_KEY']);
 const MAX_LENGTH = 4096;
+/**
+ * Created by the app itself, never typed by the user and never reachable through the window's
+ * bridge (set/remove/status accept SECRET_NAMES only). CORTEXCHAT_REMOTE_STATIC_KEY is this
+ * computer's remote-access identity (Phase 8A): a 32-byte X25519 secret, base64url.
+ */
+const GENERATED_NAMES = Object.freeze(['CORTEXCHAT_REMOTE_STATIC_KEY']);
+const GENERATED = Object.freeze({
+  CORTEXCHAT_REMOTE_STATIC_KEY: { make: () => crypto.randomBytes(32).toString('base64url'), valid: (v) => /^[A-Za-z0-9_-]{43}$/.test(v) },
+});
 
 function validate(name, value) {
   if (!SECRET_NAMES.includes(name)) throw Object.assign(new Error('unknown secret name'), { code: 'UNKNOWN_NAME' });
@@ -46,7 +56,7 @@ class SecretStore {
     try {
       const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (parsed && parsed.version === 1 && parsed.entries && typeof parsed.entries === 'object') {
-        for (const [name, data] of Object.entries(parsed.entries)) if (SECRET_NAMES.includes(name) && typeof data === 'string') this.entries[name] = data;
+        for (const [name, data] of Object.entries(parsed.entries)) if ((SECRET_NAMES.includes(name) || GENERATED_NAMES.includes(name)) && typeof data === 'string') this.entries[name] = data;
       }
     } catch {
       this.entries = {};
@@ -76,6 +86,29 @@ class SecretStore {
     if (!this.available()) throw Object.assign(new Error('secure storage is not available on this computer'), { code: 'UNAVAILABLE' });
     this.entries[name] = this.cipher.encrypt(value).toString('base64');
     this.persist();
+  }
+
+  /**
+   * Creates a generated secret once, if secure storage works here; an existing value is kept
+   * (re-creating the remote key would unpair every device). Returns 'created', 'kept',
+   * 'unavailable' or 'unreadable' — never the value. Without secure storage nothing is written:
+   * the key is not left in plain text.
+   */
+  ensureGenerated(name) {
+    const spec = GENERATED[name];
+    if (!spec) throw Object.assign(new Error('unknown generated name'), { code: 'UNKNOWN_NAME' });
+    if (!this.available()) return 'unavailable';
+    if (name in this.entries) {
+      try {
+        return spec.valid(this.cipher.decrypt(Buffer.from(this.entries[name], 'base64'))) ? 'kept' : 'unreadable';
+      } catch {
+        return 'unreadable';
+      }
+    }
+    const value = spec.make();
+    this.entries[name] = this.cipher.encrypt(value).toString('base64');
+    this.persist();
+    return 'created';
   }
 
   remove(name) {
@@ -178,4 +211,4 @@ function migrateEnvFile(envFile, store) {
   return { moved: names };
 }
 
-module.exports = { SECRET_NAMES, LIVE_NAMES, SecretStore, findEnvSecrets, blankEnvSecrets, migrateEnvFile, validate };
+module.exports = { SECRET_NAMES, LIVE_NAMES, GENERATED_NAMES, SecretStore, findEnvSecrets, blankEnvSecrets, migrateEnvFile, validate };

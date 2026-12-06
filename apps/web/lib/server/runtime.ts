@@ -44,7 +44,7 @@ import {
 import { processState } from './processState';
 import { isLocalOnly, registerPrivateModeSource } from './privacy';
 import { getProviders } from './providers';
-import { applySettingsPatch, effectiveLimits, parseSettings, type AppSettings, type SettingsPatch } from './settingsSchema';
+import { applyRemoteAccessPatch, applySettingsPatch, effectiveLimits, parseSettings, type AppSettings, type RemoteAccessSettings, type SettingsPatch } from './settingsSchema';
 
 /**
  * Process-wide wiring for Phase 2: hardware, settings, the dynamic model
@@ -122,6 +122,14 @@ export function updateSettings(patch: SettingsPatch): AppSettings {
   return next;
 }
 
+
+/** Stores remote-access settings (Phase 8A). Only /api/remote calls this; the caller applies the change to the connector. */
+export function updateRemoteAccessSettings(patch: Partial<RemoteAccessSettings>): AppSettings {
+  const next = applyRemoteAccessPatch(getSettings(), patch);
+  new SettingsStore(getDb()).set(SETTINGS_KEY, next);
+  state.settingsCache = next;
+  return next;
+}
 
 /** Called when Private Offline mode is switched on or off (the embedding backend must be chosen again). */
 export function onPrivacyChange(listener: () => void): void {

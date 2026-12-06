@@ -1,5 +1,5 @@
 import 'server-only';
-import type { IntelligenceMode } from '@cortexchat/core';
+import { interpretMemoryCommand, type IntelligenceMode } from '@cortexchat/core';
 import { embeddingModelKey } from '@cortexchat/memory';
 import { getArtifactTurnHandler } from './artifactRevisionRuntime';
 import { getDb } from './db';
@@ -16,7 +16,7 @@ import {
   invalidateEmbeddingResolution,
 } from './memory';
 import { documentQueryEmbedding, getDocumentRetriever, getDocumentStore, waitForDocument } from './knowledge';
-import { TurnMemory } from './memoryTurn';
+import { TurnMemory, type TurnMemoryAccess } from './memoryTurn';
 import { getProviderFor, isLocalOnly } from './providers';
 import { acquireSlot, getModelStats, getRouter, getSettings, invalidateRuntime, prepareCall, recordModelFailure, recordModelSuccess } from './runtime';
 
@@ -193,5 +193,52 @@ export async function* streamAssistantReply(
     ...(options.fallbackLanguage ? { fallbackLanguage: options.fallbackLanguage } : {}),
     // The environment switch and Private Offline mode both forbid hosted models; no mode can lift that.
     ...(isLocalOnly() || mode === 'private' ? { localOnly: true } : {}),
+  });
+}
+
+/** A turn asked for by a paired device (Phase 8A), already authorized for this conversation by the remote dispatcher. */
+export interface DeviceTurn {
+  /** The device principal, as the PC's records describe it now; it narrows what memory is supplied. */
+  access: TurnMemoryAccess;
+  /** The device's grant for this conversation's project allows changing memory (memory and write). */
+  mayChangeMemory: boolean;
+  /** The device's grant for this conversation's project allows reading its documents. */
+  mayReadDocuments: boolean;
+}
+
+/** Note given to the model when a device without memory rights types a memory command: nothing happened, and it must say so. */
+export const DEVICE_MEMORY_COMMAND_REFUSED = 'The user asked for a memory operation from a paired device that is not allowed to change memory. NOTHING was changed. Say so plainly.';
+
+/**
+ * The same chat pipeline for a paired device. Differences, all narrowing:
+ * memory is recalled under the device's grants (and no other conversation
+ * is quoted); memory commands run only with a memory-write grant; documents
+ * only with a documents grant; collections cannot be picked per message; a
+ * generated file is not revised from a device. Settings, privacy mode and
+ * model rules are the PC's, unchanged.
+ */
+export async function* streamDeviceReply(conversationId: string, signal: AbortSignal | undefined, device: DeviceTurn): AsyncGenerator<ChatStreamEvent> {
+  const settings = getSettings();
+  const deps = await buildDeps();
+  const memory = getTurnMemory();
+  deps.memory = {
+    handleCommand: (input) => {
+      if (device.mayChangeMemory) return memory.handleCommand(input);
+      return interpretMemoryCommand(input.text) ? { action: 'refused', memoryIds: [], count: 0, note: DEVICE_MEMORY_COMMAND_REFUSED } : undefined;
+    },
+    recall: (input) => memory.recall(input),
+    recordUse: (...args: Parameters<TurnMemory['recordUse']>) => memory.recordUse(...args),
+    afterTurn: (input) => memory.afterTurn(input),
+  };
+  if (!device.mayReadDocuments) delete deps.documents;
+  delete deps.artifactRevision;
+  yield* runChatTurn(deps, {
+    conversationId,
+    ...(signal ? { signal } : {}),
+    mode: settings.mode,
+    ...(settings.defaultModel ? { explicitModel: settings.defaultModel } : {}),
+    replyLanguage: settings.replyLanguage,
+    ...(isLocalOnly() || settings.mode === 'private' ? { localOnly: true } : {}),
+    access: device.access,
   });
 }

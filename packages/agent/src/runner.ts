@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { assessRequest, looksLikeInjection, neutralizeForPrompt, type Message, type ToolCall, type ToolDefinition } from '@cortexchat/core';
-import { decide, operationHash } from './permissions.js';
+import { categoryOf, decide, operationHash } from './permissions.js';
 import { getProfile, type AgentProfile } from './profiles.js';
 import { renderResultForModel, type ToolRegistry } from './registry.js';
 import type { AgentStore, AgentStep, AgentTask, Approval, PlanStep, TaskOutcome, TaskUsage, VerificationResult } from './taskStore.js';
 import { fitTranscript } from './transcript.js';
 import type { ExecutionRouter } from './execution.js';
-import { ToolError, type ActionPreview, type AnyTool, type ToolContext, type Workspace } from './types.js';
+import { ToolError, type ActionPreview, type AnyTool, type PermissionCategory, type SideEffect, type ToolContext, type Workspace } from './types.js';
 
 /** One model call as the runner sees it. The application decides which model answers and how it is scheduled. */
 export interface ModelRequest {
@@ -58,8 +58,23 @@ export interface RunnerDeps {
   suppressed?(text: string): boolean;
   /** Called once when a task completes, with the facts the application established. */
   onCompleted?(task: AgentTask, outcome: TaskOutcome): Promise<void>;
+  /**
+   * Phase 8A: asked for every tool call, before the permission engine and again at the moment
+   * the call would run, with its real category. A task started by a paired device is
+   * re-authorized here against the device's current record. It can only narrow: 'deny'
+   * refuses this call, 'stop' ends the task. Absent: nothing extra is checked.
+   */
+  operationGuard?(task: AgentTask, call: GuardedCall): GuardVerdict;
   now?(): number;
 }
+
+export interface GuardedCall {
+  toolId: string;
+  category: PermissionCategory;
+  sideEffect: SideEffect;
+}
+
+export type GuardVerdict = { verdict: 'allow' } | { verdict: 'deny'; reason: string } | { verdict: 'stop'; reason: string };
 
 /** Why a run was asked to stop. Anything else is a cancellation. */
 export const PAUSE_REASON = 'pause';
@@ -395,8 +410,12 @@ export class AgentRunner {
 
     let decision;
     try {
+      const refusedByGuard = this.guard(task, tool, args, ctx, hash, usage);
+      if (refusedByGuard) return refusedByGuard;
       decision = decide({ tool, args, ctx, allowedTools: allowed, approvedOnce: store.approvedOnce(task.id), grants: store.listGrants({ taskId: task.id, ...(workspace ? { workspaceId: workspace.id } : {}) }) });
     } catch (error) {
+      // A stop decided by the operation guard ends the task; it is not a refused call.
+      if (error instanceof StopTask) throw error;
       // Deciding the category can already hit the path guard (a path outside the workspace).
       const message = error instanceof Error ? error.message : String(error);
       usage.deniedToolCalls++;
@@ -441,6 +460,9 @@ export class AgentRunner {
     // Allowed. The budget is checked at the boundary too.
     if (usage.toolCalls >= task.budget.maxToolCalls) throw new StopTask('FAILED', `The task's budget of ${task.budget.maxToolCalls} tool calls is used up.`);
     // An approval is spent before the operation starts: an interrupted operation cannot be repeated on the same approval.
+    // Asked again at the moment of execution: an approval or a grant given earlier does not outlive the device's permission.
+    const refusedAtRun = this.guard(task, tool, args, ctx, hash, usage);
+    if (refusedAtRun) return refusedAtRun;
     if (decision.via === 'approval') store.consumeApproval(task.id, hash);
     usage.toolCalls++;
     const step = store.addStep(task.id, { kind: 'tool', toolId: tool.id, args, argsHash: hash, status: 'running', sideEffect: tool.sideEffect, summary: describeCall(tool, args) });
@@ -657,6 +679,18 @@ export class AgentRunner {
     if (usage.iterations >= b.maxIterations) throw new StopTask('FAILED', `The task's budget of ${b.maxIterations} iterations is used up.`);
     if (usage.outputTokens >= b.maxOutputTokens) throw new StopTask('FAILED', `The task's budget of ${b.maxOutputTokens} output tokens is used up.`);
     if (usage.activeMs >= b.maxDurationMs) throw new StopTask('FAILED', `The task's time budget of ${Math.round(b.maxDurationMs / 60_000)} minutes is used up.`);
+  }
+
+  /** The application's extra per-call check (operationGuard); a refusal is recorded like any denied action. */
+  private guard(task: AgentTask, tool: AnyTool, args: unknown, ctx: ToolContext, hash: string, usage: TaskUsage): { kind: 'denied'; content: string } | undefined {
+    if (!this.deps.operationGuard) return undefined;
+    const verdict = this.deps.operationGuard(task, { toolId: tool.id, category: categoryOf(tool, args, ctx), sideEffect: tool.sideEffect });
+    if (verdict.verdict === 'allow') return undefined;
+    usage.deniedToolCalls++;
+    this.deps.store.addStep(task.id, { kind: 'tool', toolId: tool.id, args, argsHash: hash, status: 'denied', sideEffect: tool.sideEffect, summary: `Refused ${describeCall(tool, args)}`, result: verdict.reason });
+    if (verdict.verdict === 'stop') throw new StopTask('FAILED', verdict.reason);
+    this.stopOnRepeat(task, hash, 'a refused action');
+    return { kind: 'denied', content: wrapToolResult(tool.id, `Refused by cortexchat: ${verdict.reason}. Asking again will not change this.`) };
   }
 
   /** The same operation failing again and again ends the task instead of looping. */

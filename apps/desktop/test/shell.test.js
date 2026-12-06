@@ -199,6 +199,29 @@ test('secrets: stored as ciphertext, reported only as set or not', () => {
   assert.equal(again.remove('OPENAI_API_KEY'), true);
   assert.deepEqual(new SecretStore(file, fakeCipher()).environment().env, {});
 });
+test('secrets: the remote-access key is created once, encrypted, kept, and not reachable through the bridge', () => {
+  const file = path.join(tmp(), 's.json');
+  const store = new SecretStore(file, fakeCipher());
+  assert.equal(store.ensureGenerated('CORTEXCHAT_REMOTE_STATIC_KEY'), 'created');
+  const key = store.environment().env.CORTEXCHAT_REMOTE_STATIC_KEY;
+  assert.match(key, /^[A-Za-z0-9_-]{43}$/);
+  assert.equal(Buffer.from(key, 'base64url').length, 32);
+  assert.ok(!fs.readFileSync(file, 'utf8').includes(key));
+  // Kept across restarts: a new key would unpair every device.
+  const again = new SecretStore(file, fakeCipher());
+  assert.equal(again.ensureGenerated('CORTEXCHAT_REMOTE_STATIC_KEY'), 'kept');
+  assert.equal(again.environment().env.CORTEXCHAT_REMOTE_STATIC_KEY, key);
+  // Never listed, set or removed by the window; redacted from logs like any secret.
+  assert.ok(!('CORTEXCHAT_REMOTE_STATIC_KEY' in again.status()));
+  assert.throws(() => again.set('CORTEXCHAT_REMOTE_STATIC_KEY', 'x'.repeat(43)), { code: 'UNKNOWN_NAME' });
+  assert.throws(() => again.remove('CORTEXCHAT_REMOTE_STATIC_KEY'), { code: 'UNKNOWN_NAME' });
+  assert.ok(again.values().includes(key));
+  // No secure storage: nothing is written, the key is not left in plain text.
+  const plainFile = path.join(tmp(), 'p.json');
+  assert.equal(new SecretStore(plainFile, fakeCipher(true, 'basic_text')).ensureGenerated('CORTEXCHAT_REMOTE_STATIC_KEY'), 'unavailable');
+  assert.equal(fs.existsSync(plainFile), false);
+  assert.throws(() => store.ensureGenerated('OPENAI_API_KEY'), { code: 'UNKNOWN_NAME' });
+});
 test('secrets: unknown names, multi-line values and missing encryption are refused', () => {
   const store = new SecretStore(path.join(tmp(), 's.json'), fakeCipher());
   assert.throws(() => store.set('PATH', 'x'), { code: 'UNKNOWN_NAME' });

@@ -943,8 +943,17 @@ export const devices = sqliteTable(
     revokedReason: text('revoked_reason'),
     /** JSON DeviceAgentPermissions; all false by default. */
     agent: text('agent').notNull().default('{}'),
+    /**
+     * What kind of client the device is (Phase 8A): 'native' (bundled code), 'pwa' (code served by a
+     * web host, lower assurance) or 'test' (local test client). Unknown values are treated as 'pwa'.
+     */
+    clientKind: text('client_kind').notNull().default('pwa'),
   },
-  (t) => ({ byOwner: index('devices_owner_idx').on(t.ownerId) }),
+  (t) => ({
+    byOwner: index('devices_owner_idx').on(t.ownerId),
+    /** One device record per key: a key cannot be enrolled twice or substituted into another record. */
+    byAgreementKey: uniqueIndex('devices_agreement_key_idx').on(t.ownerId, t.agreementKey),
+  }),
 );
 
 /** What one device may do with one project's data (project_id null: data that belongs to no project). Default deny: no row, no access. */

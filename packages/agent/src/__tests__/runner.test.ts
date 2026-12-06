@@ -556,3 +556,45 @@ describe('completion hook', () => {
     expect(seen).toHaveLength(1);
   });
 });
+
+describe('operation guard (Phase 8A: tasks started by a paired device)', () => {
+  it('is asked for every call with its real category; a refusal is recorded and nothing runs', async () => {
+    const seen: string[] = [];
+    h = harness({
+      files: { 'a.txt': 'alpha\n' },
+      script: [call('fs_read', { path: 'a.txt' }), call('fs_write', { path: 'b.txt', content: 'x' }), say('done')],
+      deps: {
+        operationGuard: (_task, c) => {
+          seen.push(`${c.toolId}:${c.category}`);
+          return c.category === 'read' ? { verdict: 'allow' } : { verdict: 'deny', reason: 'this device may not change files' };
+        },
+      },
+    });
+    const task = await h.run(h.create('Read a.txt and write b.txt', 'auto').id);
+    expect(task.state).toBe('COMPLETED');
+    expect(existsSync(path.join(h.root, 'b.txt'))).toBe(false);
+    expect(seen).toContain('fs_read:read');
+    expect(seen).toContain('fs_write:workspace_write');
+    expect(h.store.listApprovals({ taskId: task.id })).toHaveLength(0);
+    expect(toolSteps().find((s) => s.toolId === 'fs_write')).toMatchObject({ status: 'denied', result: 'this device may not change files' });
+  });
+
+  it('is asked again at execution: a permission lost after approval stops the task before the operation runs', async () => {
+    let revoked = false;
+    h = harness({
+      files: { 'a.txt': 'alpha\n' },
+      script: [call('fs_write', { path: 'b.txt', content: 'x' }), say('done')],
+      deps: { operationGuard: () => (revoked ? { verdict: 'stop', reason: 'the device that started this task was revoked' } : { verdict: 'allow' }) },
+    });
+    const id = h.create('Write b.txt').id;
+    let task = await h.run(id);
+    expect(task.state).toBe('WAITING_FOR_PERMISSION');
+    const pending = h.store.listApprovals({ taskId: id, status: 'pending' });
+    answerApproval(h.store, h.registry, pending[0]!.id, 'approved', 'once');
+    revoked = true;
+    task = await h.run(id);
+    expect(task.state).toBe('FAILED');
+    expect(task.error).toMatch(/revoked/);
+    expect(existsSync(path.join(h.root, 'b.txt'))).toBe(false);
+  });
+});

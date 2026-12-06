@@ -29,6 +29,7 @@ import { isLocalOnly } from './privacy';
 import { processState } from './processState';
 import { getProviderFor } from './providers';
 import { checkOutbound, forgetPrivate, notePrivate, runResearch } from './research';
+import { remoteOperationGuard } from './remote/guard';
 import { getHardware, getLimits, getRegistry, getScheduler, getSettings, onPrivacyChange, prepareCall, recordModelFailure } from './runtime';
 
 /**
@@ -286,6 +287,8 @@ export function getAgentRunner(): AgentRunner {
     onCompleted: rememberOutcome,
     // Text the user asked to forget does not come back through a resumed task's own record.
     suppressed: (text) => getMemoryStore().isSuppressed(text),
+    // Phase 8A: a task a paired device started is re-authorized against that device at every tool call.
+    operationGuard: (task, call) => remoteOperationGuard(task, call),
   }));
 }
 

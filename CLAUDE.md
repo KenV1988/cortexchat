@@ -19,7 +19,8 @@ and 7, `docs/RELEASE-CHECKLIST.md` the release gates and what is
 verified, `docs/PHASE8-PLAN.md` the plan for remote access and mobile, `docs/PHASE8A0.md`
 project confidentiality and the device model as built (8A-0),
 `docs/PHASE8-PROTOCOL.md` and `docs/PHASE8-HOSTING.md` the remote-access
-design, hosting and mobile plans (not built), `CHANGELOG.md` what changed, and `docs/SECURITY.md` is the
+design, hosting and mobile plans (§6 of the protocol: what 8A built),
+`docs/PHASE8-RELAY.md` running the relay (local only; nothing deployed), `CHANGELOG.md` what changed, and `docs/SECURITY.md` is the
 threat model.
 
 ## Permanent product requirements
@@ -65,6 +66,7 @@ packages/agent       Agent tasks: tool registry and tools (files, search, math, 
 packages/documents   File type detection from bytes, parsers (PDF, Office, OpenDocument, text, code, tables, images), isolated parsing in a worker thread, local OCR, chunker, document store, hybrid document retrieval, approved folders, benchmark — depends on core and db
 packages/research    Search providers (SearXNG, Brave), URL policy, SafeFetcher, page extraction, outbound-text check, source labels, benchmark — depends on core only
 packages/artifacts   Generated files (docx, xlsx, pptx, pdf, text formats, charts) with validation and a versioned store; exact data analysis; benchmark — depends on core and db
+packages/remote      Phase 8A remote access: Noise channel (noise-handshake on libsodium), pairing, loopback-only relay, PC connector, test client — depends on no workspace package
 packages/eval        Evaluation tasks, graders and runner (`pnpm eval`); developer tool, not used by the app
 config/models.yaml   Model catalog — descriptions and the hosted ladder; installed models are read live
 installers/windows   One-click .bat installer, start/stop/autostart scripts, diagnostics script
@@ -354,6 +356,17 @@ The web server is started through `apps/web/scripts/start.mjs` (`pnpm dev`,
   `@cortexchat/artifacts` are webpack externals** (`NODE_LOADED` in
   `apps/web/next.config.mjs`): they use worker threads, WebAssembly and
   native modules and must be loaded by Node, not bundled.
+- **Remote access is decided on the PC, from its own records.** A device
+  is identified only by its Noise handshake key, looked up in `devices`;
+  nothing in a request (ids, owner, permissions) is trusted. Devices reach
+  only the operation allowlist in `lib/server/remote/dispatcher.ts`, never
+  the local HTTP routes, and every operation, stream part, result and
+  agent tool call is authorized again. Remote access is off by default and
+  off in Private offline / local-only mode. No cryptographic primitive is
+  written here (`packages/remote` uses noise-handshake on libsodium). The
+  relay stays loopback-only until a public relay is approved
+  (`docs/PHASE8-RELAY.md`); test-only mechanisms
+  (`CORTEXCHAT_REMOTE_TEST_MODE`, `test` devices) never work in production.
 - **Image generation does not exist.** Do not add a button, a setting or
   a sentence that implies it.
 - **Document, research and artifact benchmark criteria are not relaxed to

@@ -29,9 +29,15 @@ export interface StoredAgentPermissions {
   network: boolean;
 }
 
+export type StoredClientKind = 'native' | 'pwa' | 'test';
+
 export interface StoredDevice {
   id: string;
   name: string;
+  /** Unknown stored values read as 'pwa', the lowest assurance. */
+  clientKind: StoredClientKind;
+  /** The device's static public key (X25519, base64url); public, never a secret. */
+  agreementKey: string | null;
   createdAt: number;
   lastSeenAt: number | null;
   expiresAt: number | null;
@@ -71,7 +77,7 @@ export class DeviceStore {
     private readonly now: () => number = Date.now,
   ) {}
 
-  create(input: { name: string; expiresAt?: number | null; agent?: Partial<StoredAgentPermissions>; signingKey?: string; agreementKey?: string; credentialId?: string }): StoredDevice {
+  create(input: { name: string; expiresAt?: number | null; agent?: Partial<StoredAgentPermissions>; signingKey?: string; agreementKey?: string; credentialId?: string; clientKind?: StoredClientKind }): StoredDevice {
     const id = randomUUID();
     const agent = Object.fromEntries(AGENT_KEYS.map((k) => [k, input.agent?.[k] === true]));
     this.db
@@ -86,6 +92,7 @@ export class DeviceStore {
         signingKey: input.signingKey ?? null,
         agreementKey: input.agreementKey ?? null,
         credentialId: input.credentialId ?? null,
+        clientKind: input.clientKind ?? 'pwa',
       })
       .run();
     this.audit({ actor: 'local', event: 'device_added', detail: { deviceId: id } });
@@ -99,6 +106,8 @@ export class DeviceStore {
     return {
       id: row.id,
       name: row.name,
+      clientKind: row.clientKind === 'native' || row.clientKind === 'test' ? row.clientKind : 'pwa',
+      agreementKey: row.agreementKey,
       createdAt: row.createdAt,
       lastSeenAt: row.lastSeenAt,
       expiresAt: row.expiresAt,
@@ -107,6 +116,29 @@ export class DeviceStore {
       agent: parseAgent(row.agent),
       grants: grants.map((g) => ({ projectId: g.projectId, read: g.canRead, write: g.canWrite, memory: g.memory, documents: g.documents, uploads: g.uploads })),
     };
+  }
+
+  /** The device whose static key completed a handshake, if any. */
+  findByAgreementKey(agreementKey: string): StoredDevice | undefined {
+    const row = this.db.select({ id: devices.id }).from(devices).where(and(eq(devices.agreementKey, agreementKey), eq(devices.ownerId, this.ownerId))).get();
+    return row ? this.get(row.id) : undefined;
+  }
+
+  /** Records when the device was last served. */
+  touch(deviceId: string): void {
+    this.db.update(devices).set({ lastSeenAt: this.now() }).where(and(eq(devices.id, deviceId), eq(devices.ownerId, this.ownerId))).run();
+  }
+
+  rename(deviceId: string, name: string): void {
+    this.db.update(devices).set({ name: name.slice(0, 120) }).where(and(eq(devices.id, deviceId), eq(devices.ownerId, this.ownerId))).run();
+    this.audit({ actor: 'local', event: 'device_renamed', detail: { deviceId } });
+  }
+
+  /** Replaces the device's agent permissions; anything not given true is off. */
+  setAgent(deviceId: string, agent: Partial<StoredAgentPermissions>): void {
+    const value = Object.fromEntries(AGENT_KEYS.map((k) => [k, agent[k] === true]));
+    this.db.update(devices).set({ agent: JSON.stringify(value) }).where(and(eq(devices.id, deviceId), eq(devices.ownerId, this.ownerId))).run();
+    this.audit({ actor: 'local', event: 'device_agent_set', detail: { deviceId, ...value } });
   }
 
   list(): StoredDevice[] {

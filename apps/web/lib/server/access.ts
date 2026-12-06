@@ -1,6 +1,8 @@
 import { decideAccess, LOCAL_OWNER_PRINCIPAL, type DataKind, type Principal, type ProjectAccessInfo } from '@cortexchat/core';
 import { DeviceStore, LOCAL_OWNER, projects, type Db } from '@cortexchat/db';
 import { getMemoryStore } from './memory';
+import { isLocalOnly } from './privacy';
+import { getSettings } from './runtime';
 import { and, eq } from 'drizzle-orm';
 
 /*
@@ -10,14 +12,19 @@ import { and, eq } from 'drizzle-orm';
  * same core function. Nothing in the interface is trusted to hide data: the
  * server decides before anything is read into a prompt or returned.
  *
- * Phase 8A-0: the only principal that exists is the person at this PC.
- * Remote access is not implemented and is off; `remoteAccessEnabled()` is the
- * one place that will say otherwise once Phase 8A builds and verifies it.
+ * Phase 8A: paired devices exist (lib/server/remote). `remoteAccessEnabled()`
+ * is the one switch every device decision reads: off unless the owner
+ * switched remote access on, and always off in Private Offline mode or with
+ * CORTEXCHAT_LOCAL_ONLY.
  */
 
-/** Whether paired devices may be served at all. Always false in this version: nothing remote is implemented. */
+/** Whether paired devices may be served at all. Off by default; off whenever offline / local-only mode is on; off if settings cannot be read. */
 export function remoteAccessEnabled(): boolean {
-  return false;
+  try {
+    return getSettings().remoteAccess.enabled && !isLocalOnly();
+  } catch {
+    return false;
+  }
 }
 
 /** The person using the app on this computer. */

@@ -602,6 +602,9 @@ app.on('web-contents-created', (_event, contents) => {
 
 app.whenReady().then(async () => {
   secrets = new SecretStore(path.join(userData, 'secrets.json'), cipher);
+  // This computer's remote-access key (Phase 8A), protected by DPAPI on Windows. Remote access
+  // itself stays off until the user switches it on; only the outcome is logged, never the key.
+  logger.info('shell', `remote key: ${secrets.ensureGenerated('CORTEXCHAT_REMOTE_STATIC_KEY')}`);
   t = translator(resolveLanguage(settings.get().language, app.getLocale()));
   logger.info('shell', `CortexChat ${app.getVersion()} starting on ${process.platform} ${os.release()}`);
   if (!SELFTEST) await offerEnvMigration();

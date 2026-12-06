@@ -1,6 +1,6 @@
 'use client';
 
-import { Bot, Brain, Cpu, Database, Gauge, Info, ShieldCheck, SlidersHorizontal } from 'lucide-react';
+import { Bot, Brain, Cpu, Database, Gauge, Info, MonitorSmartphone, ShieldCheck, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import type { MessageKey } from '../../lib/i18n';
 import { useI18n } from '../../lib/i18n/client';
@@ -12,6 +12,7 @@ import { MemorySection } from './MemorySection';
 import { ModelsSection } from './ModelsSection';
 import { PerformanceSection } from './PerformanceSection';
 import { PrivacySection } from './PrivacySection';
+import { RemoteSection } from './RemoteSection';
 
 const SECTIONS: Array<{ id: string; icon: ReactNode; body: ReactNode }> = [
   { id: 'general', icon: <SlidersHorizontal size={16} aria-hidden />, body: <GeneralSection /> },
@@ -19,6 +20,7 @@ const SECTIONS: Array<{ id: string; icon: ReactNode; body: ReactNode }> = [
   { id: 'memory', icon: <Brain size={16} aria-hidden />, body: <MemorySection /> },
   { id: 'privacy', icon: <ShieldCheck size={16} aria-hidden />, body: <PrivacySection /> },
   { id: 'agents', icon: <Bot size={16} aria-hidden />, body: <AgentsSection /> },
+  { id: 'remote', icon: <MonitorSmartphone size={16} aria-hidden />, body: <RemoteSection /> },
   { id: 'performance', icon: <Gauge size={16} aria-hidden />, body: <PerformanceSection /> },
   { id: 'data', icon: <Database size={16} aria-hidden />, body: <DataSection /> },
   { id: 'about', icon: <Info size={16} aria-hidden />, body: <AboutSection /> },

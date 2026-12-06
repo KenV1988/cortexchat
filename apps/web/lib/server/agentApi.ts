@@ -69,7 +69,11 @@ export function presentStep(step: AgentStep) {
 }
 
 /** Creates a task after checking everything it refers to exists. The task starts when a slot is free. */
-export function createTask(input: CreateTaskInput): AgentTask {
+/**
+ * Creates an agent task. `origin` is set by the application only (never by a request body):
+ * a task a paired device started is re-authorized against that device at every tool call.
+ */
+export function createTask(input: CreateTaskInput, origin?: { remoteDeviceId: string }): AgentTask {
   const store = getAgentStore();
   const profile = getProfile(input.profile ?? 'auto');
   let temporary = input.temporary ?? false;
@@ -126,6 +130,7 @@ export function createTask(input: CreateTaskInput): AgentTask {
       ...(collectionIds.length ? { collectionIds } : {}),
       ...(input.maxSearches ? { maxSearches: input.maxSearches } : {}),
       ...(input.maxSources ? { maxSources: input.maxSources } : {}),
+      ...(origin ? { remoteDeviceId: origin.remoteDeviceId } : {}),
     },
     objective: input.objective,
     profile: researchProfile.id,

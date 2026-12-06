@@ -174,3 +174,31 @@ action and is not audited yet.
 
 **Migration risk.** 0007 is additive. A downgrade to 0.6.4 over an
 upgraded database was not tested on the installed app.
+
+## Phase 8A review findings (2026-12-06, branch `phase8/8a-local-relay`)
+
+These were found while building and testing the remote path. Each has a
+regression test that fails without its fix.
+
+1. **Confidential project summary supplied to a device without memory
+   rights.** A device granted a confidential project for reading, but not
+   for memory, was supplied the project's compiled memory summary in a chat
+   prompt. Found by the end-to-end acceptance test, which records every
+   prompt. Fixed in `memoryTurn.ts`: the summary is supplied only if the
+   principal may read that project's memories.
+2. **One device key could be stored twice.** Added a unique index on
+   (`owner_id`, `agreement_key`) in migration 0008. Pairing an already
+   paired key is refused (409).
+3. **An agent guard stop was reported as a plain denial.** The runner
+   caught the stop. It now ends the task.
+4. **Downloads could overflow the relay buffer.** A stream window counted in
+   parts allowed more unacknowledged bytes than the relay buffers. The
+   session now has a 512 KiB byte window below the relay limit.
+
+Checked and unchanged:
+- Remote requests never reach the ~90 owner routes. They reach only the
+  operation allowlist in `lib/server/remote/dispatcher.ts`.
+- The device identity comes only from the handshake key. Ids, owner ids
+  and permissions in a request are ignored.
+- A request about something outside the device's grants returns
+  `not_found`, so the device cannot learn whether an id exists.

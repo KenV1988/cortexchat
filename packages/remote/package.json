@@ -1,0 +1,39 @@
+{
+  "name": "@cortexchat/remote",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "bin": {
+    "cortexchat-relay": "./dist/relayCli.js"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "clean": "rm -rf dist",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "lint": "eslint src",
+    "relay": "node dist/relayCli.js"
+  },
+  "dependencies": {
+    "b4a": "^1.6.7",
+    "noise-handshake": "4.2.1",
+    "sodium-universal": "5.0.1",
+    "ws": "^8.18.3",
+    "zod": "^4.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "^26.1.1",
+    "@types/ws": "^8.18.2",
+    "noise-protocol": "3.0.2",
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.4"
+  }
+}

@@ -1,9 +1,9 @@
 # Phase 8 — connection, encryption, pairing and remote-agent design
 
-Status: **design only, nothing implemented or deployed** (2026-12-06). It
-must be reviewed and its acceptance criteria accepted before 8A writes any
-network code. It refines `docs/PHASE8-PLAN.md`; where they differ, this file
-is newer.
+Status: §1–§5 are the design reviewed in 8A-0 (2026-12-06). **§6 records
+what Phase 8A built and tested on this computer, and where it differs from
+the design.** Nothing is deployed. It refines `docs/PHASE8-PLAN.md`; where
+they differ, this file is newer.
 
 ## 1. Connection options compared
 
@@ -220,3 +220,123 @@ published.
 - Revocation, expiry or remote access switched off during a task: the next
   step is refused, the task pauses with "access withdrawn", and a step that
   was mid-flight follows the existing "outcome unknown" rule.
+
+## 6. As built in Phase 8A (local relay only, 2026-12-06)
+
+This section records what was implemented on branch `phase8/8a-local-relay`
+(`packages/remote`, `apps/web/lib/server/remote`). Where it differs from §2
+and §4, this section describes the code. Nothing is deployed, and only a
+loopback relay can be configured.
+
+**Library.** `noise-handshake` 4.2.1 (Holepunch, Apache-2.0) on
+`sodium-universal` / `sodium-native` 5.x (libsodium). No primitive is
+written here.
+- The package builds the Noise state machine from libsodium's X25519,
+  ChaCha20-Poly1305 and BLAKE2b.
+- `sodium-native` ships Node-API prebuilds for Windows x64/arm64, Linux,
+  macOS, Android and iOS, so the same library can serve later native apps.
+- IK handshakes were checked against a second, independent implementation
+  (`noise-protocol` 3.0.2), in both directions (`secure.test.ts`).
+
+**Audit status, stated as found.**
+- libsodium had a public security assessment in 2017.
+- No published independent audit of `noise-handshake` was found. It is
+  maintained and used in production by Holepunch (Hypercore/Hyperswarm).
+- The protocol composition in this repository has **not** been reviewed
+  by anyone other than its author. It needs an external review before any
+  public relay (`docs/PHASE8-RELAY.md`).
+
+**Handshakes.** The prologue binds every handshake to
+`cortexchat/remote/v1/<pair|session>/<rendezvous id>`, so a transcript from
+one kind or one PC cannot be used for another.
+- **Pairing:** `Noise_XXpsk0_25519_ChaChaPoly_BLAKE2b`, not the IKpsk2 of
+  §2. `noise-handshake` has no IKpsk2.
+  - The PSK is the 32-byte one-time secret from the QR code.
+  - The device checks that the PC's static key equals the key in the QR
+    code (identity pinning). Any other key aborts the handshake.
+  - XX hides the device's static key from the relay, as IK would.
+- **Sessions:** `Noise_IK_25519_ChaChaPoly_BLAKE2b`. The device pins the PC
+  key from pairing. The PC accepts only a static key that belongs to a
+  paired, unrevoked device, and looks it up again for every request.
+- **Six digits (SAS).** They are derived by
+  `BLAKE2b(key = "cortexchat/remote/v1/pairing-sas", handshake hash)`,
+  reduced to 6 decimal digits.
+  - They are a *confirmation* that both ends completed the same
+    authenticated handshake, not the secret: the secret is the 256-bit PSK.
+  - The owner compares them at the PC and approves there. A refusal, a
+    timeout (2 minutes) or a mismatch leaves no device behind.
+- **Pairing offers** last 5 minutes and work once: claim → consume, with a
+  concurrent second attempt refused. Only the owner at the PC can open one.
+  The device is created with **no grants and no agent permission**.
+
+**Transport.** Noise transport ciphers (ChaCha20-Poly1305), one per
+direction, from the handshake split.
+- Each frame carries `[version][u32 sequence]` as associated data. The
+  receiver requires the exact next sequence number. A replayed, reordered,
+  modified or wrong-key frame fails and closes the session.
+- Plaintext is at most 60,000 bytes per frame.
+- **Renewal instead of rekey:**
+  - after 9,000 frames or 30 minutes the PC asks for a new handshake, which
+    gives fresh ephemeral keys (forward secrecy per session);
+  - at 10,000 frames or 35 minutes the session is closed in any case;
+  - idle sessions close after 15 minutes;
+  - closed sessions zero their keys.
+- A reconnect is always a new handshake, never a resumed counter.
+
+**Requests.** Each request names one allowlisted operation, validated with
+zod. Unknown operations or arguments are refused. The operations are:
+- `session.info`;
+- `projects.list`;
+- `conversations.list` and `conversations.messages`;
+- `chat.send`;
+- `memory.search`;
+- `documents.list` and `documents.download`;
+- `agent.start` and `agent.status`.
+
+The device's identity comes only from the handshake key, looked up in the
+`devices` table. Ids or permissions in a request are never trusted.
+Authorization (`decideAccess`) is checked again at each operation boundary:
+- before the operation;
+- before every stream part;
+- before the result is sent;
+- for agent tasks, before every tool call and again right before it runs
+  (`operationGuard` in `packages/agent`).
+
+A device without a grant gets `not_found`. One with a grant that lacks the
+action gets `forbidden`.
+
+**Flow control.** At most 4 requests in flight per session, and each
+stream has a window of 32 parts. The PC never sends more than 512 KiB of
+unacknowledged stream data per session. A device that stops acknowledging
+for 60 s has its stream cancelled.
+
+**Revocation and switches.** These end the device's sessions at once and
+abort its streams and running operations:
+- revoking a device;
+- switching remote access off;
+- Private offline mode or `CORTEXCHAT_LOCAL_ONLY`.
+
+A running agent task started from a device stops at its next tool call.
+
+**Browser devices (PWA), stricter than §3.** A device of kind `pwa`:
+- is refused confidential-project grants and agent permissions outright,
+  in the API and again in `effectivePrincipal`;
+- has no owner override in this version.
+
+The browser client itself is not built. A compromised web host could
+change a PWA's code (§3); end-to-end encryption does not remove that risk.
+
+**Test-only mechanisms.** Two mechanisms exist for testing only:
+- `CORTEXCHAT_REMOTE_TEST_MODE=1` (ignored when `NODE_ENV=production`)
+  keeps a PC key in a file of a temporary profile;
+- devices of kind `test` are served only in that mode.
+
+No production device authentication (WebAuthn) is built.
+
+**Keys.**
+- The desktop app creates the PC's static key once and keeps it encrypted
+  with `safeStorage` (DPAPI on Windows). The window's bridge cannot read,
+  set or remove it.
+- A plain server reads it from `.env`.
+- The status API shows only a fingerprint. Logs and the audit hold ids,
+  events and reasons, never keys or content (tested).

@@ -221,16 +221,58 @@ starts; those are described in `EXECUTION-ISOLATION.md`.
 ## Confidential projects and devices (Phase 8A-0)
 
 A project marked confidential is supplied only to conversations and tasks
-inside it; the decision is `decideAccess` (`packages/core/src/access.ts`),
-applied server side to recall, exact values, vectors, graph, summaries,
-message recall, extraction, memory commands, document collections and agent
-task creation (`docs/PHASE8A0.md`). It controls what reaches a model on
-behalf of a conversation; it is not encryption at rest and does not hide data
-from the person using the PC. Paired devices exist only as a schema and a
-tested decision: no remote access is implemented and `remoteAccessEnabled()`
-is false, so every device request is denied. Remote access design and its
-threat model (including a malicious relay serving PWA code, which end-to-end
-encryption does not defeat): `docs/PHASE8-PROTOCOL.md`.
+inside it. The decision is `decideAccess` (`packages/core/src/access.ts`),
+applied on the server to:
+- recall, exact values, vectors and the graph;
+- summaries and message recall;
+- extraction and memory commands;
+- document collections;
+- agent task creation.
+
+The details are in `docs/PHASE8A0.md`. This controls what reaches a model
+on behalf of a conversation. It is not encryption at rest, and it does not
+hide data from the person using the PC.
+
+## Remote access (Phase 8A, local relay only)
+
+Remote access is off by default. It can be switched on only in
+Settings → Remote access. Three things turn it off at once, ending every
+session and stream:
+- switching it off;
+- Private offline mode;
+- `CORTEXCHAT_LOCAL_ONLY`.
+
+In this version the relay must run on this computer (loopback). The setting
+refuses any other address, and the relay refuses to bind anywhere else.
+
+**The connection.** The PC connects out to the relay and opens no
+listening port. The backend and Ollama stay on loopback. Devices pair only
+when the owner shows a one-time code at the PC and approves the device
+there, after comparing six digits derived from the handshake. Every frame
+is encrypted and authenticated end to end with Noise (`noise-handshake` on
+libsodium). The relay sees metadata only, never content or keys.
+
+**What a device can reach.** A paired device reaches a fixed list of
+operations, not the local HTTP routes. Each request is authorized from the
+server's own device record, found by the device's handshake key, at:
+- each operation;
+- each stream part;
+- each result;
+- each agent tool call.
+
+New devices have no grants. A browser (PWA) device can never get a
+confidential project or agent permissions.
+
+The protocol, its limits and its audit status are in
+`docs/PHASE8-PROTOCOL.md` §6. Relay operation and what must happen before
+any public relay are in `docs/PHASE8-RELAY.md`.
+
+**Not claimed.**
+- No security against the internet is claimed: everything was tested
+  through loopback only.
+- The protocol composition has not been reviewed independently.
+- A compromised web host could change a PWA's code, and end-to-end
+  encryption does not prevent that (`docs/PHASE8-PROTOCOL.md` §3).
 
 ## What this does not cover
 

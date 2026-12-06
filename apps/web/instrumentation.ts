@@ -17,6 +17,9 @@ export async function register(): Promise<void> {
       // Documents that were queued or half-processed when the server last stopped are processed again from the start.
       const { startKnowledge } = await import('./lib/server/knowledge');
       startKnowledge();
+      // Remote access (Phase 8A) reconnects to its relay only if the owner switched it on and offline mode is off.
+      const { applyRemoteAccess } = await import('./lib/server/remote/service');
+      applyRemoteAccess();
     } catch (error) {
       // Never block startup on background work; /api/health reports the cause.
       console.error('[startup] could not start background jobs:', error);

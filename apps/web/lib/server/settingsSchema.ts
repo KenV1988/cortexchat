@@ -69,6 +69,26 @@ const agentsSchema = z
   })
   .strict();
 
+/**
+ * A relay address this version may use: plain ws:// on a loopback address only. Phase 8A is
+ * developed and tested on this computer; a hosted relay (wss://) is not enabled yet.
+ */
+export const LOOPBACK_RELAY_URL = /^ws:\/\/(127\.0\.0\.1|\[::1\]):([1-9][0-9]{0,4})$/;
+
+/**
+ * Remote access (Phase 8A). Off by default; switched only through /api/remote, never by the
+ * general settings patch. Private Offline mode and CORTEXCHAT_LOCAL_ONLY switch it off whatever
+ * is stored here.
+ */
+const remoteAccessSchema = z
+  .object({
+    enabled: z.boolean().default(false),
+    relayUrl: z.string().regex(LOOPBACK_RELAY_URL).default('ws://127.0.0.1:8790'),
+  })
+  .strict();
+
+export type RemoteAccessSettings = z.infer<typeof remoteAccessSchema>;
+
 export const settingsSchema = z
   .object({
     mode: z.enum(INTELLIGENCE_MODES as unknown as [IntelligenceMode, ...IntelligenceMode[]]).default('auto'),
@@ -89,6 +109,7 @@ export const settingsSchema = z
     modelOverrides: z.record(z.string().min(1).max(200), overrideSchema).default({}),
     memory: memorySchema.prefault({}),
     agents: agentsSchema.prefault({}),
+    remoteAccess: remoteAccessSchema.prefault({}),
   })
   .strict();
 
@@ -128,12 +149,19 @@ export function applySettingsPatch(current: AppSettings, patch: SettingsPatch): 
   }
   return settingsSchema.parse({
     ...current,
-    ...Object.fromEntries(Object.entries(patch).filter(([key, value]) => value !== undefined && key !== 'limits' && key !== 'modelOverrides' && key !== 'memory' && key !== 'agents')),
+    ...Object.fromEntries(Object.entries(patch).filter(([key, value]) => value !== undefined && key !== 'limits' && key !== 'modelOverrides' && key !== 'memory' && key !== 'agents' && key !== 'remoteAccess')),
     limits: { ...current.limits, ...Object.fromEntries(Object.entries(patch.limits ?? {}).filter(([, v]) => v !== undefined)) },
     modelOverrides: overrides,
     memory: { ...current.memory, ...Object.fromEntries(Object.entries(patch.memory ?? {}).filter(([, v]) => v !== undefined)) },
     agents: { ...current.agents, ...Object.fromEntries(Object.entries(patch.agents ?? {}).filter(([, v]) => v !== undefined)) },
+    // Changed only by /api/remote (applyRemoteAccessPatch); the general settings patch cannot reach it.
+    remoteAccess: current.remoteAccess,
   });
+}
+
+/** The one way remote-access settings change. */
+export function applyRemoteAccessPatch(current: AppSettings, patch: Partial<RemoteAccessSettings>): AppSettings {
+  return settingsSchema.parse({ ...current, remoteAccess: { ...current.remoteAccess, ...Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined)) } });
 }
 
 /** The limits in force: the user's values where set, otherwise defaults derived from this machine. */

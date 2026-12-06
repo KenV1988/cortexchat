@@ -34,7 +34,7 @@ import { assembleContext, type ContextReport, type HistoryMessage } from '@corte
 import { eq } from 'drizzle-orm';
 import type { ArtifactTurnHandler } from './artifactRevision';
 import { EVIDENCE_RULES, NO_EVIDENCE_RULE, type TurnDocumentSource, type TurnDocuments } from './documentTurn';
-import type { TurnMemory, TurnMemoryContext, UsedMemory } from './memoryTurn';
+import type { TurnMemory, TurnMemoryAccess, TurnMemoryContext, UsedMemory } from './memoryTurn';
 
 /** A source as the client shows it: what was supplied under a marker and whether the reply cited it. */
 export interface ReplySource {
@@ -199,6 +199,8 @@ export interface ChatTurnParams {
   replyLanguage?: ReplyLanguagePreference;
   /** Used for the reply only when nothing in the conversation shows a language (automatic mode). Absent: English. */
   fallbackLanguage?: ReplyLanguageCode;
+  /** Who the turn is for (Phase 8A). Absent: the person at this PC. A paired device's grants narrow what memory is supplied. */
+  access?: TurnMemoryAccess;
 }
 
 /** Shown while a reply in the wrong language is written again (the client translates it). */
@@ -462,6 +464,7 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
           hosted,
           ...(windowStartsAt !== undefined ? { windowStartsAt } : {}),
           commandHandled: commandNote !== '',
+          ...(params.access ? { access: params.access } : {}),
         });
         recalled.set(hosted, value);
       }

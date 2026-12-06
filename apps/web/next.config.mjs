@@ -40,7 +40,7 @@ const csp = [
   "frame-ancestors 'none'",
 ].join('; ');
 
-const NODE_LOADED = ['@cortexchat/documents', '@cortexchat/research', '@cortexchat/artifacts'];
+const NODE_LOADED = ['@cortexchat/documents', '@cortexchat/research', '@cortexchat/artifacts', '@cortexchat/remote'];
 
 /** @type {import('next').NextConfig} */
 const nextConfig = {

@@ -79,12 +79,55 @@ describe('DeviceStore (Phase 8A-0: schema only; nothing in the app creates devic
     expect(() => mine.setGrant(d.id, { projectId: null, read: true, write: true, memory: true, documents: true, uploads: true })).toThrow();
   });
 
+  it('Phase 8A: a device is found only by its own key; a key cannot be enrolled twice; unknown kinds read as pwa', () => {
+    const store = new DeviceStore(ctx.db, 'local', () => clock);
+    const d = store.create({ name: 'Phone', agreementKey: 'key-a', clientKind: 'native' });
+    expect(store.findByAgreementKey('key-a')?.id).toBe(d.id);
+    expect(store.findByAgreementKey('key-b')).toBeUndefined();
+    expect(new DeviceStore(ctx.db, 'someone-else').findByAgreementKey('key-a')).toBeUndefined();
+    expect(() => store.create({ name: 'Copy', agreementKey: 'key-a' })).toThrow();
+    expect(store.create({ name: 'Default' }).clientKind).toBe('pwa');
+    ctx.sqlite.prepare('UPDATE devices SET client_kind = ? WHERE id = ?').run('superuser', d.id);
+    expect(store.get(d.id)!.clientKind).toBe('pwa');
+    store.setAgent(d.id, { readFiles: true, executeCommands: 'yes' as unknown as boolean });
+    expect(store.get(d.id)!.agent).toEqual({ readFiles: true, createFiles: false, editFiles: false, executeCommands: false, git: false, network: false });
+    clock = 5_000;
+    store.touch(d.id);
+    expect(store.get(d.id)!.lastSeenAt).toBe(5_000);
+  });
+
   it('removing a project removes the grants for it', () => {
     const store = new DeviceStore(ctx.db, 'local', () => clock);
     const d = store.create({ name: 'Phone' });
     store.setGrant(d.id, { projectId: 'p1', read: true, write: true, memory: true, documents: true, uploads: true });
     ctx.sqlite.prepare("DELETE FROM projects WHERE id = 'p1'").run();
     expect(store.get(d.id)!.grants).toEqual([]);
+  });
+});
+
+describe('migration 0008 (device client kind, one record per key)', () => {
+  it('adds the column and index without touching existing rows', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'cortexchat-0008-'));
+    const old = mkdtempSync(path.join(tmpdir(), 'cortexchat-migrations-'));
+    try {
+      cpSync(MIGRATIONS, old, { recursive: true });
+      const journalPath = path.join(old, 'meta', '_journal.json');
+      const journal = JSON.parse(readFileSync(journalPath, 'utf-8')) as { entries: Array<{ tag: string }> };
+      journal.entries = journal.entries.slice(0, journal.entries.findIndex((e) => e.tag.startsWith('0008_')));
+      writeFileSync(journalPath, JSON.stringify(journal));
+      const file = path.join(dir, 'db.sqlite');
+      const before = createDb(file);
+      migrate(before.db, { migrationsFolder: old });
+      before.sqlite.exec("INSERT INTO devices (id, owner_id, name, created_at, agent) VALUES ('d0', 'local', 'Earlier', 1, '{}')");
+      before.sqlite.close();
+      const after = createDb(file);
+      migrate(after.db, { migrationsFolder: MIGRATIONS });
+      expect(after.sqlite.prepare('SELECT id, name, client_kind FROM devices').all()).toEqual([{ id: 'd0', name: 'Earlier', client_kind: 'pwa' }]);
+      after.sqlite.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(old, { recursive: true, force: true });
+    }
   });
 });
 

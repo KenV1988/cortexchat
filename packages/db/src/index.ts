@@ -47,4 +47,4 @@ export type {
   VerifyResult,
 } from './backup.js';
 export { DeviceStore } from './deviceStore.js';
-export type { StoredDevice, StoredDeviceGrant, StoredAgentPermissions, AuditEvent } from './deviceStore.js';
+export type { StoredDevice, StoredDeviceGrant, StoredAgentPermissions, StoredClientKind, AuditEvent } from './deviceStore.js';

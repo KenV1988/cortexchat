@@ -4,6 +4,56 @@ What changed, by phase. "Verified" names what was actually run; see
 `docs/PHASE6-VERIFICATION.md` for the record. No version has been
 published as a release.
 
+## Unreleased — Phase 8A local relay (branch `phase8/8a-local-relay`)
+
+- **`packages/remote`.** Noise-based end-to-end channel on `noise-handshake`
+  4.2.1 and libsodium (no own primitives):
+  - pairing handshake XXpsk0, with the PC key pinned from the QR code and a
+    six-digit confirmation from the handshake hash;
+  - session handshake IK;
+  - numbered, authenticated frames;
+  - renewal by a new handshake, plus session, idle and size limits.
+
+  The package also contains:
+  - a loopback-only WebSocket relay (limits, heartbeat, backpressure, logs
+    without content);
+  - the PC connector (reconnect, cancellation, flow control,
+    re-authorization before each stream part);
+  - a test client.
+
+  46 tests cover replay, modification, reordering, wrong keys, identity
+  substitution, pairing race and expiry, revocation mid-stream, relay and
+  PC restart, network interruption, and traffic and logs free of
+  plaintext and keys.
+- **Remote operations in the web app** (`lib/server/remote`):
+  - an allowlist: session info, projects, conversations and messages, chat
+    with streamed replies, memory search, document list and download,
+    agent start and status;
+  - each operation is authorized from the device record;
+  - agent tool calls started from a device are checked again before they
+    run (`operationGuard`);
+  - remote access is off by default; off, offline mode and local-only
+    mode end every session.
+- **Settings → Remote access** (EN/ET):
+  - status, relay address and key fingerprint;
+  - add a device: QR code and comparison of the six digits;
+  - paired devices, with project and agent permissions and revocation;
+  - active sessions and connection history.
+- **Desktop:** the PC's remote key is created once and kept encrypted by
+  DPAPI (`safeStorage`). The window cannot read it.
+- **Migration 0008**, additive: `devices.client_kind`, and a unique device
+  key per owner.
+- **Fixed during this work** (each with a regression test):
+  - a device with a confidential project's grant but without memory rights
+    was supplied the project's compiled memory summary;
+  - an agent guard stop was turned into a plain denial;
+  - large downloads could overflow the relay's buffer (now bounded by a
+    512 KiB session window).
+- Docs:
+  - `docs/PHASE8-PROTOCOL.md` §6, as built;
+  - `docs/PHASE8-RELAY.md`: local use, and preparation for Zone.ee and a
+    VPS. Nothing is deployed.
+
 ## Unreleased — Phase 8A-0 (branch `phase8/8a-0-confidentiality`)
 
 - **Confidential projects.** A project can be marked confidential (Project →

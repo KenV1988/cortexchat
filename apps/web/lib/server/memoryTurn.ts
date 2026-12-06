@@ -12,6 +12,7 @@ import {
   type MemoryRetriever,
   type ProjectStore,
   type RecallReason,
+  type RecallRequest,
   type RecalledMemory,
   type SqliteMemoryStore,
 } from '@cortexchat/memory';
@@ -36,6 +37,9 @@ export interface UsedMemory {
   historical: boolean;
   projectName?: string;
 }
+
+/** Who a turn is for, when it is not the person at this PC (Phase 8A: a paired device). */
+export type TurnMemoryAccess = NonNullable<RecallRequest['access']>;
 
 export interface TurnMemoryContext {
   /** Sections for the context assembler. */
@@ -181,6 +185,11 @@ export class TurnMemory {
     windowStartsAt?: number;
     /** A memory command was just carried out: the message is about memory, not a question to look things up for. */
     commandHandled?: boolean;
+    /**
+     * Who the turn is for. Absent: the person at this PC. A paired device (Phase 8A) sees only
+     * what its grants allow, decided by the same core rule, and no other conversation is quoted.
+     */
+    access?: RecallRequest['access'];
   }): Promise<TurnMemoryContext> {
     const empty: TurnMemoryContext = { context: {}, systemAdditions: [], offered: new Map(), notes: [] };
     try {
@@ -206,6 +215,7 @@ export class TurnMemory {
         isolated: state.isolated,
         hosted: input.hosted,
         ...(embedding ? { embedding } : {}),
+        ...(input.access ? { access: input.access } : {}),
       });
 
       const offered = new Map<string, UsedMemory>();
@@ -235,10 +245,11 @@ export class TurnMemory {
           ownerId: LOCAL_OWNER,
           conversationId: input.conversationId,
           ...(input.windowStartsAt !== undefined ? { windowStartsAt: input.windowStartsAt } : {}),
-          acrossConversations: true,
+          // A paired device is never shown other conversations' messages through recall.
+          acrossConversations: input.access?.principal.kind !== 'device',
           ...(state.isolated && state.projectId ? { onlyProjectId: state.projectId } : {}),
           // Conversations of confidential projects are never quoted into another conversation.
-          excludeProjectIds: [...this.deps.retriever.accessScope({}, state.projectId, now).denied],
+          excludeProjectIds: [...this.deps.retriever.accessScope(input.access ? { access: input.access } : {}, state.projectId, now).denied],
           ...(intent.timeRange ? { timeRange: intent.timeRange } : {}),
           limit: 4,
         });
@@ -266,7 +277,11 @@ export class TurnMemory {
         if (state.isolated) lines.push('Project isolation is on: only this project\'s memory is available here.');
         systemAdditions.push(lines.join('\n'));
       }
-      const summarized = project ?? own;
+      // The summary is compiled from the project's memories, so it is memory: a principal that may not
+      // read the project's memory (a paired device without the memory grant) gets no summary either.
+      const summaryDenied = input.access ? this.deps.retriever.accessScope({ access: input.access }, state.projectId, now).denied : undefined;
+      const candidate = project ?? own;
+      const summarized = candidate && !summaryDenied?.has(candidate.id) ? candidate : undefined;
       // Compiled now from the memories that hold now, not read from the copy the tidy-up job
       // stored: a memory deleted a minute ago must not live on in an older summary.
       const summary = summarized && intent.need !== 'standing' ? compileProjectSummary(this.deps.store, summarized.id) : '';
@@ -278,7 +293,7 @@ export class TurnMemory {
       }
 
       // ---- A request for one exact stored value: answered from the stored text when memory clearly holds it ----
-      const exact = input.commandHandled ? undefined : this.exactValue(input.text, result.memories.concat(result.standing), state);
+      const exact = input.commandHandled ? undefined : this.exactValue(input.text, result.memories.concat(result.standing), state, input.access);
       if (exact?.decision.kind === 'none' && (state.projectId || intent.need === 'broad' || OWN_DATA_RE.test(input.text))) {
         systemAdditions.push(
           'The user asked for one specific stored value. No saved memory clearly holds it. Do not guess or make up a value: say that it is not in the saved memory, and use only what the supplied context really says.',
@@ -304,12 +319,12 @@ export class TurnMemory {
    * project's and recent memories that hold values — all under the same
    * scope rules as recall. Never the model's job.
    */
-  private exactValue(text: string, recalled: RecalledMemory[], state: ConversationMemoryState): TurnMemoryContext['exact'] {
+  private exactValue(text: string, recalled: RecalledMemory[], state: ConversationMemoryState, access?: RecallRequest['access']): TurnMemoryContext['exact'] {
     const request = detectExactRequest(text);
     if (!request) return undefined;
     const pool = new Map<string, RecalledMemory>();
     for (const m of recalled) if (!m.historical) pool.set(m.record.id, m);
-    for (const m of this.deps.retriever.exactCandidates({ text, ...(state.projectId ? { projectId: state.projectId } : {}), isolated: state.isolated, hosted: false })) {
+    for (const m of this.deps.retriever.exactCandidates({ text, ...(state.projectId ? { projectId: state.projectId } : {}), isolated: state.isolated, hosted: false, ...(access ? { access } : {}) })) {
       if (!pool.has(m.record.id)) pool.set(m.record.id, m);
     }
     const candidate = (m: RecalledMemory): ExactCandidate => ({
@@ -326,7 +341,7 @@ export class TurnMemory {
     });
     // Under isolation another project cannot be named into scope; otherwise a named project is what the question is about.
     // A confidential project this conversation may not read is never "named" into scope.
-    const denied = this.deps.retriever.accessScope({}, state.projectId, this.now()).denied;
+    const denied = this.deps.retriever.accessScope(access ? { access } : {}, state.projectId, this.now()).denied;
     const named = state.isolated ? [] : this.deps.projects.mentionedIn(text).map((m) => m.project.id).filter((id) => !denied.has(id));
     const decision = decideExactAnswer(request, [...pool.values()].map(candidate), { ...(state.projectId ? { projectId: state.projectId } : {}), ...(named.length ? { namedProjectIds: named } : {}) });
     const answered = decision.kind === 'answer' ? [decision.memory] : decision.kind === 'conflict' ? decision.memories.map((m) => m.memory) : [];

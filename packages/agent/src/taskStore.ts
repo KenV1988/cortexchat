@@ -77,6 +77,8 @@ export interface TaskOptions {
   /** Research limits. */
   maxSearches?: number;
   maxSources?: number;
+  /** Phase 8A: the paired device that started the task. Every tool call is then re-authorized against that device's current record. */
+  remoteDeviceId?: string;
 }
 
 export interface AgentTask {
