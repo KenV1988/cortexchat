@@ -1,6 +1,7 @@
 import { eq, inArray } from 'drizzle-orm';
 import { z } from 'zod';
 import { conversations, folders, listAllConversationMessages, listConversationMessages, messageSources } from '@cortexchat/db';
+import { followConversationMove } from '../../../../lib/server/access';
 import { getDb } from '../../../../lib/server/db';
 import { PublicError, readJson, readQuery, route } from '../../../../lib/server/http';
 import { purgeConversation, softDeleteConversation } from '../../../../lib/server/jobs';
@@ -102,6 +103,7 @@ export const PATCH = route('api/conversations/[id]', async (req: Request, contex
   if (body.noMemory !== undefined) update.noMemory = body.noMemory;
 
   await db.update(conversations).set(update).where(eq(conversations.id, id));
+  if (body.projectId !== undefined) followConversationMove(db, id, conversation.projectId, body.projectId);
   return Response.json({ ok: true });
 });
 

@@ -1,5 +1,6 @@
 import { decideAccess, LOCAL_OWNER_PRINCIPAL, type DataKind, type Principal, type ProjectAccessInfo } from '@cortexchat/core';
-import { LOCAL_OWNER, projects, type Db } from '@cortexchat/db';
+import { DeviceStore, LOCAL_OWNER, projects, type Db } from '@cortexchat/db';
+import { getMemoryStore } from './memory';
 import { and, eq } from 'drizzle-orm';
 
 /*
@@ -57,6 +58,25 @@ export function mayReadInto(db: Db, input: { kind: DataKind; dataProjectId: stri
     now: input.now ?? Date.now(),
     remoteAccessEnabled: remoteAccessEnabled(),
   }).allowed;
+}
+
+/**
+ * After the owner moved a conversation between projects. Entering a
+ * confidential project takes along what was learned from the conversation
+ * (its summary memory and extracted or saved memories), so that it is
+ * protected with it. Leaving a confidential project moves nothing out: what
+ * was learned stays confidential. Crossings are audited (ids only).
+ */
+export function followConversationMove(db: Db, conversationId: string, from: string | null | undefined, to: string | null | undefined): void {
+  const fromId = from ?? null;
+  const toId = to ?? null;
+  if (fromId === toId) return;
+  const intoConfidential = isConfidentialProject(db, toId);
+  const outOfConfidential = isConfidentialProject(db, fromId);
+  if (intoConfidential && toId) getMemoryStore().moveConversationMemories(conversationId, fromId, toId);
+  if (intoConfidential || outOfConfidential) {
+    new DeviceStore(db).audit({ actor: 'local', event: intoConfidential ? 'conversation_into_confidential' : 'conversation_out_of_confidential', projectId: intoConfidential ? toId : fromId, detail: { conversationId } });
+  }
 }
 
 /**

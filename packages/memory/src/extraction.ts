@@ -417,7 +417,8 @@ export async function extractConversationMemories(deps: ExtractionDeps, conversa
     reply.memories.forEach((item, index) => {
       run.proposed++;
       if (index >= limits.maxMemoriesPerChunk) return drop('over_limit');
-      const candidate = groundCandidate(item, labelled, { conversationId, keptInOwnLanguage, ...(projectId ? { projectId } : {}) });
+      const keepInProject = projectId ? deps.projects.get(projectId)?.confidential === true : false;
+      const candidate = groundCandidate(item, labelled, { conversationId, keptInOwnLanguage, ...(projectId ? { projectId } : {}), ...(keepInProject ? { keepInProject } : {}) });
       if ('dropped' in candidate) return drop(candidate.dropped);
       const outcome = deps.ingestor.ingest(candidate, deps.policy);
       if (outcome.status === 'rejected') return drop(outcome.reason);
@@ -450,7 +451,7 @@ function quoteKey(item: Pick<ExtractedItem, 'message' | 'quote'>): string {
 export function groundCandidate(
   item: ExtractedItem,
   chunk: Array<{ label: string; row: Pick<MessageRow, 'id' | 'role' | 'content'> }>,
-  context: { conversationId: string; projectId?: string; keptInOwnLanguage?: ReadonlySet<string> },
+  context: { conversationId: string; projectId?: string; keptInOwnLanguage?: ReadonlySet<string>; /** The conversation's project is confidential: nothing learned there becomes general. */ keepInProject?: boolean },
 ): MemoryCandidate | { dropped: DropReason } {
   const index = chunk.findIndex((c) => c.label === item.message.replace(/[[\]\s]/g, '').toLowerCase());
   const cited = chunk[index];
@@ -517,7 +518,7 @@ export function groundCandidate(
   // A standing instruction is followed in later conversations, so it must be the user's own words.
   if (item.kind === 'procedure' && provenance === 'inferred') return { dropped: 'unsupported_procedure' };
 
-  const global = item.scope === 'global' || (item.scope === undefined && (item.kind === 'preference' || item.kind === 'procedure' || item.kind === 'goal'));
+  const global = !context.keepInProject && (item.scope === 'global' || (item.scope === undefined && (item.kind === 'preference' || item.kind === 'procedure' || item.kind === 'goal')));
   const entities: CandidateEntity[] = (item.entities ?? []).flatMap((e) => (isEntityType(e.type) ? [{ type: e.type, name: e.name }] : []));
   const relations: CandidateRelation[] = (item.relations ?? []).flatMap((r) =>
     isRelationPredicate(r.predicate) && isEntityType(r.subject_type) && isEntityType(r.object_type)

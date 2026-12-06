@@ -76,6 +76,25 @@ describe('confidential projects through the API', () => {
     expect((await one.DELETE(new Request(`http://localhost/api/projects/${open.id}`, { method: 'DELETE' }), params(open.id))).status).toBe(200);
   });
 
+  it('moving a conversation into a confidential project takes what was learned from it along; moving it out leaves that inside', async () => {
+    const { getDb } = await import('../db');
+    const { getProjectStore, getMemoryStore, getMemoryIngestor } = await import('../memory');
+    const conv = await import('../../../app/api/conversations/[id]/route');
+    const vault = getProjectStore().findByName('Vault')!;
+    const now = Date.now();
+    getDb().insert(conversations).values({ id: 'mover', title: 'm', createdAt: now, updatedAt: now }).run();
+    const stored = getMemoryIngestor().ingest({ kind: 'fact', content: 'The Pier 9 gate code is 5521', provenance: 'user_explicit', createdBy: 'manual', conversationId: 'mover' }, { sensitive: 'ask' });
+    if (stored.status !== 'stored') throw new Error('not stored');
+
+    expect((await conv.PATCH(json('/api/conversations/mover', 'PATCH', { projectId: vault.id }), params('mover'))).status).toBe(200);
+    expect(getMemoryStore().getRecord(stored.record.id)?.projectId).toBe(vault.id);
+
+    expect((await conv.PATCH(json('/api/conversations/mover', 'PATCH', { projectId: null }), params('mover'))).status).toBe(200);
+    expect(getMemoryStore().getRecord(stored.record.id)?.projectId).toBe(vault.id);
+    const events = new DeviceStore(getDb()).auditLog().map((e) => e.event);
+    expect(events).toEqual(expect.arrayContaining(['conversation_into_confidential', 'conversation_out_of_confidential']));
+  });
+
   it('an agent task cannot cross a confidential boundary or read another project\'s confidential collection', async () => {
     const { getDb } = await import('../db');
     const { getProjectStore } = await import('../memory');

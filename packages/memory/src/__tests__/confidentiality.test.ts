@@ -270,3 +270,34 @@ describe('writes across the boundary', () => {
     expect(t.db.select().from(conversations).where(eq(conversations.id, 'g2')).get()?.projectId).toBeNull();
   });
 });
+
+describe('changes of project (Phase 8A-0 review)', () => {
+  const scriptedReply = (reply: unknown): ExtractFn => (async () => JSON.stringify(reply)) as unknown as ExtractFn;
+
+  it('a conversation moved into a confidential project takes its memories and summary along; recall follows at once', () => {
+    addConversation('moving');
+    say('The Harbor warehouse alarm code is 7731', { conversationId: 'moving' });
+    say('Summary: we set up the Harbor warehouse alarm, code 7731', { conversationId: 'moving', kind: 'summary', layer: 'episodic' });
+    addConversation('other');
+    say('Unrelated general fact about the weather station', { conversationId: 'other' });
+    expect(promptText(recall('What is the Harbor warehouse alarm code?'))).toContain('7731');
+
+    const moved = store.moveConversationMemories('moving', null, orion.id);
+    expect(moved).toBe(2);
+    expect(promptText(recall('What is the Harbor warehouse alarm code?'))).not.toContain('7731');
+    expect(everything(recall('What is the Harbor warehouse alarm code?', { projectId: orion.id }))).toContain('The Harbor warehouse alarm code is 7731');
+    // Memories of other conversations are untouched.
+    expect(store.list().items.find((m) => m.content.startsWith('Unrelated'))?.projectId).toBeUndefined();
+  });
+
+  it('inside a confidential project, extraction never stores a memory as general, even a preference', async () => {
+    addConversation('vault-chat', { projectId: orion.id });
+    addMessage('vault-chat', 'user', 'For this deal I prefer that all numbers are written in thousands of euros, always.');
+    const extract = scriptedReply({ memories: [{ content: 'The user prefers numbers in thousands of euros', kind: 'preference', scope: 'global', source: 'user_stated', message: 'm1', quote: 'I prefer that all numbers are written in thousands of euros' }] });
+    await extractConversationMemories({ db: t.db, store, ingestor, projects, extract, policy: POLICY }, 'vault-chat');
+    const learned = store.list().items.filter((m) => m.content.includes('thousands of euros'));
+    expect(learned.length).toBeGreaterThan(0);
+    for (const m of learned) expect(m.projectId).toBe(orion.id);
+    expect(promptText(recall('How should numbers be written?'))).not.toContain('thousands of euros');
+  });
+});

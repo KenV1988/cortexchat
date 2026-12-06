@@ -121,3 +121,56 @@ Regression proof: with the enforcement code reverted, 18 of the 24 memory
 tests and 4 of the 9 pipeline tests fail (the others are allowed-access
 controls). A scripted model shows what the prompt contains; it says nothing
 about what a real model would answer.
+
+## Security review before 8A (2026-12-06)
+
+Reviewed the code of `18b5baa` against `v0.6.4-personal-beta`.
+
+**Branches.** `main` (e7df74e) is 45 commits behind and is an ancestor of
+the beta tag. The beta lives on `ccr-677f3a7e-5snbhh` (tag
+`v0.6.4-personal-beta` → 40968be). 8A-0 is built on the tag. 8A continues
+on `phase8/8a-local-relay`, derived from 8A-0. No history was rewritten.
+
+**Defects found and corrected (each with a regression test that fails
+without the fix):**
+
+1. **Moving a conversation into a confidential project left its learned
+   memories behind.** Its summary memory and its extracted or saved memories
+   stayed general. Fixed by `followConversationMove`
+   (`lib/server/access.ts`) and `SqliteMemoryStore.moveConversationMemories`.
+   Leaving a confidential project moves nothing out.
+2. **Extraction inside a confidential project stored "general"
+   memories.** Preferences, goals and procedures are general by default, so
+   a preference stated in a confidential conversation reached every other
+   conversation. Fixed: inside a confidential project nothing learned
+   becomes general (`keepInProject`). An explicit chat command ("remember
+   … for all conversations") is still the user's choice.
+
+**Reviewed and found consistent.**
+- **Graph:** entity names can be shared between projects, and an entity can
+  carry a confidential project id. A model receives graph results only as
+  memory ids, which the scope rule filters. Nothing is counted or named in a
+  prompt.
+- **Counts:** `withheldOtherProject` is not shown anywhere.
+- **Project summaries:** compiled live from current memories.
+- **Conversation summaries:** used only inside their own conversation.
+- **Recall cache:** keyed by the store and project epochs, so toggling a
+  project's confidentiality takes effect at once.
+- **Deleted memories:** removed from every index.
+
+**Remains owner-only by design.** The ~90 local HTTP routes serve the
+person at the PC, including:
+- lists, search, graph and Memory Center;
+- exports, backups, document files and previews;
+- artifacts and their downloads.
+
+These routes return confidential data to the owner. The optional
+LAN mode (`CORTEXCHAT_NETWORK_ACCESS` plus password) is the same owner with
+the same rights. **None of these routes is reachable by a paired device.**
+In 8A a device reaches only the allowlisted remote operations, each
+authorized from server-side device records (`docs/PHASE8-PROTOCOL.md`).
+Moving a collection or document between projects is an explicit owner
+action and is not audited yet.
+
+**Migration risk.** 0007 is additive. A downgrade to 0.6.4 over an
+upgraded database was not tested on the installed app.

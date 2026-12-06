@@ -957,6 +957,26 @@ export class SqliteMemoryStore implements MemoryStore {
    * Current memories picked by attributes rather than by words: a period
    * of time, a kind, a project. Newest first.
    */
+  /**
+   * Moves the memories that came from one conversation — all states,
+   * history included, pending ones too — from `fromProjectId` (null: no
+   * project) to `toProjectId`. Used when a conversation enters a
+   * confidential project, so what was learned from it is protected with it.
+   * Memories already in another project are left where they are.
+   */
+  moveConversationMemories(conversationId: string, fromProjectId: string | null, toProjectId: string): number {
+    const moved = this.db
+      .update(memoryItems)
+      .set({ projectId: toProjectId, updatedAt: this.now() })
+      .where(this.owned(eq(memoryItems.conversationId, conversationId), fromProjectId ? eq(memoryItems.projectId, fromProjectId) : isNull(memoryItems.projectId)))
+      .run().changes;
+    if (moved > 0) {
+      this.touchEpoch();
+      this.logEvent('conversation_memories_moved', undefined, toProjectId, { conversationId, moved });
+    }
+    return moved;
+  }
+
   select(options: {
     from?: number;
     to?: number;
