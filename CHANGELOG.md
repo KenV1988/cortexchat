@@ -9,6 +9,12 @@ published as a release.
 Combines the two branches below. Version numbers raised to 0.6.5; the
 installer has not been built and the installed 0.6.4 was not touched.
 
+To use pictures in the desktop app after installing it, add to the
+settings file `%APPDATA%\CortexChat\.env` (full paths to files already on
+disk): `CORTEXCHAT_SDSERVER_EXE=` the sd-server program and
+`CORTEXCHAT_SDSERVER_MODEL=` the model file. Without them the app shows
+nothing about pictures.
+
 ### Local image generation (branch `feature/local-image-generation`)
 
 - Owner-approved plan (pictures only, no video): `docs/adr/0004-image-generation.md`;
