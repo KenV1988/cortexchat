@@ -1,8 +1,10 @@
 import 'server-only';
 import type { ImageGenerationProvider, ImageGenerationRequest } from '@cortexchat/core';
-import { statSync } from 'node:fs';
+import { mkdirSync, statSync } from 'node:fs';
+import path from 'node:path';
 import { createManagedSdServer, createSdCppImageProvider, resolveManagedSdServer, type ManagedSdServer } from '@cortexchat/providers';
 import { runImageGeneration, type ImageGenerationOutcome } from './imageGeneration';
+import { dataDir } from './knowledge';
 import { isLocalOnly } from './privacy';
 import { processState } from './processState';
 import { getScheduler, prepareImageCall } from './runtime';
@@ -35,7 +37,9 @@ export function getImageProvider(): ImageGenerationProvider | undefined {
     } else {
       const config = resolveManagedSdServer(process.env);
       if (config.configured) {
-        images.managed = createManagedSdServer(config);
+        const folder = dataDir();
+        mkdirSync(folder, { recursive: true });
+        images.managed = createManagedSdServer(config, { stateFile: path.join(folder, 'sd-server.json') });
         images.provider = images.managed;
         try {
           images.weightsBytes = config.model ? statSync(config.model).size : undefined;

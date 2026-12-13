@@ -36,7 +36,9 @@ published as a release.
 - App-managed sd-server: `CORTEXCHAT_SDSERVER_EXE` + `CORTEXCHAT_SDSERVER_MODEL`
   let the app start sd-server on 127.0.0.1 when a picture is asked for and
   stop it after `CORTEXCHAT_SDSERVER_IDLE_MINUTES` (default 10). Checked on
-  the owner's PC; the desktop app's quit path is not checked.
+  the owner's PC. Ends with the backend on quit; after a hard kill the
+  left-over sd-server is stopped at the next start when provably the same
+  process. Not yet checked in a built desktop app.
 - Verified: unit tests and the provider against the stand-in over local HTTP.
   Not verified: any real sd-server or model.
 
