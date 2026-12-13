@@ -16,6 +16,11 @@ published as a release.
   `packages/core`).
 - `scripts/dev/mock-sdserver.mjs`: stand-in server returning flat-coloured
   PNGs; it runs no model.
+- Step 2 (partly): `estimateImageFootprint` and `planImageCall`
+  (`packages/system`) decide from estimates whether a picture fits and whether
+  the chat models must be unloaded first; `prepareImageCall` (`runtime.ts`)
+  enforces that; `runImageGeneration` takes a scheduler slot, runs the guard
+  and then the provider. The durable job comes with the store in step 3.
 - Verified: unit tests and the provider against the stand-in over local HTTP.
   Not verified: any real sd-server or model. Not connected to the app; there
   is still no control for it, and `GET /api/system` still reports image

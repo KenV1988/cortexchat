@@ -24,10 +24,13 @@ import {
   computeResourceBudget,
   defaultHardwareDeps,
   detectHardware,
+  estimateImageFootprint,
+  planImageCall,
   memoryPressure,
   readAvailableMemoryMb,
   readNvidiaMemory,
   type HardwareInfo,
+  type ImageCallPlan,
   type Priority,
   type ResourceBudget,
   type ResourceLimits,
@@ -566,6 +569,60 @@ export async function prepareCall(model: ModelInfo, neededTokens: number, contex
   if (choice.reason === 'needed') notes.push(`context window raised to ${choice.contextTokens} tokens for this long request`);
 
   return { contextWindow: choice.contextTokens, ...common, notes };
+}
+
+/**
+ * Pre-flight check before a picture is generated (docs/adr/0004). The picture
+ * runtime is a separate program that places its own weights; what is
+ * ENFORCED here is that a generation that does not fit the memory budget is
+ * refused, and that the app's own chat models are unloaded from Ollama first
+ * when only then it fits. The expected placement is a prediction.
+ */
+export async function prepareImageCall(input: { width: number; height: number; weightsBytes?: number }): Promise<ImageCallPlan> {
+  const runtime = getOllamaRuntime();
+  const loaded = await runtime.loaded().catch(() => []);
+  const hardware = await getHardware();
+  const limits = getLimits(hardware);
+  const [availableMb, freeVramMb] = await Promise.all([readAvailableMemoryMb(), freeVram(hardware)]);
+  const budgetWith = (reclaimRamMb: number, reclaimVramMb: number) =>
+    computeResourceBudget(
+      {
+        totalMb: hardware.memory.totalMb,
+        availableMb,
+        usableVramMb: hardware.acceleration.usableVramMb,
+        ...(freeVramMb !== undefined ? { freeVramMb } : {}),
+        reclaimableRamMb: reclaimRamMb,
+        reclaimableVramMb: reclaimVramMb,
+      },
+      limits,
+    );
+  const loadedVramMb = loaded.reduce((sum, m) => sum + m.sizeVramBytes / MB, 0);
+  const loadedRamMb = loaded.reduce((sum, m) => sum + Math.max(m.sizeBytes - m.sizeVramBytes, 0) / MB, 0);
+  const plan = planImageCall({
+    footprint: estimateImageFootprint(input),
+    asIs: budgetWith(0, 0),
+    ifChatModelsUnloaded: budgetWith(loadedRamMb, loadedVramMb),
+    loadedChatModels: loaded.length,
+  });
+  if (plan.action === 'refuse') {
+    throw new ProviderError(
+      'sdcpp',
+      'out_of_memory',
+      `Not enough free memory to generate this picture: ${plan.notes.join('; ')}. ` +
+        `(${Math.round(limits.reserveRamMb / 1024)} GB is kept free for Windows and other programs.) Choose a smaller picture, close other programs, or lower the reserve in Settings.`,
+    );
+  }
+  if (plan.unloadChatModels) {
+    for (const model of loaded) {
+      try {
+        await runtime.unload(model.name);
+      } catch (error) {
+        console.warn(`[guard] could not unload ${model.name}:`, error instanceof Error ? error.message : error);
+      }
+    }
+    invalidateRuntime();
+  }
+  return plan;
 }
 
 // ---------------------------------------------------------------------------

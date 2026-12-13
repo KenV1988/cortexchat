@@ -416,7 +416,12 @@ from Phase 8 work on its own branch. Decision and reasons:
    the stand-in, not connected to the app, no real sd-server run.
 2. Model fit for diffusion models in `packages/system`; scheduler and
    resource guard, including freeing video memory held by the chat model;
-   generation as a durable job.
+   generation as a durable job. **Partly implemented 2026-12-13:**
+   `estimateImageFootprint` / `planImageCall` (`packages/system`, estimates,
+   not measured), `prepareImageCall` (`runtime.ts`: refuses, or unloads the
+   chat models first) and `runImageGeneration` (`lib/server/imageGeneration.ts`:
+   slot, guard, generate). The durable job moves to step 3, where the picture
+   has a store to go to. Not reachable from any route.
 3. Pictures in the artifacts store as versioned `image/png` with prompt,
    `provider:model`, seed and local/cloud; API routes with zod.
 4. Interface in English and Estonian, shown only when a provider is

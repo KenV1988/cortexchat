@@ -8,6 +8,12 @@ stand-in server (`scripts/dev/mock-sdserver.mjs`), tested only against
 mocked HTTP and that stand-in. It is not connected to the application,
 and nothing has been run against a real sd-server or measured.
 
+Step 2 is partly built: memory estimates for picture models
+(`packages/system/src/imageFit.ts`, not measured), the resource guard
+`prepareImageCall` and the generation sequence `runImageGeneration`
+(scheduler slot at `agent` priority, guard, provider). The durable job is
+built with step 3. Nothing calls them from a route yet.
+
 The provider uses the A1111-compatible routes (`GET /sdapi/v1/sd-models`,
 `POST /sdapi/v1/txt2img`) because the OpenAI-compatible route takes no
 seed. It needs `CORTEXCHAT_SDSERVER_URL`; no port is probed by default,

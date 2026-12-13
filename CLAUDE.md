@@ -54,7 +54,7 @@ wrong even if its tests pass.
 apps/web             Next.js chat UI + API routes
 apps/desktop         Electron shell; NOT in the pnpm workspace, built only in CI
 packages/core        Types, classifier, router, modes, token estimates, context budget, memory text logic (stemming, memory commands, recall intent, secret detection) — no dependency on other packages
-packages/system      Hardware detection, memory budget, model fit, inference scheduler (Node built-ins only)
+packages/system      Hardware detection, memory budget, model fit (chat and picture models), inference scheduler (Node built-ins only)
 packages/providers   OpenAI / Anthropic / Ollama / llama.cpp / OpenRouter adapters, Ollama runtime control, runtime URL policy, sd-server image provider (not wired into the app yet)
 packages/db          SQLite schema + migrations (Drizzle ORM), durable job queue, settings and model statistics stores
 packages/memory      Context assembler, recent-message window, hierarchical summarizer, memory store, ingestion gate, extraction validator, retriever, graph, projects, consolidation, export/import, embedding indexer, retrieval benchmark
