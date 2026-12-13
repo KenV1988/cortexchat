@@ -26,9 +26,12 @@ published as a release.
   never regenerated or revised from the store), durable job `generate_image`,
   `POST /api/images` and `GET /api/images/<id>`, `JobQueue.get`.
   `GET /api/system` now asks the configured generator whether it can run.
+- Step 4 (interface): "Create a picture" on the Files page, in English and
+  Estonian, shown only when the generator can run; picture view with
+  description, model, origin and seed; "Make another" makes the next
+  version. Not done: installing sd-server or a model from the app.
 - Verified: unit tests and the provider against the stand-in over local HTTP.
-  Not verified: any real sd-server or model. There is no control for it in
-  the interface yet.
+  Not verified: any real sd-server or model.
 
 ## Unreleased — Phase 7 release preparation (desktop 0.6.0)
 

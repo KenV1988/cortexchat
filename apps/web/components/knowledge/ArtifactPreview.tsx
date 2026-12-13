@@ -1,14 +1,16 @@
 'use client';
 
-import { CheckCircle2, Download, ExternalLink, FolderDown, PencilLine, RefreshCw, XCircle } from 'lucide-react';
+import { CheckCircle2, Download, ExternalLink, FolderDown, ImagePlus, PencilLine, RefreshCw, XCircle } from 'lucide-react';
 import Link from 'next/link';
 import { useCallback, useEffect, useState } from 'react';
 import { api } from '../../lib/client/api';
 import { desktop } from '../../lib/client/desktop';
 import type { ArtifactRow } from '../../lib/client/knowledgeTypes';
+import { followPicture, isPictureSpec, requestPicture, type PictureSpec, type PictureStatus } from '../../lib/client/pictures';
 import { useI18n } from '../../lib/i18n/client';
 import { Badge, Button, cn, ErrorNotice, Notice, Skeleton, Spinner, Textarea, useToast } from '../ui';
 import { ReviseDialog, RevisionSummary, type RevisionResponse } from './ArtifactRevision';
+import { useImageGeneration } from './PictureCreate';
 
 export interface ArtifactDetail {
   artifact: ArtifactRow & { spec: unknown };
@@ -62,7 +64,7 @@ function TablePreview({ columns, rows }: { columns: string[]; rows: Cell[][] }) 
 }
 
 /** A chart or picture the application itself generated, shown as an image: never inlined, so nothing in it can run. */
-function ImagePreview({ artifact }: { artifact: ArtifactRow }) {
+function ImagePreview({ artifact, alt }: { artifact: ArtifactRow; alt?: string | undefined }) {
   const { t } = useI18n();
   const [url, setUrl] = useState<string | undefined>();
   useEffect(() => {
@@ -82,7 +84,7 @@ function ImagePreview({ artifact }: { artifact: ArtifactRow }) {
     };
   }, [artifact.id, artifact.format]);
   if (!url) return <Skeleton className="h-40 w-full" />;
-  return <img src={url} alt={t('artifacts.chartAlt', { name: artifact.filename })} className="border-line max-h-96 max-w-full rounded-md border bg-white" data-testid="file-image" />;
+  return <img src={url} alt={alt ?? t('artifacts.chartAlt', { name: artifact.filename })} className="border-line max-h-96 max-w-full rounded-md border bg-white" data-testid="file-image" />;
 }
 
 /**
@@ -93,6 +95,7 @@ function ImagePreview({ artifact }: { artifact: ArtifactRow }) {
 export function SpecPreview({ spec, artifact }: { spec: unknown; artifact?: ArtifactRow | undefined }) {
   const { t } = useI18n();
   const s = (spec ?? {}) as AnySpec;
+  if (isPictureSpec(spec)) return artifact && artifact.status === 'ready' ? <ImagePreview artifact={artifact} alt={t('artifacts.pictures.alt', { prompt: spec.prompt })} /> : null;
   if (artifact && artifact.status === 'ready' && (artifact.format === 'svg' || artifact.format === 'png')) return <ImagePreview artifact={artifact} />;
   if (s.kind === 'text') return <pre className="border-line bg-code max-h-[28rem] overflow-auto rounded-md border p-3 font-mono text-sm break-words whitespace-pre-wrap">{(s.content ?? '').slice(0, 20_000)}</pre>;
   if (s.kind === 'document') {
@@ -164,6 +167,33 @@ export function ArtifactStatusBadge({ artifact }: { artifact: ArtifactRow }) {
  * download, save to a folder (desktop app only), generate again, and
  * editing of the content source — which creates a new version.
  */
+/** What made a generated picture: its description, the model, where it ran, the seed. */
+function PictureDetails({ spec }: { spec: PictureSpec }) {
+  const { t } = useI18n();
+  return (
+    <dl className="mt-3 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 text-sm" data-testid="picture-details">
+      <dt className="text-fg-muted">{t('artifacts.pictures.description')}</dt>
+      <dd className="text-fg break-words">{spec.prompt}</dd>
+      {spec.model && (
+        <>
+          <dt className="text-fg-muted">{t('artifacts.pictures.model')}</dt>
+          <dd className="text-fg break-all">
+            {spec.model} · {spec.local === false ? t('artifacts.pictures.madeHosted') : t('artifacts.pictures.madeHere')}
+          </dd>
+        </>
+      )}
+      {spec.seed !== undefined && (
+        <>
+          <dt className="text-fg-muted">{t('artifacts.pictures.seed')}</dt>
+          <dd className="text-fg" title={t('artifacts.pictures.seedHint')}>
+            {spec.seed}
+          </dd>
+        </>
+      )}
+    </dl>
+  );
+}
+
 export function ArtifactWorkspace({
   detail,
   onShowVersion,
@@ -189,6 +219,27 @@ export function ArtifactWorkspace({
   const [revising, setRevising] = useState(false);
   const [revision, setRevision] = useState<RevisionResponse | undefined>();
   const fileUrl = `/api/artifacts/${encodeURIComponent(artifact.id)}/file`;
+  const picture = isPictureSpec(artifact.spec) ? artifact.spec : undefined;
+  const imageGeneration = useImageGeneration();
+  const [pictureStatus, setPictureStatus] = useState<PictureStatus | undefined>();
+
+  /** A new picture from the same description with a new seed, stored as the next version. */
+  async function makeAnother() {
+    if (!picture) return;
+    setError(undefined);
+    setProblem(undefined);
+    setPictureStatus('queued');
+    try {
+      const { id } = await requestPicture({ prompt: picture.prompt, width: picture.width, height: picture.height, previousId: artifact.id });
+      const result = await followPicture(id, setPictureStatus, new AbortController().signal);
+      if (result.status === 'discarded') setProblem(t('artifacts.pictures.discarded'));
+      if (result.artifact) onNewVersion(result.artifact);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setPictureStatus(undefined);
+    }
+  }
 
   useEffect(() => {
     setCanSave(typeof desktop()?.exportArtifact === 'function');
@@ -251,15 +302,22 @@ export function ArtifactWorkspace({
             {t('artifacts.saveToFolder')}
           </Button>
         )}
-        <Button size="sm" busy={busy} title={t('artifacts.regenerateHint')} icon={<RefreshCw size={14} aria-hidden />} onClick={() => void regenerate()} data-testid="file-regenerate">
-          {t('artifacts.regenerate')}
-        </Button>
-        {artifact.status === 'ready' && (
+        {picture && imageGeneration?.available && (
+          <Button size="sm" busy={pictureStatus !== undefined} title={t('artifacts.pictures.anotherHint')} icon={<ImagePlus size={14} aria-hidden />} onClick={() => void makeAnother()} data-testid="picture-another">
+            {t('artifacts.pictures.another')}
+          </Button>
+        )}
+        {!picture && (
+          <Button size="sm" busy={busy} title={t('artifacts.regenerateHint')} icon={<RefreshCw size={14} aria-hidden />} onClick={() => void regenerate()} data-testid="file-regenerate">
+            {t('artifacts.regenerate')}
+          </Button>
+        )}
+        {!picture && artifact.status === 'ready' && (
           <Button size="sm" title={t('artifacts.revision.reviseHint')} icon={<PencilLine size={14} aria-hidden />} onClick={() => setRevising(true)} data-testid="file-revise">
             {t('artifacts.revision.revise')}
           </Button>
         )}
-        {!compact && (
+        {!compact && !picture && (
           <Button size="sm" onClick={() => setSpecText(specText === undefined ? JSON.stringify(artifact.spec, null, 2) : undefined)} data-testid="file-edit-spec">
             {specText === undefined ? t('artifacts.editSpec') : t('artifacts.cancelEdit')}
           </Button>
@@ -272,6 +330,12 @@ export function ArtifactWorkspace({
         )}
       </div>
 
+      {picture && <PictureDetails spec={picture} />}
+      {pictureStatus !== undefined && (
+        <p className="text-fg-muted mt-3 text-sm" aria-live="polite" data-testid="picture-another-status">
+          {pictureStatus === 'queued' ? t('artifacts.pictures.queued') : t('artifacts.pictures.generating')}
+        </p>
+      )}
       {artifact.status === 'failed' && (
         <Notice tone="danger" className="mt-3">
           {artifact.error ? t('artifacts.notCreated', { reason: artifact.error }) : t('artifacts.notCreatedUnknown')}

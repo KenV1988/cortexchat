@@ -243,9 +243,9 @@ silently.
 
 ## Image generation
 
-**Not available in the interface, and not verified with a real model.**
-Nothing in the interface offers it and no picture model is installed with
-the app. A picture can be made only when the user runs a local
+**Not verified with a real model.** No picture model is installed with
+the app, and the interface offers nothing until a generator answers that it
+can run. A picture can be made only when the user runs a local
 stable-diffusion.cpp `sd-server` with a model and sets
 `CORTEXCHAT_SDSERVER_URL`; `GET /api/system` then reports what that
 server answers (`imageGeneration.available`). Charts and diagrams described
@@ -258,8 +258,9 @@ reachable through the API only — `POST /api/images` (`{ prompt, width?,
 height?, seed?, conversationId?, projectId?, previousId? }`, answers 202
 with an id) and `GET /api/images/<id>` (queued, generating, ready, failed
 or discarded); the file is downloaded at `GET /api/artifacts/<id>/file`.
-Tested against a stand-in generator only, never a real model; there is no
-control in the interface yet. Pictures are stored
+When it can run, the Files page shows "Create a picture" and a picture
+view (description, model, where it ran, seed, "Make another"). Tested
+against a stand-in generator only, never a real model. Pictures are stored
 here as versioned `image/png` files
 ([`adr/0004-image-generation.md`](adr/0004-image-generation.md)). Video
 generation is not planned.

@@ -9,6 +9,7 @@ import { SAVE_FORMATS, artifactRequest, type SaveFormat } from '../../lib/client
 import { useI18n } from '../../lib/i18n/client';
 import { Button, Card, cn, ConfirmDialog, EmptyState, ErrorNotice, IconButton, Input, Notice, Page, PageHeader, Select, Skeleton, Textarea, useToast } from '../ui';
 import { ArtifactStatusBadge, ArtifactWorkspace, type ArtifactDetail } from './ArtifactPreview';
+import { PictureCreate, useImageGeneration } from './PictureCreate';
 
 /**
  * Generated files as a workspace: the list on one side, the selected file's
@@ -31,6 +32,7 @@ export function ArtifactCenter() {
   const [format, setFormat] = useState<SaveFormat>('docx');
   const [detail, setDetail] = useState<ArtifactDetail | undefined>();
   const [deleting, setDeleting] = useState<ArtifactRow | null>(null);
+  const imageGeneration = useImageGeneration();
 
   const show = useCallback(
     (id: string | undefined) => {
@@ -129,6 +131,14 @@ export function ArtifactCenter() {
           </div>
         </div>
       </details>
+
+      <PictureCreate
+        state={imageGeneration}
+        onCreated={(id) => {
+          void load();
+          show(id);
+        }}
+      />
 
       <div className="mt-4 grid gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="min-w-0">

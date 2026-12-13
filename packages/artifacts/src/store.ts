@@ -264,7 +264,7 @@ export class ArtifactStore {
     if (input.id !== undefined && !UUID.test(input.id)) throw new ArtifactError('A picture id must be a UUID.', 'invalid_spec');
     const id = input.id ?? randomUUID();
     let lineage = { version: 1, lineageId: id };
-    let filename = safeFilename(`picture ${input.prompt.slice(0, 60)}`, 'png');
+    let filename = safeFilename(input.prompt.slice(0, 60), 'png');
     if (input.previousId) {
       const previous = this.get(input.previousId);
       if (!previous) throw new ArtifactError('The earlier picture does not exist.', 'not_found');

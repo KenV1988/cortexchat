@@ -19,7 +19,13 @@ with sharp and size-checked; `recordPictureFailure`), the durable job
 id, so an interrupted job never makes it twice; failures a retry cannot
 fix are recorded at once), `POST /api/images` (202, refuses temporary
 conversations) and `GET /api/images/<id>`. Tested end to end against the
-stand-in only. The interface has no control for it yet (step 4).
+stand-in only.
+
+Step 4 (interface) is built: "Create a picture" on the Files page, shown
+only when the generator answers that it can run, and a picture view with
+its description, model, origin and seed and "Make another". Checked in a
+browser against the stand-ins in English and Estonian. Installing
+sd-server and a model from the app is not built.
 
 The provider uses the A1111-compatible routes (`GET /sdapi/v1/sd-models`,
 `POST /sdapi/v1/txt2img`) because the OpenAI-compatible route takes no

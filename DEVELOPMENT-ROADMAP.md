@@ -430,6 +430,14 @@ from Phase 8 work on its own branch. Decision and reasons:
    real state. Checked against the stand-in only; no interface control.
 4. Interface in English and Estonian, shown only when a provider is
    available; runtime and model install with confirmation and size.
+   **Interface implemented 2026-12-13:** Files page "Create a picture"
+   (only when the generator answers that it can run; its reason when it is
+   configured but cannot; nothing when none is configured), picture view
+   with description, model, origin and seed, "Make another" as a new
+   version; regenerate, revise and source editing hidden for pictures.
+   Checked in a browser against the stand-ins, English and Estonian.
+   **Not done:** installing sd-server and a model from the app; for now
+   the user starts sd-server and sets `CORTEXCHAT_SDSERVER_URL`.
 5. End-to-end run against the stand-in; documents.
 6. On the owner's PC, with confirmation: install `sd-server` and one
    model, real-runtime check, measured times recorded. Only then **done**.
