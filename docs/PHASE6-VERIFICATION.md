@@ -857,3 +857,36 @@ Personal beta accepted on this record. Model limitations that remain are
 listed in `CHANGELOG.md` (0.6.3, 0.6.4) and above: the quality of the 4B
 model's Estonian, wrong facts, an occasional missed extraction, and Estonian
 statements sometimes stored as English paraphrases (`inferred`).
+
+## Desktop 0.6.5 installed on the owner's PC, 2026-12-13 — local pictures
+
+### Installer (`node scripts/build-desktop.mjs --fast-compression`, branch `release/0.6.5`)
+
+`apps/desktop/dist/CortexChat-Setup-0.6.5.exe`, 310,966,732 bytes, SHA-256
+`088fa725dd0d78a4b2467cfade278122f2de03d6055cd7208b6c9bc2e8bad2cb`. Build
+710 s. Before it, on the same branch: build, lint, typecheck, desktop node
+tests, `pnpm audit --prod` (no known vulnerabilities) and every package's
+tests (documents and web each had one time-limit failure while a game used
+5 GB of memory; both passed when run again, and the code involved was not
+changed).
+
+### Upgrade (owner's approval, 2026-12-13)
+
+Backup to `%USERPROFILE%\CortexChat-backups\before-0.6.5-20261213-140100` (integrity ok).
+Silent install 577.5 s; 0.6.5.0. Real data identical to the backup after the
+install. After the first start: conversations, messages, memories, projects
+and documents unchanged; start-up housekeeping removed old finished jobs
+(8 → 3) and the regular consolidation added one `memory_events` row.
+
+### Installed checks
+
+| Check | Result |
+| --- | --- |
+| Test profile with `CORTEXCHAT_SDSERVER_EXE` / `_MODEL` in its `.env` | `imageGeneration`: configured, available, local; sd-server not started |
+| A picture through `POST /api/images` (512×512) | ready in 28.7 s including sd-server start-up; PNG downloaded; the picture matches the description (looked at, not scored) |
+| Closing the window while sd-server ran | app gone in 1 s; sd-server gone; no `sd-server.json` left |
+| Owner's real profile with the two settings | starts in 10 s; `imageGeneration` available; sd-server not running until a picture is asked for |
+
+Not checked: a hard kill of the installed app (the clean-up at the next
+start is tested with a stand-in only), and the Files page of the installed
+app by hand (the same page was checked in the development build).

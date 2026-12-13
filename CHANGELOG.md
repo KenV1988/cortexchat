@@ -4,10 +4,10 @@ What changed, by phase. "Verified" names what was actually run; see
 `docs/PHASE6-VERIFICATION.md` for the record. No version has been
 published as a release.
 
-## 0.6.5 — prepared, not built or installed (branch `release/0.6.5`)
+## 0.6.5 — installed on the owner's PC 2026-12-13 (branch `release/0.6.5`)
 
-Combines the two branches below. Version numbers raised to 0.6.5; the
-installer has not been built and the installed 0.6.4 was not touched.
+Combines the two branches below. Built, installed over 0.6.4 and checked:
+`docs/PHASE6-VERIFICATION.md`. Not pushed or merged into main.
 
 To use pictures in the desktop app after installing it, add to the
 settings file `%APPDATA%\CortexChat\.env` (full paths to files already on
