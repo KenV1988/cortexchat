@@ -264,7 +264,15 @@ height?, seed?, conversationId?, projectId?, previousId? }`, answers 202
 with an id) and `GET /api/images/<id>` (queued, generating, ready, failed
 or discarded); the file is downloaded at `GET /api/artifacts/<id>/file`.
 When it can run, the Files page shows "Create a picture" and a picture
-view (description, model, where it ran, seed, "Make another"). Tested
+view (description, model, where it ran, seed, "Make another"). A picture
+can also be asked for in chat ("create an image of…", "tee pilt…",
+"joonista…"): the application recognises the request by word patterns
+(`packages/core/src/pictureRequest.ts`, Estonian and English, bounded —
+an unusual phrasing is answered by the chat model as before), queues the
+picture, writes the reply itself and shows the picture under it when it is
+ready. The picture model understands English, so an Estonian description
+is first translated by a local chat model (through the context assembler);
+the reply shows what the picture model was given. Tested
 against the stand-in generator and once against a real model (above). Pictures are stored
 here as versioned `image/png` files
 ([`adr/0004-image-generation.md`](adr/0004-image-generation.md)). Video

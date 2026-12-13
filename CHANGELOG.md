@@ -4,10 +4,35 @@ What changed, by phase. "Verified" names what was actually run; see
 `docs/PHASE6-VERIFICATION.md` for the record. No version has been
 published as a release.
 
+## 0.6.6 — pictures from chat (branch `feature/chat-pictures`)
+
+- The owner asked in chat "create me an image of pig flying in the sky above
+  sydney opera house" and the chat model answered that it cannot make
+  pictures. Now, when a picture generator is set up, a message that asks
+  for a picture (Estonian or English word patterns, `detectPictureRequest`
+  in core; questions about pictures are not requests) is answered by the
+  application: the picture is queued, the reply says what is drawn, and the
+  picture appears under the reply when ready. The chat model is not called
+  for it. An Estonian description is translated by a local model first,
+  because the picture model understands English; the reply shows the text
+  it was given. A temporary conversation gets no picture; a generator that
+  cannot run is reported with its reason; with none set up, nothing
+  changes. Regression tests use the owner's sentence.
+- Translation is given the whole request, with examples: given only the
+  extracted words ("punasest puumajast lumises metsas") qwen3.5:4b,
+  qwen2.5-coder:7b and gemma4:12b all lost the house; with the whole
+  request qwen3.5:4b got five test requests right. A spot check on one PC.
+- Checked in a browser on the owner's PC with the real chat model and
+  sd-server (throw-away database): the owner's English sentence gave a
+  picture under the reply with no model call; "tee mulle pilt punasest
+  puumajast lumises metsas" was translated to "a red wooden house in a snowy
+  forest" and drawn so. The small picture model draws some subjects poorly
+  (the pig was small and unclear).
+
 ## 0.6.5 — installed on the owner's PC 2026-12-13 (branch `release/0.6.5`)
 
 Combines the two branches below. Built, installed over 0.6.4 and checked:
-`docs/PHASE6-VERIFICATION.md`. Not pushed or merged into main.
+`docs/PHASE6-VERIFICATION.md`. Pushed and on main (2026-12-13).
 
 To use pictures in the desktop app after installing it, add to the
 settings file `%APPDATA%\CortexChat\.env` (full paths to files already on

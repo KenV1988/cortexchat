@@ -10,6 +10,7 @@ import { SaveReply } from '../knowledge/SaveReply';
 import { SourcesPanel } from '../knowledge/SourcesPanel';
 import { MemoryUsed } from '../memory/MemoryUsed';
 import { Button, IconButton, Menu, MenuItem, Spinner, Textarea } from '../ui';
+import { ChatPicture, pictureIdIn } from './ChatPicture';
 import { Markdown } from './Markdown';
 import { RoutingBadge } from './RoutingBadge';
 
@@ -167,6 +168,9 @@ function MessageRowInner({ message, conversationId, version, canRegenerate, flas
           {message.content ? (
             <div data-find-scope>
               <Markdown content={message.content} streaming={message.pending} />
+              {!message.pending && message.role === 'assistant' && pictureIdIn(message.content) && (
+                <ChatPicture id={pictureIdIn(message.content)!} description={/\*([^*]+)\*/.exec(message.content)?.[1] ?? ''} />
+              )}
             </div>
           ) : (
             message.pending && (
@@ -215,7 +219,7 @@ function MessageRowInner({ message, conversationId, version, canRegenerate, flas
             </div>
           )}
           {!message.pending && <SourcesPanel sources={message.sources} count={message.sourceCount} messageId={id} removedMarkers={message.removedMarkers} />}
-          {!message.pending && message.content && <SaveReply content={message.content} conversationId={conversationId} />}
+          {!message.pending && message.content && !pictureIdIn(message.content) && <SaveReply content={message.content} conversationId={conversationId} />}
           {!message.pending && <MemoryUsed used={message.memoryUsed} count={message.memoryCount} messageId={id} />}
         </div>
       )}

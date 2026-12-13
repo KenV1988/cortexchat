@@ -367,7 +367,10 @@ The web server is started through `apps/web/scripts/start.mjs` (`pnpm dev`,
   the resource guard (it competes with the chat model for video memory),
   runs as a job, never on the reply path, and its picture is stored as a
   new version in the artifacts store. A stand-in picture is never shown
-  in place of a failed generation.
+  in place of a failed generation. A picture asked for in chat is
+  recognised by word patterns (`detectPictureRequest`, core), never by a
+  model, and answered by the application (`lib/server/pictureTurn.ts`);
+  the chat model never claims it made a picture.
 - **Video generation does not exist** and is not planned for this
   hardware class. Do not add a button, a setting or a sentence that
   implies it.

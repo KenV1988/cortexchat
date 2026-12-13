@@ -25,3 +25,5 @@ export * from './documentModel.js';
 export * from './imageGeneration.js';
 export * from './thinking.js';
 export * from './exactRecall.js';
+export { detectPictureRequest } from './pictureRequest.js';
+export type { PictureRequest } from './pictureRequest.js';

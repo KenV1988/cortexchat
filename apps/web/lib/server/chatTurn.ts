@@ -33,6 +33,7 @@ import { conversations as conversationsTable, listConversationMessages, messages
 import { assembleContext, type ContextReport, type HistoryMessage } from '@cortexchat/memory';
 import { eq } from 'drizzle-orm';
 import type { ArtifactTurnHandler } from './artifactRevision';
+import type { PictureTurnHandler } from './pictureTurn';
 import { EVIDENCE_RULES, NO_EVIDENCE_RULE, type TurnDocumentSource, type TurnDocuments } from './documentTurn';
 import type { TurnMemory, TurnMemoryContext, UsedMemory } from './memoryTurn';
 
@@ -183,6 +184,8 @@ export interface ChatTurnDeps {
   acceptsImages?(model: ModelInfo): boolean;
   /** Revises a file generated in this conversation when the latest message asks for that (artifactRevision.ts). Absent: never. */
   artifactRevision?: ArtifactTurnHandler;
+  /** Makes a picture when the latest message asks for one and a picture generator is set up (pictureTurn.ts). Absent: never. */
+  pictures?: PictureTurnHandler;
 }
 
 export interface ChatTurnParams {
@@ -337,6 +340,12 @@ async function* runTurn(deps: ChatTurnDeps, params: ChatTurnParams): AsyncGenera
     preference: params.replyLanguage ?? 'auto',
     ...(params.fallbackLanguage ? { fallback: params.fallbackLanguage } : {}),
   });
+
+  // ---- A request for a picture: queued as a job, the reply is written by the application ----
+  if (deps.pictures) {
+    const handled: boolean = yield* deps.pictures({ deps, conversationId, history, ...(params.signal ? { signal: params.signal } : {}) });
+    if (handled) return;
+  }
 
   // ---- A request to change a file generated in this conversation: a new version from a revised specification ----
   if (deps.artifactRevision) {
