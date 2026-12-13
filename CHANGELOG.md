@@ -4,7 +4,7 @@ What changed, by phase. "Verified" names what was actually run; see
 `docs/PHASE6-VERIFICATION.md` for the record. No version has been
 published as a release.
 
-## 0.6.6 — pictures from chat (branch `feature/chat-pictures`)
+## 0.6.6 — pictures from chat, installed on the owner's PC 2026-12-13 (branch `feature/chat-pictures`)
 
 - The owner asked in chat "create me an image of pig flying in the sky above
   sydney opera house" and the chat model answered that it cannot make
@@ -28,6 +28,8 @@ published as a release.
   puumajast lumises metsas" was translated to "a red wooden house in a snowy
   forest" and drawn so. The small picture model draws some subjects poorly
   (the pig was small and unclear).
+- The desktop build no longer ships Next's compiler cache (`.next/cache/webpack`):
+  installer 270.4 MB instead of 463.6 MB. Record: `docs/PHASE6-VERIFICATION.md`.
 
 ## 0.6.5 — installed on the owner's PC 2026-12-13 (branch `release/0.6.5`)
 

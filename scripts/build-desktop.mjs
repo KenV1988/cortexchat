@@ -168,6 +168,9 @@ pnpm(['--config.package-import-method=copy', '--config.node-linker=hoisted', '--
 fs.copyFileSync(path.join(REPO, 'config', 'models.yaml'), path.join(DEPLOY, 'models.yaml'));
 fs.cpSync(path.join(REPO, 'packages', 'db', 'drizzle'), path.join(DEPLOY, 'drizzle'), { recursive: true });
 if (!fs.existsSync(path.join(DEPLOY, '.next', 'BUILD_ID'))) fail('the bundle has no production build (.next/BUILD_ID)');
+// The compiler's cache is only for the next build — `next start` never reads it — and a development
+// server run in this folder leaves its own copy there too (170 MB in the 0.6.6 build before this line).
+fs.rmSync(path.join(DEPLOY, '.next', 'cache', 'webpack'), { recursive: true, force: true });
 for (const pkg of ['@cortexchat/documents', '@cortexchat/research', '@cortexchat/artifacts', '@cortexchat/db', 'better-sqlite3', 'sharp', 'next']) {
   // Packages with an "exports" map do not export package.json, so look for the installed folder itself.
   if (!fs.existsSync(path.join(DEPLOY, 'node_modules', ...pkg.split('/'), 'package.json'))) fail(`the bundle is missing ${pkg}`);

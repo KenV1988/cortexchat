@@ -858,6 +858,32 @@ listed in `CHANGELOG.md` (0.6.3, 0.6.4) and above: the quality of the 4B
 model's Estonian, wrong facts, an occasional missed extraction, and Estonian
 statements sometimes stored as English paraphrases (`inferred`).
 
+## Desktop 0.6.6 installed on the owner's PC, 2026-12-13
+
+Branch `feature/chat-pictures` (pictures asked for in chat). Run on the
+owner's PC (Windows 11, NVIDIA card, real Ollama with qwen3.5:4b, real
+sd-server with SD 1.5 Q8_0 started by the app):
+
+- `pnpm build`, `lint`, `typecheck`, `test`, desktop `node --test`,
+  `pnpm audit --prod` ("No known vulnerabilities found"): all passed.
+- The first installer was 463.6 MB: the desktop build copied Next's compiler
+  cache, including a development copy left by a dev server run in the same
+  folder. `build-desktop.mjs` now leaves `.next/cache/webpack` out (`next
+  start` never reads it). Rebuilt: `CortexChat-Setup-0.6.6.exe`, 270.4 MB,
+  SHA-256 `b7f487f4cc7f2097b45f67350725f4363e3f129032b1fb8661ae30fc738008db`.
+- Backup of the data folder first; installed silently over 0.6.5 (316 s),
+  version 0.6.6.0. Database row counts and integrity identical to the backup.
+- In a test profile of the installed app, through `/api/chat`: "create me an
+  image of pig flying in the sky above sydney opera house" — reply written by
+  the app, no chat model in the stream, picture ready in 25.5 s. "tee mulle
+  pilt punasest puumajast lumises metsas" — translated to "a red wooden house
+  in a snowy forest", picture ready in 37.4 s, and it shows that. Closing the
+  window ended CortexChat and sd-server; no state file left.
+- The owner's real app restarted on 0.6.6: picture generation configured and
+  available.
+- Not verified: the picture shown in the installed app's own window (it was
+  seen in the browser against the development build), a hard kill.
+
 ## Desktop 0.6.5 installed on the owner's PC, 2026-12-13 — local pictures
 
 ### Installer (`node scripts/build-desktop.mjs --fast-compression`, branch `release/0.6.5`)
