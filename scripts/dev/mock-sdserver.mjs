@@ -16,7 +16,10 @@
 import http from 'node:http';
 import { deflateSync } from 'node:zlib';
 
-const port = Number(process.argv[2] ?? process.env.MOCK_SDSERVER_PORT ?? 12345);
+// Also accepts sd-server's own `--listen-port N` (and ignores its other
+// arguments), so the app's managed start-up can be tested against it.
+const listenAt = process.argv.indexOf('--listen-port');
+const port = Number(listenAt >= 0 ? process.argv[listenAt + 1] : (process.argv[2] ?? process.env.MOCK_SDSERVER_PORT ?? 12345));
 const MODEL = 'mock-sd-v1-5';
 const MAX_BODY = 64 * 1024;
 

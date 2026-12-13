@@ -134,7 +134,7 @@ export const artifacts: Shape<typeof en> = {
   },
   pictures: {
     createTitle: 'Loo pilt',
-    createNote: 'Kirjelda pilti. Selle teeb selles arvutis töötav pildigeneraator (stable-diffusion.cpp mudeliga, millega sa selle käivitasid) taustatööna: suure graafikakaardita arvutis võtab see minuteid. Pildi tegemise ajaks võidakse vestlusmudel videomälust välja laadida; järgmine vastus laadib selle uuesti.',
+    createNote: 'Kirjelda pilti. Selle teeb selles arvutis stable-diffusion.cpp selle jaoks seadistatud mudeliga, taustatööna. Pilt võtab alla minuti kuni mitu minutit; esimene pilt käivitab ka generaatori. Pildi tegemise ajaks võidakse vestlusmudel videomälust välja laadida; järgmine vastus laadib selle uuesti.',
     promptLabel: 'Kirjeldus',
     promptPlaceholder: 'Näiteks: punane puupaat vaikse järve peal päikeseloojangul',
     sizeLabel: 'Suurus',

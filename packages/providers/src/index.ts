@@ -24,3 +24,5 @@ export { createAnthropicAdapter } from './anthropic.js';
 export { createDefaultProviders, buildIsAvailable } from './registry.js';
 export { createSdCppImageProvider, resolveSdCppEndpoint } from './sdcpp.js';
 export type { SdCppEndpoint } from './sdcpp.js';
+export { createManagedSdServer, resolveManagedSdServer, SDSERVER_DEFAULT_IDLE_MINUTES } from './sdcppProcess.js';
+export type { ManagedSdServer, ManagedSdServerConfig, ManagedSdServerOptions } from './sdcppProcess.js';

@@ -137,4 +137,30 @@ describe('picture API (stand-in generator)', () => {
     expect(res.status).toBe(503);
     expect(JSON.stringify(await res.json())).toMatch(/CORTEXCHAT_SDSERVER_URL/);
   });
+
+  it('uses an app-managed sd-server when the program and model are named, without starting it to answer', async () => {
+    const { getImageProvider, resetImageProviderForTests } = await import('../imageGenerationRuntime');
+    const { writeFileSync } = await import('node:fs');
+    const exe = path.join(dir, process.platform === 'win32' ? 'sd-server.exe' : 'sd-server');
+    const model = path.join(dir, 'model.gguf');
+    writeFileSync(exe, '');
+    writeFileSync(model, '');
+    delete process.env.CORTEXCHAT_SDSERVER_URL;
+    process.env.CORTEXCHAT_SDSERVER_EXE = exe;
+    process.env.CORTEXCHAT_SDSERVER_MODEL = model;
+    resetImageProviderForTests();
+    const provider = getImageProvider() as (ReturnType<typeof getImageProvider> & { running(): boolean }) | undefined;
+    expect(provider?.local).toBe(true);
+    expect(await provider?.availability()).toEqual({ available: true });
+    expect(provider?.running()).toBe(false);
+
+    process.env.CORTEXCHAT_SDSERVER_MODEL = path.join(dir, 'missing.gguf');
+    resetImageProviderForTests();
+    const res = await post({ prompt: 'a cat' });
+    expect(res.status).toBe(503);
+    expect(JSON.stringify(await res.json())).toMatch(/model file/);
+    delete process.env.CORTEXCHAT_SDSERVER_EXE;
+    delete process.env.CORTEXCHAT_SDSERVER_MODEL;
+    resetImageProviderForTests();
+  });
 });

@@ -358,7 +358,9 @@ The web server is started through `apps/web/scripts/start.mjs` (`pnpm dev`,
   model on this computer, nothing in the UI, settings or docs offers it —
   a control appears only when `availability()` says it can run. The
   local provider is a runtime the user installed (stable-diffusion.cpp
-  `sd-server`) on a loopback or trusted address; a hosted one, if ever
+  `sd-server`) on a loopback or trusted address, or started by the app
+  from the program and model the user named (argument array, 127.0.0.1,
+  stopped when idle — `packages/providers/src/sdcppProcess.ts`); a hosted one, if ever
   added, is opt-in, marked cloud and off when `isLocalOnly()`. No
   diffusion model or runtime is downloaded without the user confirming
   it with the size shown. Every generation goes through the scheduler and

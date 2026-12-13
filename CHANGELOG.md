@@ -33,6 +33,10 @@ published as a release.
 - `pnpm verify:image`: real-runtime check. Run once on the owner's PC
   (GTX 1650 Ti 4 GB, Vulkan build, SD 1.5 Q8_0): 512×512 in 23.5 s warm
   (65.9 s first), same seed identical, 28.3 s through the app.
+- App-managed sd-server: `CORTEXCHAT_SDSERVER_EXE` + `CORTEXCHAT_SDSERVER_MODEL`
+  let the app start sd-server on 127.0.0.1 when a picture is asked for and
+  stop it after `CORTEXCHAT_SDSERVER_IDLE_MINUTES` (default 10). Checked on
+  the owner's PC; the desktop app's quit path is not checked.
 - Verified: unit tests and the provider against the stand-in over local HTTP.
   Not verified: any real sd-server or model.
 

@@ -131,7 +131,7 @@ export const artifacts = {
   },
   pictures: {
     createTitle: 'Create a picture',
-    createNote: 'Describe the picture. It is made by the picture generator running on this computer (stable-diffusion.cpp with the model you started it with), as a background job: on a computer without a large graphics card this takes minutes. While a picture is made, the chat model may be unloaded to free video memory; the next reply loads it again.',
+    createNote: 'Describe the picture. It is made on this computer by stable-diffusion.cpp with the model set up for it, as a background job. On this kind of computer a picture takes from under a minute to several minutes; the first one also starts the generator. While a picture is made, the chat model may be unloaded to free video memory; the next reply loads it again.',
     promptLabel: 'Description',
     promptPlaceholder: 'For example: a red wooden boat on a calm lake at sunset',
     sizeLabel: 'Size',

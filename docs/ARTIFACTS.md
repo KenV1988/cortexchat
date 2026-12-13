@@ -247,10 +247,13 @@ silently.
 stable-diffusion.cpp's Vulkan build on a 4 GB GTX 1650 Ti: about 24 s per
 512×512 picture once warm; see the roadmap). No picture model is installed with
 the app, and the interface offers nothing until a generator answers that it
-can run. A picture can be made only when the user runs a local
-stable-diffusion.cpp `sd-server` with a model and sets
-`CORTEXCHAT_SDSERVER_URL`; `GET /api/system` then reports what that
-server answers (`imageGeneration.available`). Charts and diagrams described
+can run. A picture can be made only when a local stable-diffusion.cpp
+`sd-server` and a model are on disk: either the app starts it
+(`CORTEXCHAT_SDSERVER_EXE` and `CORTEXCHAT_SDSERVER_MODEL`, full paths;
+it starts on 127.0.0.1 when a picture is asked for and stops after
+`CORTEXCHAT_SDSERVER_IDLE_MINUTES` idle, default 10), or the user runs it
+and sets `CORTEXCHAT_SDSERVER_URL`. `GET /api/system` reports whether it
+can run (`imageGeneration.available`). Charts and diagrams described
 above are drawn by the application from numbers, which is a different
 thing.
 

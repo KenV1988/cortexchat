@@ -436,8 +436,8 @@ from Phase 8 work on its own branch. Decision and reasons:
    with description, model, origin and seed, "Make another" as a new
    version; regenerate, revise and source editing hidden for pictures.
    Checked in a browser against the stand-ins, English and Estonian.
-   **Not done:** installing sd-server and a model from the app; for now
-   the user starts sd-server and sets `CORTEXCHAT_SDSERVER_URL`.
+   **Not done:** downloading sd-server and a model from the app; the
+   user (or the developer, with the owner's go-ahead) puts them on disk.
 
 **Real-runtime check 2026-12-13** (`pnpm verify:image --app`, owner's
 PC: GTX 1650 Ti 4 GB, 32 GB RAM, Windows 11): stable-diffusion.cpp
@@ -448,6 +448,19 @@ identical bytes; through the app (POST /api/images, job, store,
 download) 28.3 s from request to stored picture; one picture also made
 from the Files page. One computer, one model: not a measurement of any
 other hardware or model, and picture quality was looked at, not scored.
+
+**App-managed sd-server, 2026-12-13:** with `CORTEXCHAT_SDSERVER_EXE`
+and `CORTEXCHAT_SDSERVER_MODEL` (full paths to files the user already
+has) the app starts sd-server when a picture is asked for: an argument
+array, no shell, `127.0.0.1` on a port the OS hands out, downloads off.
+It stops after `CORTEXCHAT_SDSERVER_IDLE_MINUTES` idle (default 10) so the
+video memory goes back to the chat model, and when the app exits normally.
+`CORTEXCHAT_SDSERVER_URL` (a server the user runs) wins over it. Checked on
+the owner's PC: started on demand, listened on 127.0.0.1 only, picture in
+30.9 s including start-up, stopped after one idle minute, nothing left
+after the dev app was stopped. Not checked: the desktop app's quit path,
+and a hard kill of the app (Task Manager), which can leave sd-server
+running until it is closed by hand.
 5. End-to-end run against the stand-in; documents.
 6. On the owner's PC, with confirmation: install `sd-server` and one
    model, real-runtime check, measured times recorded. Only then **done**.

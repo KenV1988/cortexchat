@@ -39,7 +39,7 @@ other hardware or model, and picture quality was looked at, not scored.
 
 The provider uses the A1111-compatible routes (`GET /sdapi/v1/sd-models`,
 `POST /sdapi/v1/txt2img`) because the OpenAI-compatible route takes no
-seed. It needs `CORTEXCHAT_SDSERVER_URL`; no port is probed by default,
+seed. It needs `CORTEXCHAT_SDSERVER_URL`, or the app-managed mode below; no port is probed by default,
 because sd-server's default port 1234 is also LM Studio's.
 
 ## Context
@@ -112,3 +112,16 @@ Options looked at on 2026-12-13 (from public sources, not tested here):
   hidden.
 - If Ollama ships image generation on Windows, it can become a second
   provider behind the same interface.
+
+**App-managed sd-server, 2026-12-13:** with `CORTEXCHAT_SDSERVER_EXE`
+and `CORTEXCHAT_SDSERVER_MODEL` (full paths to files the user already
+has) the app starts sd-server when a picture is asked for: an argument
+array, no shell, `127.0.0.1` on a port the OS hands out, downloads off.
+It stops after `CORTEXCHAT_SDSERVER_IDLE_MINUTES` idle (default 10) so the
+video memory goes back to the chat model, and when the app exits normally.
+`CORTEXCHAT_SDSERVER_URL` (a server the user runs) wins over it. Checked on
+the owner's PC: started on demand, listened on 127.0.0.1 only, picture in
+30.9 s including start-up, stopped after one idle minute, nothing left
+after the dev app was stopped. Not checked: the desktop app's quit path,
+and a hard kill of the app (Task Manager), which can leave sd-server
+running until it is closed by hand.

@@ -1,27 +1,49 @@
 import 'server-only';
 import type { ImageGenerationProvider, ImageGenerationRequest } from '@cortexchat/core';
-import { createSdCppImageProvider } from '@cortexchat/providers';
+import { statSync } from 'node:fs';
+import { createManagedSdServer, createSdCppImageProvider, resolveManagedSdServer, type ManagedSdServer } from '@cortexchat/providers';
 import { runImageGeneration, type ImageGenerationOutcome } from './imageGeneration';
 import { isLocalOnly } from './privacy';
 import { processState } from './processState';
 import { getScheduler, prepareImageCall } from './runtime';
 
-const images = processState<{ provider: ImageGenerationProvider | undefined; created: boolean }>('imageGeneration', () => ({
-  provider: undefined,
-  created: false,
-}));
+const images = processState<{ provider: ImageGenerationProvider | undefined; created: boolean; managed: ManagedSdServer | undefined; weightsBytes: number | undefined }>(
+  'imageGeneration',
+  () => ({ provider: undefined, created: false, managed: undefined, weightsBytes: undefined }),
+);
 
 /** Forgets the configured picture generator, so the next call reads the environment again. For tests. */
 export function resetImageProviderForTests(): void {
+  void images.managed?.stop();
   images.created = false;
   images.provider = undefined;
+  images.managed = undefined;
+  images.weightsBytes = undefined;
 }
 
-/** The configured picture generator (a local sd-server), or undefined when none is set up. */
+/**
+ * The configured picture generator, or undefined when none is set up:
+ * - `CORTEXCHAT_SDSERVER_URL`: an sd-server the user runs themselves;
+ * - otherwise `CORTEXCHAT_SDSERVER_EXE` + `CORTEXCHAT_SDSERVER_MODEL`: an
+ *   sd-server this app starts when a picture is asked for and stops when idle.
+ */
 export function getImageProvider(): ImageGenerationProvider | undefined {
   if (!images.created) {
     images.created = true;
-    images.provider = process.env.CORTEXCHAT_SDSERVER_URL?.trim() ? createSdCppImageProvider(process.env) : undefined;
+    if (process.env.CORTEXCHAT_SDSERVER_URL?.trim()) {
+      images.provider = createSdCppImageProvider(process.env);
+    } else {
+      const config = resolveManagedSdServer(process.env);
+      if (config.configured) {
+        images.managed = createManagedSdServer(config);
+        images.provider = images.managed;
+        try {
+          images.weightsBytes = config.model ? statSync(config.model).size : undefined;
+        } catch {
+          images.weightsBytes = undefined;
+        }
+      }
+    }
   }
   return images.provider;
 }
@@ -37,6 +59,6 @@ export function generateImage(request: ImageGenerationRequest): Promise<ImageGen
     provider: getImageProvider(),
     localOnly: isLocalOnly,
     schedule: (task, signal) => getScheduler().run('agent', task, { ...(signal ? { signal } : {}), modelKey: 'sdcpp', label: 'picture' }),
-    prepare: async (size) => ({ notes: (await prepareImageCall(size)).notes }),
+    prepare: async (size) => ({ notes: (await prepareImageCall({ ...size, ...(images.weightsBytes ? { weightsBytes: images.weightsBytes } : {}) })).notes }),
   });
 }
