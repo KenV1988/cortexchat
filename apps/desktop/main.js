@@ -5,7 +5,7 @@
 // until the backend is really ready, opens the window and keeps watching.
 // The decisions live in ./lib as plain Node modules with unit tests; this
 // file connects them to Electron.
-const { app, BrowserWindow, Menu, Tray, Notification, dialog, shell, ipcMain, nativeImage, safeStorage, screen, session } = require('electron');
+const { app, BrowserWindow, Menu, Tray, Notification, dialog, shell, ipcMain, nativeImage, nativeTheme, safeStorage, screen, session } = require('electron');
 const fs = require('node:fs');
 const http = require('node:http');
 const os = require('node:os');
@@ -22,6 +22,7 @@ const { resolveLanguage, translator } = require('./lib/i18n');
 const { TaskWatcher, summarize } = require('./lib/taskWatcher');
 const { getJson } = require('./lib/readiness');
 const selftest = require('./lib/selftest');
+const { StartupGate, windowBackground, startingPage } = require('./lib/startup');
 
 /** Set when started for automated verification; see lib/selftest.js. */
 const SELFTEST = selftest.parseArgs(process.argv);
@@ -59,6 +60,9 @@ const windowStateFile = path.join(userData, 'window-state.json');
 
 let t = translator('en');
 let mainWindow;
+/** Shown from the start until the main window has painted (lib/startup.js). */
+let startingWindow;
+const startup = new StartupGate();
 let tray;
 let services;
 let pollTimer;
@@ -253,14 +257,59 @@ function navigate(pathname) {
 }
 
 function showWindow() {
+  // Still starting: never open a window onto a service that does not answer yet (it would stay
+  // black beside the real one). The request is remembered and the starting window is brought forward.
+  if (startup.request() === 'wait') {
+    if (startingWindow && !startingWindow.isDestroyed()) {
+      startingWindow.show();
+      startingWindow.focus();
+    }
+    return;
+  }
   if (!mainWindow || mainWindow.isDestroyed()) return createWindow();
   if (mainWindow.isMinimized()) mainWindow.restore();
   mainWindow.show();
   mainWindow.focus();
 }
 
+/** A small window, shown at once, that says the app is starting. Static text, no script, no backend. */
+function showStartingWindow() {
+  const dark = nativeTheme.shouldUseDarkColors;
+  startingWindow = new BrowserWindow({
+    width: 380,
+    height: 190,
+    resizable: false,
+    minimizable: true,
+    maximizable: false,
+    fullscreenable: false,
+    frame: false,
+    center: true,
+    title: selftest.profileTitle('CortexChat', PROFILE),
+    icon: iconPath(),
+    backgroundColor: windowBackground(dark),
+    show: false,
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true, javascript: false, webviewTag: false, spellcheck: false },
+  });
+  startingWindow.webContents.on('will-navigate', (event) => event.preventDefault());
+  startingWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  startingWindow.once('ready-to-show', () => startingWindow && !startingWindow.isDestroyed() && startingWindow.show());
+  startingWindow.on('closed', () => {
+    startingWindow = undefined;
+  });
+  const lang = resolveLanguage(settings.get().language, app.getLocale());
+  const html = startingPage({ lang, title: t('starting.title'), body: t('starting.body'), dark });
+  void startingWindow.loadURL(`data:text/html;charset=utf-8,${encodeURIComponent(html)}`);
+}
+
+function closeStartingWindow() {
+  if (startingWindow && !startingWindow.isDestroyed()) startingWindow.destroy();
+  startingWindow = undefined;
+}
+
 function createWindow() {
-  const state = clampToDisplays(loadWindowState(windowStateFile), screen.getAllDisplays().map((d) => d.workArea));
+  // From here on, a request to show the app shows this window.
+  startup.open();
+  const state =clampToDisplays(loadWindowState(windowStateFile), screen.getAllDisplays().map((d) => d.workArea));
   mainWindow = new BrowserWindow({
     x: state.x,
     y: state.y,
@@ -271,7 +320,7 @@ function createWindow() {
     title: selftest.profileTitle('CortexChat', PROFILE),
     icon: iconPath(),
     show: false,
-    backgroundColor: '#111315',
+    backgroundColor: windowBackground(nativeTheme.shouldUseDarkColors),
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -283,7 +332,10 @@ function createWindow() {
   });
   if (state.maximized) mainWindow.maximize();
   if (state.fullScreen) mainWindow.setFullScreen(true);
-  mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show();
+    closeStartingWindow();
+  });
   if (PROFILE) {
     // A test profile's window says so in its title, whatever the page calls itself.
     mainWindow.on('page-title-updated', (event, title) => {
@@ -605,6 +657,8 @@ app.whenReady().then(async () => {
   t = translator(resolveLanguage(settings.get().language, app.getLocale()));
   logger.info('shell', `CortexChat ${app.getVersion()} starting on ${process.platform} ${os.release()}`);
   if (!SELFTEST) await offerEnvMigration();
+  // The service can take a while after the computer starts; show that the app is on its way.
+  if (!SELFTEST) showStartingWindow();
   const warnings = await startServices();
   if (warnings === null) return quit();
   configureSession();

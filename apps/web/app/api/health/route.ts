@@ -1,6 +1,7 @@
 import { conversations } from '@cortexchat/db';
 import { loadSecurityConfig } from '../../../lib/security/config';
 import { getDb } from '../../../lib/server/db';
+import { describeEmbeddings } from '../../../lib/server/healthEmbeddings';
 import { getJobQueue } from '../../../lib/server/jobs';
 import { getEmbeddingResolution } from '../../../lib/server/memory';
 import { getModels, getProviders, isLocalOnly, isLocalOnlyByEnv, localContextCap } from '../../../lib/server/providers';
@@ -69,8 +70,8 @@ export async function GET(): Promise<Response> {
   }
 
   try {
-    const resolution = await getEmbeddingResolution();
-    checks.embeddings = !resolution.provider && starting() ? `not found yet — the app started ${uptime()} s ago and checks again every 10 s (${resolution.reason})` : resolution.reason;
+    // Bounded: the desktop app waits for this answer before it opens its window.
+    checks.embeddings = await describeEmbeddings(getEmbeddingResolution, { uptimeSeconds: uptime(), starting: starting() });
   } catch (err) {
     checks.embeddings = `ERROR: ${errorDetail(err, 'embeddings')}`;
   }
