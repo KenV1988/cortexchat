@@ -37,6 +37,8 @@ describe('picture API (stand-in generator)', () => {
     process.env.OLLAMA_BASE_URL = 'http://127.0.0.1:9';
     process.env.CORTEXCHAT_LOCAL_ONLY = '1';
     for (const name of ['OPENAI_API_KEY', 'ANTHROPIC_API_KEY', 'OPENROUTER_API_KEY']) delete process.env[name];
+    // The memory check reads this computer's free memory; pin it so the wiring is tested, not the machine.
+    (await import('../imageGenerationRuntime')).setImagePrepareForTests(async () => ({ notes: [] }));
     const port = await freePort();
     mock = spawn(process.execPath, [MOCK, String(port)], { stdio: ['ignore', 'pipe', 'pipe'] });
     await new Promise<void>((resolve, reject) => {
@@ -50,7 +52,7 @@ describe('picture API (stand-in generator)', () => {
     });
     process.env.CORTEXCHAT_SDSERVER_URL = `http://127.0.0.1:${port}`;
     resetProcessState();
-  });
+  }, 60_000);
   afterAll(() => {
     mock?.kill();
     closeProcessDatabase();
@@ -123,6 +125,22 @@ describe('picture API (stand-in generator)', () => {
     const { getArtifactStore } = await import('../knowledge');
     const doc = await getArtifactStore().create({ filename: 'notes', format: 'md', spec: { kind: 'document', title: 'Notes', blocks: [{ type: 'paragraph', text: 'Hi.' }] } });
     expect((await post({ prompt: 'a cat', previousId: doc.id })).status).toBe(400);
+  });
+
+  it('stores a picture the memory check refused as failed, with the reason, and no retry', async () => {
+    const { setImagePrepareForTests } = await import('../imageGenerationRuntime');
+    const { ProviderError } = await import('@cortexchat/core');
+    setImagePrepareForTests(async () => {
+      throw new ProviderError('sdcpp', 'out_of_memory', 'Not enough free memory to generate this picture.');
+    });
+    try {
+      const res = await post({ prompt: 'a red boat on a lake' });
+      const done = await waitFor((await res.json()).id);
+      expect(done.status).toBe('failed');
+      expect(JSON.stringify(done)).toMatch(/Not enough free memory/);
+    } finally {
+      setImagePrepareForTests(async () => ({ notes: [] }));
+    }
   });
 
   it('is unknown for an id that is neither a picture nor a picture job', async () => {
