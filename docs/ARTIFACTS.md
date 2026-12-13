@@ -252,6 +252,12 @@ nothing implements it, and `GET /api/system` reports
 above are drawn by the application from numbers, which is a different
 thing.
 
+Planned, approved by the owner on 2026-12-13 and not started: a local
+provider for stable-diffusion.cpp's `sd-server`, with pictures stored
+here as versioned `image/png` files
+([`adr/0004-image-generation.md`](adr/0004-image-generation.md)). Video
+generation is not planned.
+
 ## Not included
 
 - No editing of an existing Word, Excel or PowerPoint file in place. An

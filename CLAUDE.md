@@ -351,8 +351,24 @@ The web server is started through `apps/web/scripts/start.mjs` (`pnpm dev`,
   `@cortexchat/artifacts` are webpack externals** (`NODE_LOADED` in
   `apps/web/next.config.mjs`): they use worker threads, WebAssembly and
   native modules and must be loaded by Node, not bundled.
-- **Image generation does not exist.** Do not add a button, a setting or
-  a sentence that implies it.
+- **Image generation goes through `ImageGenerationProvider` only**
+  (`packages/core/src/imageGeneration.ts`; decision and plan in
+  `docs/adr/0004-image-generation.md`, approved by the owner on
+  2026-12-13). Until a provider is implemented and verified with a real
+  model on this computer, nothing in the UI, settings or docs offers it —
+  a control appears only when `availability()` says it can run. The
+  local provider is a runtime the user installed (stable-diffusion.cpp
+  `sd-server`) on a loopback or trusted address; a hosted one, if ever
+  added, is opt-in, marked cloud and off when `isLocalOnly()`. No
+  diffusion model or runtime is downloaded without the user confirming
+  it with the size shown. Every generation goes through the scheduler and
+  the resource guard (it competes with the chat model for video memory),
+  runs as a job, never on the reply path, and its picture is stored as a
+  new version in the artifacts store. A stand-in picture is never shown
+  in place of a failed generation.
+- **Video generation does not exist** and is not planned for this
+  hardware class. Do not add a button, a setting or a sentence that
+  implies it.
 - **Document, research and artifact benchmark criteria are not relaxed to
   pass,** and a result against `mock-web.mjs` or `mock-ollama.mjs` is
   never reported as evidence about the internet or a model

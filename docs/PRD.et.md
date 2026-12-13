@@ -65,7 +65,9 @@ maksimaalne intelligentsus vati ja euro kohta.
 - Mitme kasutaja kontod ja autentimine — ühe kasutaja jaoks, ise
   majutatav.
 - Heli transkribeerimine ja video — ei ole saadaval.
-- Piltide loomine — teostamata; selle jaoks ei ole ka liidest.
+- Piltide loomine — teostamata; olemas on ainult pakkuja liides. Kohalik
+  pakkuja on kavas (`docs/adr/0004-image-generation.md`). Videote
+  loomine — kavas ei ole.
 - Brauser uuringu jaoks (JavaScript, sisselogimine, vormid) ja kaustade
   automaatne sünkroonimine. (Dokumendid, pildid, internetiuuring ja loodud
   failid valmisid 5. faasis, §7.5; tööriistade kasutus ja
@@ -201,7 +203,7 @@ see oleks võrdne majutatud tippmudeliga. Vt `docs/AGENTS.md`.
 | K16 | Wordi, Exceli, PowerPointi, PDF-i ja tekstifailid koostab rakendus kontrollitud kirjelduse põhjal, avab need uuesti ja kontrollib; versioonid säilivad, midagi ei kirjutata üle, makrosid ega skripte ei ole | Valmis (ükski automaatkontroll ei avanud faile Microsoft Office'is) |
 | K17 | Täpne andmeanalüüs arvutustabelite ja CSV-tabelite üle kümnendarvutusega, eesti ja inglise arvuvormingud, genereeritud koodi ei käivitata | Valmis |
 | K18 | Enne paika pandud kriteeriumidega võrdlustestid dokumentidele, uuringule ja loodud failidele; ehitatud rakenduse täielik läbijooks | Tulemused: `docs/PHASE5-BENCHMARKS.md` |
-| K19 | Piltide loomine | **Tegemata** — teostust ega liidest ei ole |
+| K19 | Piltide loomine | **Tegemata** — olemas on ainult pakkuja liides; kohalik pakkuja on kavas (ADR 0004) |
 | K20 | Heli transkribeerimine, video | **Tegemata** |
 | K21 | Kaustade automaatne sünkroonimine | **Tegemata** |
 

@@ -1,0 +1,78 @@
+# ADR 0004: Local image generation through stable-diffusion.cpp; no video generation
+
+## Status
+
+Accepted by the owner on 2026-12-13 (plan and rule change). Not
+implemented. This records the decision and the order of work; nothing in
+it has been built or measured.
+
+## Context
+
+The owner asked for picture and video generation. The standing rules
+(`CLAUDE.md`) require local-first operation, no mandatory paid service,
+adapting to the detected hardware, no download without confirmation, and
+no simulated capability. `packages/core/src/imageGeneration.ts` already
+defines `ImageGenerationProvider`; nothing implements it.
+
+The owner's PC (read on 2026-12-13): NVIDIA GeForce GTX 1650 Ti with
+4 GB of video memory, 32 GB RAM, Intel Core i7-10750H. The chat models
+(`qwen3.5:4b`, `gemma4:12b`) already use that video memory.
+
+Options looked at on 2026-12-13 (from public sources, not tested here):
+
+- **stable-diffusion.cpp (`sd-server`)** — C/C++, MIT licence, built on
+  ggml like llama.cpp; Windows binaries for CUDA 12 and CPU; GGUF
+  quantised models; supports SD 1.5, SDXL, FLUX, Z-Image, Qwen-Image;
+  actively maintained. The project warns that its API and options change
+  often.
+- **Ollama image generation** — experimental, macOS only since January
+  2026; Windows and Linux "coming soon" and not shipped as of late 2026.
+- **ComfyUI, Stable Diffusion WebUI** — Python and PyTorch with several
+  gigabytes of dependencies; hard to install and maintain from a
+  one-click installer; GTX 16xx cards have known half-precision problems
+  under PyTorch.
+- **Video models** (Wan 2.2, LTX-2) — public guides put the floor at 6–8
+  GB of video memory with 32–64 GB RAM and heavy offloading, for clips of
+  a few seconds that take tens of minutes. Not usable on 4 GB or without
+  a GPU.
+
+## Decision
+
+1. Pictures only. **Video generation is not built** and the app does not
+   imply it.
+2. The first provider talks to stable-diffusion.cpp's `sd-server` on a
+   loopback (or `CORTEXCHAT_TRUSTED_RUNTIME_HOSTS`) address, behind
+   `ImageGenerationProvider`. The `sd-server` version is pinned and its
+   API is checked at start-up; an unknown API makes the provider
+   unavailable with a reason, not a guess.
+3. A runtime-control module like the Ollama one: is it installed, is it
+   running, which model is loaded. Started with an argument array through
+   `runProcess`.
+4. Diffusion models get a fit verdict from `packages/system` (GPU, CPU
+   only, does not fit). Small GGUF models first (SD 1.5 class; Z-Image-Turbo
+   or FLUX.2 klein if they fit). Catalog entries carry `source`,
+   `verified_at` and licence; models under non-commercial licences are not
+   offered by default.
+5. Each generation is a durable job, through `getScheduler()` and
+   `prepareCall()`; when video memory is short, the chat model is unloaded
+   first or the picture runs on the CPU, and the user is told which.
+6. Results are stored in the artifacts store as a new `image/png`
+   version, reopened and checked (real PNG, reported size) before they are
+   offered, with prompt, `provider:model`, seed and local/cloud.
+7. The interface (English and Estonian) shows a control only when
+   `availability()` is true; `GET /api/system` reports the real state.
+8. A hosted provider is not part of this work. If added later it is
+   opt-in, marked cloud and off when `isLocalOnly()`.
+
+## Consequences
+
+- `CLAUDE.md` replaces "Image generation does not exist" with the rules
+  above and adds "Video generation does not exist".
+- New tests run against a stand-in `sd-server`; those results are marked
+  `mock: true` and are not evidence about a model. The feature is **done**
+  only after a real-runtime check on the owner's PC, with times measured,
+  after the owner confirms each download.
+- Pictures on a 4 GB card will be small and slow; that is stated, not
+  hidden.
+- If Ollama ships image generation on Windows, it can become a second
+  provider behind the same interface.

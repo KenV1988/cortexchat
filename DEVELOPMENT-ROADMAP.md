@@ -7,7 +7,9 @@ are in [`CLAUDE.md`](CLAUDE.md) ("Permanent product requirements").
 Status words used here: **done** = implemented and verified as described;
 **partly** = works, with the stated limit; **not started**.
 
-Last updated: 2026-12-06 (personal beta 0.6.4 accepted on Windows with the
+Last updated: 2026-12-13 (local image generation approved as a Phase 7
+backlog item, not started; video generation not planned).
+Before that: 2026-12-06 (personal beta 0.6.4 accepted on Windows with the
 real local model; Phase 8 planned in docs/PHASE8-PLAN.md, not started).
 Older rows below keep their wording from when they were written.
 
@@ -189,7 +191,7 @@ Resolved in Phase 7 release preparation: Electron 42 (end of support) → 45.6.1
 | **No real website or search service was contacted.** Research ran against a local fixture | Bot protection, consent pages, JavaScript-only pages, TLS problems and real SearXNG / Brave responses are unverified | §7 |
 | Application rules are not machine-wide isolation | Offline mode stops the app's own requests and, where it cannot isolate a program, stops starting programs; it does not cut the computer off from the network. Files are parsed in a worker thread with limits, which is not a sandbox | Phase 6 (Windows Job Object / restricted token) |
 | The parser's memory limit is not applied when Node is started with a global heap option (`NODE_OPTIONS=--max-old-space-size`) | Only the time and size limits bound a parse then; reported in Settings and diagnostics | Phase 6: parse in a child process |
-| Image generation is not implemented | Only the provider interface exists; the app says so | When a verified local provider exists |
+| Image generation is not implemented | Only the provider interface exists; the app says so | Approved 2026-12-13 as a Phase 7 backlog item (§5, ADR 0004); video generation not planned |
 | Instruction-like text in pages and documents is flagged by bounded patterns (34 of 36 in the benchmark) | A flag can be missed; the protection is structural (such text can never start a tool or grant a permission), not the flag | Inherent |
 | Document keyword search connects only word forms, not synonyms or translations ("eelmisele versioonile" vs "previous release") | One benchmark question stays missed; gradation, verbal nouns and particle verbs are now matched (recall@5 0.984 at 2,000 distractors) | Meaning search with a real embedding model |
 | The document relevance bar still lets 8 of 40 unanswerable questions through when every subject word occurs somewhere | Loosely related passages can be supplied; the "no evidence" rule is then left to the model | Phase 7, with meaning search |
@@ -399,6 +401,29 @@ Object).
 Performance work driven by real measurements (§8), index and estimator
 improvements listed under "Open" in §3, and the first production release
 for local use.
+
+#### Phase 7 backlog — local image generation (approved 2026-12-13, not started)
+
+Approved by the owner on 2026-12-13: pictures only, no video. Kept apart
+from Phase 8 work on its own branch. Decision and reasons:
+[`docs/adr/0004-image-generation.md`](docs/adr/0004-image-generation.md).
+
+1. A provider for stable-diffusion.cpp's `sd-server` behind
+   `ImageGenerationProvider`, a stand-in server for tests (results
+   marked `mock: true`), unit tests. No download.
+2. Model fit for diffusion models in `packages/system`; scheduler and
+   resource guard, including freeing video memory held by the chat model;
+   generation as a durable job.
+3. Pictures in the artifacts store as versioned `image/png` with prompt,
+   `provider:model`, seed and local/cloud; API routes with zod.
+4. Interface in English and Estonian, shown only when a provider is
+   available; runtime and model install with confirmation and size.
+5. End-to-end run against the stand-in; documents.
+6. On the owner's PC, with confirmation: install `sd-server` and one
+   model, real-runtime check, measured times recorded. Only then **done**.
+
+Video generation is not planned: the open video models need far more
+video memory than the hardware this app targets.
 
 ### Phase 8 — Remote access and cloud infrastructure
 

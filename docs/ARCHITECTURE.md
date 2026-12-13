@@ -407,7 +407,10 @@ network dependency remain as they are.
   in the application; audio is not available.
 - **Folder synchronisation is manual.** The `sync` flag stored with an
   approved folder is not acted on by any timer or watcher.
-- **No image generation**, and no interface reserved for it.
+- **No image generation yet.** Only the provider interface exists
+  (`ImageGenerationProvider`, `packages/core/src/imageGeneration.ts`);
+  the approved plan is in `docs/adr/0004-image-generation.md`. No video
+  generation.
 - **No standalone Docker trace output.** The Docker image ships the full
   monorepo (source + `node_modules`) rather than Next's minimal
   `output: 'standalone'` trace, because the app reads

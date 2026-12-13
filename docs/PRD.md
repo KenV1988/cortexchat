@@ -60,7 +60,9 @@ per dollar.
 - Native binaries (.exe/.dmg/.apk/.ipa) — planned via Tauri/Expo (§12).
 - Multi-user accounts and authentication — single-user, self-hosted.
 - Audio transcription and video — not available.
-- Image generation — not implemented; no interface exists for it.
+- Image generation — not implemented; only the provider interface exists.
+  A local provider is planned (`docs/adr/0004-image-generation.md`).
+  Video generation — not planned.
 - A browser for research (JavaScript, sign-in, forms) and automatic
   folder synchronisation. (Documents, pictures, internet research and
   generated files were built in Phase 5, §7.5; tool use and agent tasks
@@ -194,7 +196,7 @@ hosted frontier model. See `docs/AGENTS.md`.
 | K16 | Generated Word, Excel, PowerPoint, PDF and text files built by the application from a validated specification, reopened and checked, versioned, never overwritten, with no macros or scripts | Done (not opened in Microsoft Office by any automated check) |
 | K17 | Exact data analysis over spreadsheet and CSV tables in decimal arithmetic, Estonian and English number formats, no generated code | Done |
 | K18 | Benchmarks with criteria fixed beforehand for documents, research, generated files; end-to-end run of the built application | See `docs/PHASE5-BENCHMARKS.md` for results |
-| K19 | Image generation | **Not done** — no implementation and no interface |
+| K19 | Image generation | **Not done** — provider interface only; local provider planned (ADR 0004) |
 | K20 | Audio transcription, video | **Not done** |
 | K21 | Automatic folder synchronisation | **Not done** |
 
