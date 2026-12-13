@@ -107,7 +107,7 @@ export const GET = route('api/system', async (req: Request): Promise<Response> =
       },
       llamacpp: snapshot.llamacpp ? { configured: true, reachable: snapshot.llamacpp.reachable, models: snapshot.llamacpp.models } : { configured: false },
     },
-    /** Picture generation: only an interface exists (packages/core/src/imageGeneration.ts); nothing implements it. */
+    /** Picture generation: a provider for a local sd-server exists (packages/providers/src/sdcpp.ts) but is not connected to the app yet. */
     imageGeneration: IMAGE_GENERATION_STATUS,
     privacy: {
       localOnly: isLocalOnly(),

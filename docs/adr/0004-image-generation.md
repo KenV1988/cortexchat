@@ -2,9 +2,16 @@
 
 ## Status
 
-Accepted by the owner on 2026-12-13 (plan and rule change). Not
-implemented. This records the decision and the order of work; nothing in
-it has been built or measured.
+Accepted by the owner on 2026-12-13 (plan and rule change). Step 1 is
+built: the sd-server provider (`packages/providers/src/sdcpp.ts`) and a
+stand-in server (`scripts/dev/mock-sdserver.mjs`), tested only against
+mocked HTTP and that stand-in. It is not connected to the application,
+and nothing has been run against a real sd-server or measured.
+
+The provider uses the A1111-compatible routes (`GET /sdapi/v1/sd-models`,
+`POST /sdapi/v1/txt2img`) because the OpenAI-compatible route takes no
+seed. It needs `CORTEXCHAT_SDSERVER_URL`; no port is probed by default,
+because sd-server's default port 1234 is also LM Studio's.
 
 ## Context
 

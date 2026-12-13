@@ -410,7 +410,10 @@ from Phase 8 work on its own branch. Decision and reasons:
 
 1. A provider for stable-diffusion.cpp's `sd-server` behind
    `ImageGenerationProvider`, a stand-in server for tests (results
-   marked `mock: true`), unit tests. No download.
+   marked `mock: true`), unit tests. No download. **Implemented
+   2026-12-13** (`packages/providers/src/sdcpp.ts`,
+   `scripts/dev/mock-sdserver.mjs`); checked only against mocked HTTP and
+   the stand-in, not connected to the app, no real sd-server run.
 2. Model fit for diffusion models in `packages/system`; scheduler and
    resource guard, including freeing video memory held by the chat model;
    generation as a durable job.

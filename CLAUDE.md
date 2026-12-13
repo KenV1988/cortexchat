@@ -55,7 +55,7 @@ apps/web             Next.js chat UI + API routes
 apps/desktop         Electron shell; NOT in the pnpm workspace, built only in CI
 packages/core        Types, classifier, router, modes, token estimates, context budget, memory text logic (stemming, memory commands, recall intent, secret detection) — no dependency on other packages
 packages/system      Hardware detection, memory budget, model fit, inference scheduler (Node built-ins only)
-packages/providers   OpenAI / Anthropic / Ollama / llama.cpp / OpenRouter adapters, Ollama runtime control, runtime URL policy
+packages/providers   OpenAI / Anthropic / Ollama / llama.cpp / OpenRouter adapters, Ollama runtime control, runtime URL policy, sd-server image provider (not wired into the app yet)
 packages/db          SQLite schema + migrations (Drizzle ORM), durable job queue, settings and model statistics stores
 packages/memory      Context assembler, recent-message window, hierarchical summarizer, memory store, ingestion gate, extraction validator, retriever, graph, projects, consolidation, export/import, embedding indexer, retrieval benchmark
 packages/agent       Agent tasks: tool registry and tools (files, search, math, programs, Git), workspace guard, permission engine, task store, runner (state machine, limits, verification), profiles, MCP stdio client, control benchmark — depends on core and db only
@@ -65,7 +65,7 @@ packages/artifacts   Generated files (docx, xlsx, pptx, pdf, text formats, chart
 packages/eval        Evaluation tasks, graders and runner (`pnpm eval`); developer tool, not used by the app
 config/models.yaml   Model catalog — descriptions and the hosted ladder; installed models are read live
 installers/windows   One-click .bat installer, start/stop/autostart scripts, diagnostics script
-scripts              verify-runtime.mjs (real-runtime check), dev/mock-ollama.mjs (stand-in model runtime), dev/mock-web.mjs (stand-in for the web), e2e/phase5.mjs + phase5-ui.cjs (end-to-end run on the built app), build-desktop.mjs (the one desktop build path: CI and installers/windows/build-installer.bat), verify-windows/*.ps1 (installer and real-Ollama checks for the Windows runner; they uninstall CortexChat and refuse to run outside a GitHub-hosted runner — on a PC in use, run installers/windows/check-cortexchat.bat instead)
+scripts              verify-runtime.mjs (real-runtime check), dev/mock-ollama.mjs (stand-in model runtime), dev/mock-sdserver.mjs (stand-in picture generator, flat-coloured PNGs, no model), dev/mock-web.mjs (stand-in for the web), e2e/phase5.mjs + phase5-ui.cjs (end-to-end run on the built app), build-desktop.mjs (the one desktop build path: CI and installers/windows/build-installer.bat), verify-windows/*.ps1 (installer and real-Ollama checks for the Windows runner; they uninstall CortexChat and refuse to run outside a GitHub-hosted runner — on a PC in use, run installers/windows/check-cortexchat.bat instead)
 ```
 
 ## Commands

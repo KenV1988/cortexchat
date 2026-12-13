@@ -22,3 +22,5 @@ export type { RuntimeUrlVerdict } from './urlPolicy.js';
 export { createOpenRouterAdapter } from './openrouter.js';
 export { createAnthropicAdapter } from './anthropic.js';
 export { createDefaultProviders, buildIsAvailable } from './registry.js';
+export { createSdCppImageProvider, resolveSdCppEndpoint } from './sdcpp.js';
+export type { SdCppEndpoint } from './sdcpp.js';

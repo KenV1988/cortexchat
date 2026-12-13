@@ -252,8 +252,10 @@ nothing implements it, and `GET /api/system` reports
 above are drawn by the application from numbers, which is a different
 thing.
 
-Planned, approved by the owner on 2026-12-13 and not started: a local
-provider for stable-diffusion.cpp's `sd-server`, with pictures stored
+Planned, approved by the owner on 2026-12-13: a local provider for
+stable-diffusion.cpp's `sd-server` (the provider itself exists in
+`packages/providers/src/sdcpp.ts`, tested only against a stand-in and not
+connected to the app), with pictures stored
 here as versioned `image/png` files
 ([`adr/0004-image-generation.md`](adr/0004-image-generation.md)). Video
 generation is not planned.

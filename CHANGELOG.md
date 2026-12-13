@@ -4,6 +4,23 @@ What changed, by phase. "Verified" names what was actually run; see
 `docs/PHASE6-VERIFICATION.md` for the record. No version has been
 published as a release.
 
+## Unreleased — local image generation, step 1 (branch feature/local-image-generation)
+
+- Owner-approved plan (pictures only, no video): `docs/adr/0004-image-generation.md`;
+  `CLAUDE.md` rule and roadmap entry updated.
+- `createSdCppImageProvider` (`packages/providers`): a local
+  stable-diffusion.cpp sd-server behind `ImageGenerationProvider`, with the
+  runtime URL policy, a required `CORTEXCHAT_SDSERVER_URL`, size limits, a
+  seed always sent, and the returned bytes checked as a PNG of a sane size
+  before anything is returned (`readImageSize`, `normalizeImageSize` in
+  `packages/core`).
+- `scripts/dev/mock-sdserver.mjs`: stand-in server returning flat-coloured
+  PNGs; it runs no model.
+- Verified: unit tests and the provider against the stand-in over local HTTP.
+  Not verified: any real sd-server or model. Not connected to the app; there
+  is still no control for it, and `GET /api/system` still reports image
+  generation as not available.
+
 ## Unreleased — Phase 7 release preparation (desktop 0.6.0)
 
 ### Interface
