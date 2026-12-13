@@ -204,6 +204,11 @@ export class JobQueue {
     return counts;
   }
 
+  get(id: string): Job | undefined {
+    const row = this.db.select().from(jobs).where(eq(jobs.id, id)).get();
+    return row ? toJob(row) : undefined;
+  }
+
   list(status?: JobStatus): Job[] {
     const rows = status ? this.db.select().from(jobs).where(eq(jobs.status, status)).all() : this.db.select().from(jobs).all();
     return rows.map(toJob);

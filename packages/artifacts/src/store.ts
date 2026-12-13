@@ -4,6 +4,7 @@ import path from 'node:path';
 import { and, asc, desc, eq, or } from 'drizzle-orm';
 import { LOCAL_OWNER, artifacts, type Db } from '@cortexchat/db';
 import { generateArtifact, type GenerateContext } from './generate.js';
+import { PICTURE_SPEC_KIND, isPictureSpec, validatePicture, type PictureSpec } from './pictures.js';
 import { extensionFor, safeFilename } from './names.js';
 import { ARTIFACT_FORMATS, ArtifactError, MIME_BY_FORMAT, parseSpec, type ArtifactFormat, type ArtifactSpec } from './spec.js';
 import { validateArtifact, type ValidationExpectation, type ValidationResult } from './validate.js';
@@ -54,6 +55,31 @@ export interface ArtifactStoreOptions {
 
 type Row = typeof artifacts.$inferSelect;
 
+/** Largest picture accepted from the picture generator. */
+const MAX_PICTURE_BYTES = 64 * 1024 * 1024;
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+export interface PictureRecordInput {
+  prompt: string;
+  width: number;
+  height: number;
+  seed?: number;
+  conversationId?: string;
+  projectId?: string;
+  temporary?: boolean;
+  /** Record id to use (a job's id, so the job and its picture share one id). A new id otherwise. */
+  id?: string;
+  /** An earlier picture this one replaces: stored as its next version. */
+  previousId?: string;
+}
+
+export interface StorePictureInput extends PictureRecordInput {
+  bytes: Uint8Array;
+  /** "provider:model" that produced the picture. */
+  model: string;
+  local: boolean;
+}
+
 /** What the reopened file must contain, taken from the specification itself. */
 export function expectationFor(spec: ArtifactSpec, format: ArtifactFormat): ValidationExpectation {
   if (spec.kind === 'document' && (format === 'docx' || format === 'pdf' || format === 'html' || format === 'md' || format === 'txt')) return { texts: [spec.title] };
@@ -94,6 +120,7 @@ export class ArtifactStore {
   async regenerate(id: string, newSpec?: unknown): Promise<Artifact> {
     const current = this.get(id);
     if (!current) throw new ArtifactError('That file does not exist.', 'not_found');
+    if (isPictureSpec(current.spec)) throw new ArtifactError('A picture is made again by the picture generator, not rebuilt from the store.', 'invalid_spec');
     const latest = this.versions(id).at(-1) ?? current;
     return this.produce(
       {
@@ -171,6 +198,101 @@ export class ArtifactStore {
       this.db.update(artifacts).set({ status: 'failed', error: message.slice(0, 2000) }).where(eq(artifacts.id, id)).run();
     }
     return this.get(id)!;
+  }
+
+  /**
+   * Stores a picture made by the picture generator, after reopening it with
+   * an independent decoder and checking its real size. A picture that fails
+   * the check is recorded as failed and its bytes are not kept.
+   */
+  async storePicture(input: StorePictureInput): Promise<Artifact> {
+    const { id, filename } = this.pictureRecord(input, {
+      kind: PICTURE_SPEC_KIND,
+      prompt: input.prompt,
+      width: input.width,
+      height: input.height,
+      model: input.model,
+      local: input.local,
+      ...(input.seed !== undefined ? { seed: input.seed } : {}),
+    });
+    const dir = path.join(this.root, id);
+    try {
+      if (input.bytes.length > MAX_PICTURE_BYTES) throw new ArtifactError('The picture is larger than 64 MB.', 'too_large');
+      const validation = await validatePicture(input.bytes, { width: input.width, height: input.height });
+      if (!validation.ok) {
+        const failed = validation.checks.filter((c) => !c.ok).map((c) => `${c.name}: ${c.detail}`);
+        this.db.update(artifacts).set({ status: 'failed', validation: JSON.stringify(validation), error: `The picture did not pass its checks and was not saved (${failed.join('; ')}).`.slice(0, 2000) }).where(eq(artifacts.id, id)).run();
+        return this.get(id)!;
+      }
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(path.join(dir, filename), input.bytes, { flag: 'wx' });
+      this.db
+        .update(artifacts)
+        .set({
+          status: 'ready',
+          sizeBytes: input.bytes.length,
+          sha256: createHash('sha256').update(input.bytes).digest('hex'),
+          storagePath: `artifacts/${id}/${filename}`,
+          validation: JSON.stringify({ ...validation, warnings: [] }),
+        })
+        .where(eq(artifacts.id, id))
+        .run();
+    } catch (error) {
+      this.removeFolder(id);
+      const message = error instanceof Error ? error.message : String(error);
+      this.db.update(artifacts).set({ status: 'failed', error: message.slice(0, 2000) }).where(eq(artifacts.id, id)).run();
+    }
+
+    return this.get(id)!;
+  }
+
+  /** Records a generation that failed, with its reason, so the user sees it. No file is kept. */
+  recordPictureFailure(input: PictureRecordInput, reason: string): Artifact {
+    const { id } = this.pictureRecord(input, {
+      kind: PICTURE_SPEC_KIND,
+      prompt: input.prompt,
+      width: input.width,
+      height: input.height,
+      ...(input.seed !== undefined ? { seed: input.seed } : {}),
+    });
+    this.db.update(artifacts).set({ status: 'failed', error: reason.slice(0, 2000) }).where(eq(artifacts.id, id)).run();
+    return this.get(id)!;
+  }
+
+  /** Inserts the 'generating' record of a picture; a picture replacing an earlier one becomes its next version. */
+  private pictureRecord(input: PictureRecordInput, spec: PictureSpec): { id: string; lineage: { version: number; lineageId: string }; filename: string } {
+    if (input.id !== undefined && !UUID.test(input.id)) throw new ArtifactError('A picture id must be a UUID.', 'invalid_spec');
+    const id = input.id ?? randomUUID();
+    let lineage = { version: 1, lineageId: id };
+    let filename = safeFilename(`picture ${input.prompt.slice(0, 60)}`, 'png');
+    if (input.previousId) {
+      const previous = this.get(input.previousId);
+      if (!previous) throw new ArtifactError('The earlier picture does not exist.', 'not_found');
+      if (!isPictureSpec(previous.spec)) throw new ArtifactError('That file is not a generated picture.', 'invalid_spec');
+      const latest = this.versions(previous.id).at(-1) ?? previous;
+      lineage = { version: latest.version + 1, lineageId: previous.lineageId };
+      filename = previous.filename;
+    }
+    this.db
+      .insert(artifacts)
+      .values({
+        id,
+        ownerId: this.owner,
+        conversationId: input.conversationId ?? null,
+        projectId: input.projectId ?? null,
+        taskId: null,
+        temporary: input.temporary ?? false,
+        filename,
+        kind: 'png',
+        mime: 'image/png',
+        spec: JSON.stringify(spec),
+        status: 'generating',
+        version: lineage.version,
+        lineageId: lineage.lineageId,
+        createdAt: this.now(),
+      })
+      .run();
+    return { id, lineage, filename };
   }
 
   get(id: string): Artifact | undefined {

@@ -18,7 +18,9 @@ export { readPdfText, validateArtifact } from './validate.js';
 export type { ValidationCheck, ValidationExpectation, ValidationResult } from './validate.js';
 export * from './analysis/index.js';
 export { ArtifactStore, expectationFor } from './store.js';
-export type { Artifact, ArtifactStoreOptions, CreateArtifactInput } from './store.js';
+export type { Artifact, ArtifactStoreOptions, CreateArtifactInput, PictureRecordInput, StorePictureInput } from './store.js';
+export { PICTURE_SPEC_KIND, isPictureSpec, validatePicture } from './pictures.js';
+export type { PictureSpec } from './pictures.js';
 export { ARTIFACT_ACCEPTANCE, runArtifactBenchmark } from './benchmark/run.js';
 export type { ArtifactBenchmarkResult } from './benchmark/run.js';
 export {

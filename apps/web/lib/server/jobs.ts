@@ -7,7 +7,9 @@ import { removeTasksOfConversation } from './agents';
 import { getBackupSettings, runScheduledBackup } from './backup';
 import { JOB_SYNC_FOLDER, startFolderWatching, syncFolderJob } from './folderSync';
 import { getDb } from './db';
-import { removeFilesOfConversation } from './knowledge';
+import { getArtifactStore, removeFilesOfConversation } from './knowledge';
+import { JOB_GENERATE_IMAGE, runImageJob, type ImageJobPayload } from './imageGeneration';
+import { generateImage } from './imageGenerationRuntime';
 import { processState } from './processState';
 import { collectChat } from './collect';
 import {
@@ -489,7 +491,7 @@ function getRunner(): JobRunner {
   if (!jobs.runner) {
     jobs.runner = new JobRunner(
       getJobQueue(),
-      { [JOB_SUMMARIZE]: summarizeConversation, [JOB_EMBED]: embedMemories, [JOB_EXTRACT]: extractMemories, [JOB_CONSOLIDATE]: consolidate, [JOB_BACKUP]: scheduledBackup, [JOB_SYNC_FOLDER]: syncFolderJob },
+      { [JOB_SUMMARIZE]: summarizeConversation, [JOB_EMBED]: embedMemories, [JOB_EXTRACT]: extractMemories, [JOB_CONSOLIDATE]: consolidate, [JOB_BACKUP]: scheduledBackup, [JOB_SYNC_FOLDER]: syncFolderJob, [JOB_GENERATE_IMAGE]: generateImageJob },
       (job, error) => console.warn(`[jobs] ${job.type} failed (attempt ${job.attempts}/${job.maxAttempts}):`, error instanceof Error ? error.message : error),
     );
     onEmbeddingProviderAvailable(() => enqueueEmbedding());
@@ -512,6 +514,22 @@ function scheduleWake(): void {
   jobs.wakeTimer = setTimeout(kickJobs, Math.max(next - Date.now(), 1000));
   // Never keep the process alive just for a retry timer.
   jobs.wakeTimer.unref?.();
+}
+
+/** A picture job: generated through the scheduler and the resource guard, stored as a picture in the artifact store. */
+function generateImageJob(job: Job): Promise<void> {
+  return runImageJob(job, {
+    generate: generateImage,
+    store: getArtifactStore(),
+    conversationGone: (conversationId) => !getDb().select({ id: conversations.id }).from(conversations).where(eq(conversations.id, conversationId)).get(),
+  });
+}
+
+/** Queues one picture. Returns the job's id, which the stored picture will carry too. */
+export function enqueueImageGeneration(payload: ImageJobPayload): string {
+  const job = getJobQueue().enqueue({ type: JOB_GENERATE_IMAGE, payload, maxAttempts: 3 });
+  kickJobs();
+  return job.id;
 }
 
 export function enqueueSummarization(payload: SummarizePayload): void {

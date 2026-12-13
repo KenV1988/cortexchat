@@ -20,11 +20,15 @@ published as a release.
   (`packages/system`) decide from estimates whether a picture fits and whether
   the chat models must be unloaded first; `prepareImageCall` (`runtime.ts`)
   enforces that; `runImageGeneration` takes a scheduler slot, runs the guard
-  and then the provider. The durable job comes with the store in step 3.
+  and then the provider.
+- Step 3: generated pictures in the artifact store (`storePicture`, reopened
+  with sharp and checked against the reported size; `recordPictureFailure`;
+  never regenerated or revised from the store), durable job `generate_image`,
+  `POST /api/images` and `GET /api/images/<id>`, `JobQueue.get`.
+  `GET /api/system` now asks the configured generator whether it can run.
 - Verified: unit tests and the provider against the stand-in over local HTTP.
-  Not verified: any real sd-server or model. Not connected to the app; there
-  is still no control for it, and `GET /api/system` still reports image
-  generation as not available.
+  Not verified: any real sd-server or model. There is no control for it in
+  the interface yet.
 
 ## Unreleased — Phase 7 release preparation (desktop 0.6.0)
 

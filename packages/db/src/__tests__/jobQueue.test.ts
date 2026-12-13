@@ -27,6 +27,12 @@ describe('JobQueue', () => {
     }
   });
 
+  it('returns one job by id, or undefined', () => {
+    const job = queue.enqueue({ type: 'generate_image', payload: { prompt: 'a cat' } });
+    expect(queue.get(job.id)).toMatchObject({ id: job.id, type: 'generate_image', status: 'pending', payload: { prompt: 'a cat' } });
+    expect(queue.get('missing')).toBeUndefined();
+  });
+
   it('runs jobs oldest first and round-trips the payload', () => {
     queue.enqueue({ type: 'a', payload: { n: 1 } });
     now += 10;

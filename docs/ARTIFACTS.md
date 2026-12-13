@@ -243,19 +243,23 @@ silently.
 
 ## Image generation
 
-**Not implemented.** The app cannot create pictures from a description.
-There is no image-generation model and no setting; nothing in the
-interface offers it. Only the contract a future provider would implement
-exists (`ImageGenerationProvider` in `packages/core/src/imageGeneration.ts`);
-nothing implements it, and `GET /api/system` reports
-`imageGeneration.available: false`. Charts and diagrams described
+**Not available in the interface, and not verified with a real model.**
+Nothing in the interface offers it and no picture model is installed with
+the app. A picture can be made only when the user runs a local
+stable-diffusion.cpp `sd-server` with a model and sets
+`CORTEXCHAT_SDSERVER_URL`; `GET /api/system` then reports what that
+server answers (`imageGeneration.available`). Charts and diagrams described
 above are drawn by the application from numbers, which is a different
 thing.
 
-Planned, approved by the owner on 2026-12-13: a local provider for
-stable-diffusion.cpp's `sd-server` (the provider itself exists in
-`packages/providers/src/sdcpp.ts`, tested only against a stand-in and not
-connected to the app), with pictures stored
+In progress, approved by the owner on 2026-12-13: a local provider for
+stable-diffusion.cpp's `sd-server` (`packages/providers/src/sdcpp.ts`),
+reachable through the API only — `POST /api/images` (`{ prompt, width?,
+height?, seed?, conversationId?, projectId?, previousId? }`, answers 202
+with an id) and `GET /api/images/<id>` (queued, generating, ready, failed
+or discarded); the file is downloaded at `GET /api/artifacts/<id>/file`.
+Tested against a stand-in generator only, never a real model; there is no
+control in the interface yet. Pictures are stored
 here as versioned `image/png` files
 ([`adr/0004-image-generation.md`](adr/0004-image-generation.md)). Video
 generation is not planned.

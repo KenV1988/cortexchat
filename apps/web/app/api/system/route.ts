@@ -5,6 +5,7 @@ import { researchReport } from '../../../lib/server/research';
 import { getProviders, isLocalOnly, isLocalOnlyByEnv } from '../../../lib/server/providers';
 import { getHardware, getResourceState, getRuntimeSnapshot, getScheduler, getSettings } from '../../../lib/server/runtime';
 import { IMAGE_GENERATION_STATUS } from '@cortexchat/core';
+import { getImageProvider } from '../../../lib/server/imageGenerationRuntime';
 import { memoryPressure } from '@cortexchat/system';
 
 export const runtime = 'nodejs';
@@ -14,6 +15,14 @@ export const dynamic = 'force-dynamic';
  * Hardware, resource limits, runtimes and privacy state. Contains nothing
  * personal: no user name, host name, path or key.
  */
+/** Whether a picture can be generated now, and if not, why. Never claims more than the generator answered. */
+async function imageGenerationStatus(): Promise<{ configured: boolean; available: boolean; local?: boolean; reason?: string }> {
+  const provider = getImageProvider();
+  if (!provider) return { configured: false, available: false, reason: IMAGE_GENERATION_STATUS.reason };
+  const state = await provider.availability().catch((error: unknown) => ({ available: false as const, reason: error instanceof Error ? error.message : String(error) }));
+  return state.available ? { configured: true, available: true, local: provider.local } : { configured: true, available: false, local: provider.local, reason: state.reason };
+}
+
 export const GET = route('api/system', async (req: Request): Promise<Response> => {
   const refresh = new URL(req.url).searchParams.get('refresh') === 'true';
   if (refresh) await getHardware(true);
@@ -107,8 +116,8 @@ export const GET = route('api/system', async (req: Request): Promise<Response> =
       },
       llamacpp: snapshot.llamacpp ? { configured: true, reachable: snapshot.llamacpp.reachable, models: snapshot.llamacpp.models } : { configured: false },
     },
-    /** Picture generation: a provider for a local sd-server exists (packages/providers/src/sdcpp.ts) but is not connected to the app yet. */
-    imageGeneration: IMAGE_GENERATION_STATUS,
+    /** Picture generation: asked of the configured picture generator now (docs/adr/0004). No control in the interface yet. */
+    imageGeneration: await imageGenerationStatus(),
     privacy: {
       localOnly: isLocalOnly(),
       /** Why hosted models are off, when they are. */

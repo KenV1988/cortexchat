@@ -11,6 +11,12 @@ const images = processState<{ provider: ImageGenerationProvider | undefined; cre
   created: false,
 }));
 
+/** Forgets the configured picture generator, so the next call reads the environment again. For tests. */
+export function resetImageProviderForTests(): void {
+  images.created = false;
+  images.provider = undefined;
+}
+
 /** The configured picture generator (a local sd-server), or undefined when none is set up. */
 export function getImageProvider(): ImageGenerationProvider | undefined {
   if (!images.created) {

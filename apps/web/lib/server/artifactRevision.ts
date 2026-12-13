@@ -5,6 +5,7 @@ import {
   describeSpecChanges,
   extractSpecJson,
   formulaCellCount,
+  isPictureSpec,
   isRevisableFormat,
   mostRecentCandidate,
   newLiteralNumbers,
@@ -159,6 +160,10 @@ export async function* reviseArtifact(
     });
   if (!isRevisableFormat(source.format))
     return fail('not_revisable', 'An archive is not revised; revise the files in it instead.', {
+      previous: source,
+    });
+  if (isPictureSpec(source.spec))
+    return fail('not_revisable', 'A generated picture is not revised in words; generate a new picture instead.', {
       previous: source,
     });
   let original: ArtifactSpec;
