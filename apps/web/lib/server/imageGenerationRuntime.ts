@@ -9,10 +9,24 @@ import { isLocalOnly } from './privacy';
 import { processState } from './processState';
 import { getScheduler, prepareImageCall } from './runtime';
 
-const images = processState<{ provider: ImageGenerationProvider | undefined; created: boolean; managed: ManagedSdServer | undefined; weightsBytes: number | undefined }>(
-  'imageGeneration',
-  () => ({ provider: undefined, created: false, managed: undefined, weightsBytes: undefined }),
-);
+type Prepare = (size: { width: number; height: number }) => Promise<{ notes: string[] }>;
+
+const images = processState<{
+  provider: ImageGenerationProvider | undefined;
+  created: boolean;
+  managed: ManagedSdServer | undefined;
+  weightsBytes: number | undefined;
+  prepareOverride: Prepare | undefined;
+}>('imageGeneration', () => ({ provider: undefined, created: false, managed: undefined, weightsBytes: undefined, prepareOverride: undefined }));
+
+/**
+ * For tests of the route and job wiring only: replaces the memory check,
+ * which otherwise reads this computer's free memory at that moment. The
+ * check itself is tested on its own (packages/system imageFit, runtime).
+ */
+export function setImagePrepareForTests(prepare: Prepare | undefined): void {
+  images.prepareOverride = prepare;
+}
 
 /** Forgets the configured picture generator, so the next call reads the environment again. For tests. */
 export function resetImageProviderForTests(): void {
@@ -63,6 +77,6 @@ export function generateImage(request: ImageGenerationRequest): Promise<ImageGen
     provider: getImageProvider(),
     localOnly: isLocalOnly,
     schedule: (task, signal) => getScheduler().run('agent', task, { ...(signal ? { signal } : {}), modelKey: 'sdcpp', label: 'picture' }),
-    prepare: async (size) => ({ notes: (await prepareImageCall({ ...size, ...(images.weightsBytes ? { weightsBytes: images.weightsBytes } : {}) })).notes }),
+    prepare: async (size) => images.prepareOverride ? images.prepareOverride(size) : ({ notes: (await prepareImageCall({ ...size, ...(images.weightsBytes ? { weightsBytes: images.weightsBytes } : {}) })).notes }),
   });
 }
