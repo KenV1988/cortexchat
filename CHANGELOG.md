@@ -4,6 +4,14 @@ What changed, by phase. "Verified" names what was actually run; see
 `docs/PHASE6-VERIFICATION.md` for the record. No version has been
 published as a release.
 
+## Unreleased — desktop start-up fix (branch `fix/desktop-startup-window`)
+
+- Starting the app a second time while it was still starting opened a window onto a service that did not answer yet: it stayed black beside the real window. Such a request now waits for start-up (`lib/startup.js`, regression test).
+- A small "Starting CortexChat…" window (EN/ET, static text, no script) is shown at once and closes when the app has painted.
+- The window background follows the system theme, so a light theme no longer flashes black.
+- `/api/health`, which the desktop waits for before opening its window, no longer waits for the embedding check (up to a minute after the computer starts); it reports "still checking" after 1.5 s.
+- Verified: desktop unit tests, web server tests, typecheck, package build. The installed app was not rebuilt or reinstalled; not checked in a built desktop app.
+
 ## Unreleased — Phase 7 release preparation (desktop 0.6.0)
 
 ### Interface
