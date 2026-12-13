@@ -243,7 +243,9 @@ silently.
 
 ## Image generation
 
-**Not verified with a real model.** No picture model is installed with
+**Checked with one real model on one computer** (SD 1.5 Q8_0 through
+stable-diffusion.cpp's Vulkan build on a 4 GB GTX 1650 Ti: about 24 s per
+512×512 picture once warm; see the roadmap). No picture model is installed with
 the app, and the interface offers nothing until a generator answers that it
 can run. A picture can be made only when the user runs a local
 stable-diffusion.cpp `sd-server` with a model and sets
@@ -260,7 +262,7 @@ with an id) and `GET /api/images/<id>` (queued, generating, ready, failed
 or discarded); the file is downloaded at `GET /api/artifacts/<id>/file`.
 When it can run, the Files page shows "Create a picture" and a picture
 view (description, model, where it ran, seed, "Make another"). Tested
-against a stand-in generator only, never a real model. Pictures are stored
+against the stand-in generator and once against a real model (above). Pictures are stored
 here as versioned `image/png` files
 ([`adr/0004-image-generation.md`](adr/0004-image-generation.md)). Video
 generation is not planned.

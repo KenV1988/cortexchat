@@ -27,6 +27,16 @@ its description, model, origin and seed and "Make another". Checked in a
 browser against the stand-ins in English and Estonian. Installing
 sd-server and a model from the app is not built.
 
+**Real-runtime check 2026-12-13** (`pnpm verify:image --app`, owner's
+PC: GTX 1650 Ti 4 GB, 32 GB RAM, Windows 11): stable-diffusion.cpp
+`master-1239-786ac39` Vulkan build, SD 1.5 Q8_0 GGUF (1682 MB,
+SHA-256 checked). Ran on the NVIDIA card (Vulkan1). 512×512, 20 steps:
+first picture 65.9 s including warm-up, then 23.5 s; same seed gave
+identical bytes; through the app (POST /api/images, job, store,
+download) 28.3 s from request to stored picture; one picture also made
+from the Files page. One computer, one model: not a measurement of any
+other hardware or model, and picture quality was looked at, not scored.
+
 The provider uses the A1111-compatible routes (`GET /sdapi/v1/sd-models`,
 `POST /sdapi/v1/txt2img`) because the OpenAI-compatible route takes no
 seed. It needs `CORTEXCHAT_SDSERVER_URL`; no port is probed by default,

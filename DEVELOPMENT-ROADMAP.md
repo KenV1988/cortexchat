@@ -438,6 +438,16 @@ from Phase 8 work on its own branch. Decision and reasons:
    Checked in a browser against the stand-ins, English and Estonian.
    **Not done:** installing sd-server and a model from the app; for now
    the user starts sd-server and sets `CORTEXCHAT_SDSERVER_URL`.
+
+**Real-runtime check 2026-12-13** (`pnpm verify:image --app`, owner's
+PC: GTX 1650 Ti 4 GB, 32 GB RAM, Windows 11): stable-diffusion.cpp
+`master-1239-786ac39` Vulkan build, SD 1.5 Q8_0 GGUF (1682 MB,
+SHA-256 checked). Ran on the NVIDIA card (Vulkan1). 512×512, 20 steps:
+first picture 65.9 s including warm-up, then 23.5 s; same seed gave
+identical bytes; through the app (POST /api/images, job, store,
+download) 28.3 s from request to stored picture; one picture also made
+from the Files page. One computer, one model: not a measurement of any
+other hardware or model, and picture quality was looked at, not scored.
 5. End-to-end run against the stand-in; documents.
 6. On the owner's PC, with confirmation: install `sd-server` and one
    model, real-runtime check, measured times recorded. Only then **done**.

@@ -30,6 +30,9 @@ published as a release.
   Estonian, shown only when the generator can run; picture view with
   description, model, origin and seed; "Make another" makes the next
   version. Not done: installing sd-server or a model from the app.
+- `pnpm verify:image`: real-runtime check. Run once on the owner's PC
+  (GTX 1650 Ti 4 GB, Vulkan build, SD 1.5 Q8_0): 512×512 in 23.5 s warm
+  (65.9 s first), same seed identical, 28.3 s through the app.
 - Verified: unit tests and the provider against the stand-in over local HTTP.
   Not verified: any real sd-server or model.
 
